@@ -1,0 +1,90 @@
+name: "Common setup"
+description: "Apply the common setup steps for this codebase"
+inputs:
+  platformCacheKey:
+    description: "The key for the cache for the platform; if empty the caching will be disabled"
+    required: false
+    default: ""
+  modeCacheKey:
+    description: "The key for the cache for the mode; if empty the caching will be disabled"
+    required: false
+    default: ""
+  cacheRestoreOnly:
+    description: "Restore the cache but never save it, for a mode whose cache another mode saves"
+    required: false
+    default: "false"
+  requiresRust:
+    description: "Requires rust to be installed"
+    required: false
+    default: "true"
+  buildEnvScript:
+    description: "The script to run to bootstrap the given environment"
+    required: false
+    default: ""
+runs:
+  using: "composite"
+  steps:
+    # The runner image ships `rustup`, and its proxies install the toolchain named in
+    # `rust-toolchain.toml` on the first `cargo` or `rustc` call. That is off for the
+    # whole job: the toolchain goes in through the explicit install below, and a tool
+    # that quietly depends on `cargo` in a job without Rust fails outright instead of
+    # installing the toolchain behind the flag's back.
+    - name: Disable the rustup toolchain auto-install
+      shell: bash
+      run: printf "RUSTUP_AUTO_INSTALL=%s\n" "0" >>"$GITHUB_ENV"
+
+    - name: Install rust toolchain
+      shell: bash
+      run: rustup toolchain install
+      if: ${{ inputs.requiresRust == 'true' }}
+
+    # Keyed on `rustc -vV`, so it comes after the toolchain install.
+    - name: Cache
+      uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # unreleased fix: the key covers the virtual workspace root `Cargo.toml`
+      with:
+        shared-key: ${{ format('{0}-{1}', inputs.platformCacheKey, inputs.modeCacheKey) }}
+        save-if: ${{ inputs.cacheRestoreOnly != 'true' }}
+      if: ${{ inputs.platformCacheKey != '' && inputs.modeCacheKey != '' && inputs.requiresRust == 'true' }}
+
+    - name: Install sccache
+      uses: mozilla-actions/sccache-action@v0.0.11
+      with:
+        version: "v0.21.0"
+      if: ${{ inputs.requiresRust == 'true' }}
+
+    # `rust-cache` restores the dependencies but leaves the workspace crates out, as
+    # they change on every push. Those go through `sccache`, which stores the result
+    # of each `rustc` invocation by content in the Actions cache; the workspace
+    # wrapper keeps it off the dependencies, so nothing is cached twice. `cargo
+    # clippy` replaces the workspace wrapper with its own, so the clippy job runs
+    # without `sccache`. Incremental compilation is off, as `sccache` cannot cache
+    # incremental builds. Merge queue runs only read: entries written on a merge
+    # queue ref are not visible to any other ref, so they would never be hit.
+    - name: Enable sccache
+      shell: bash
+      run: |
+        printf "RUSTC_WORKSPACE_WRAPPER=%s\n" "sccache" >>"$GITHUB_ENV"
+        printf "SCCACHE_GHA_ENABLED=%s\n" "on" >>"$GITHUB_ENV"
+        printf "SCCACHE_GHA_RW_MODE=%s\n" "${{ github.event_name == 'merge_group' && 'READ_ONLY' || 'READ_WRITE' }}" >>"$GITHUB_ENV"
+        printf "CARGO_INCREMENTAL=%s\n" "0" >>"$GITHUB_ENV"
+      if: ${{ inputs.requiresRust == 'true' }}
+
+    - name: Prepare the build environment
+      uses: ./.github/actions/env
+      with:
+        script: ${{ inputs.buildEnvScript }}
+      if: ${{ inputs.buildEnvScript != 'skip' }}
+
+    - name: Print build environment info
+      shell: bash
+      run: |
+        set -x
+        cargo --version
+        cargo clippy --version
+        env
+      if: ${{ inputs.requiresRust == 'true' }}
+
+    - name: Print environment info
+      shell: bash
+      run: env
+      if: ${{ inputs.requiresRust != 'true' }}
