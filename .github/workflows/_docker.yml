@@ -55,15 +55,15 @@ jobs:
           dockerfile: Dockerfile
           skip-extraction: ${{ github.event_name == 'merge_group' }}
 
-      - name: Docker meta for main
-        id: meta-main
+      - name: Docker meta for git-reflector
+        id: meta-git-reflector
         uses: docker/metadata-action@v6
         with:
-          bake-target: docker-metadata-action-main
+          bake-target: docker-metadata-action-git-reflector
           images: |
             ghcr.io/${{ github.repository }}
           labels: |
-            org.opencontainers.image.title=${{ github.repository }}-main
+            org.opencontainers.image.title=${{ github.repository }}-git-reflector
           tags: |
             type=schedule
             type=ref,event=branch
@@ -88,7 +88,7 @@ jobs:
           allow: ssh
           files: |
             ./docker-bake.hcl
-            ${{ steps.meta-main.outputs.bake-file }}
+            ${{ steps.meta-git-reflector.outputs.bake-file }}
           push: ${{ github.event_name != 'pull_request' }}
           set: |
             *.cache-from=type=gha

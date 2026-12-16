@@ -47,7 +47,7 @@ RUN \
   CARGO_TARGET_DIR=/artifacts \
   cargo build --release --locked --workspace
 
-FROM runtime AS main
-COPY --from=build /artifacts/release/main /usr/local/bin
-RUN ldd /usr/local/bin/main
-CMD ["main"]
+FROM runtime AS git-reflector
+COPY --from=build /artifacts/release/git-reflector /usr/local/bin
+RUN ldd /usr/local/bin/git-reflector
+CMD ["git-reflector"]

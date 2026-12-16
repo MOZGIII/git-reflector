@@ -1,5 +1,5 @@
 [package]
-name = "main"
+name = "git-reflector"
 version = "0.1.0"
 edition = "2024"
 publish = false
