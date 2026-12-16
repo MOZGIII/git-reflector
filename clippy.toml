@@ -1,0 +1,8 @@
+disallowed-methods = [
+  { path = "std::env::var", reason = "use `envfury`, it has a better API" },
+  { path = "std::env::var_os", reason = "use `envfury`, it has a better API" },
+  { path = "std::env::vars", reason = "use `envfury`, it has a better API" },
+  { path = "std::env::vars_os", reason = "use `envfury`, it has a better API" },
+  { path = "std::env::args", reason = "use `clap`, it is the expressive way to parse a command line" },
+  { path = "std::env::args_os", reason = "use `clap`, it is the expressive way to parse a command line" },
+]
