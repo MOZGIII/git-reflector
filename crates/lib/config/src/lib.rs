@@ -38,8 +38,10 @@ pub struct Config {
     pub credentials: std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
 
     /// The SSH host keys pinned for each upstream host, or port of one.
-    pub host_keys:
-        std::collections::HashMap<git_reflector_repo::HostSelector, Vec<ssh_key::public::KeyData>>,
+    pub host_keys: std::collections::HashMap<
+        git_reflector_repo::HostSelector,
+        mitsein::vec1::Vec1<ssh_key::public::KeyData>,
+    >,
 
     /// Who may reach what, and with which credential.
     pub policy: git_reflector_policy::Policy<std::sync::Arc<CredentialChain>>,
@@ -55,7 +57,23 @@ pub struct Limits {
     pub connections_per_identity: std::num::NonZeroUsize,
 
     /// How long a client has from connecting to logging in, SSH handshake included.
-    pub login_timeout: std::time::Duration,
+    pub login_timeout: NonZeroDuration,
+}
+
+/// A duration longer than zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NonZeroDuration(std::time::Duration);
+
+impl NonZeroDuration {
+    /// `seconds` long.
+    pub const fn from_secs(seconds: std::num::NonZeroU64) -> Self {
+        Self(std::time::Duration::from_secs(seconds.get()))
+    }
+
+    /// The duration, as a plain [`std::time::Duration`].
+    pub const fn get(self) -> std::time::Duration {
+        self.0
+    }
 }
 
 impl Limits {
@@ -63,7 +81,7 @@ impl Limits {
     pub const DEFAULT: Self = Self {
         connections: std::num::NonZeroUsize::new(512).unwrap(),
         connections_per_identity: std::num::NonZeroUsize::new(64).unwrap(),
-        login_timeout: std::time::Duration::from_secs(30),
+        login_timeout: NonZeroDuration::from_secs(std::num::NonZeroU64::new(30).unwrap()),
     };
 
     /// The limits `raw` sets, with the defaults for the rest.
@@ -75,9 +93,7 @@ impl Limits {
                 .unwrap_or(Self::DEFAULT.connections_per_identity),
             login_timeout: raw
                 .login_timeout_seconds
-                .map_or(Self::DEFAULT.login_timeout, |s| {
-                    std::time::Duration::from_secs(s.get())
-                }),
+                .map_or(Self::DEFAULT.login_timeout, NonZeroDuration::from_secs),
         }
     }
 }
@@ -150,6 +166,16 @@ pub enum CheckError {
         error: HostError,
     },
 
+    /// Two host entries are for the same host and port, spelled differently.
+    #[error("hosts.{host:?}: {selector} has another entry, spelled differently")]
+    DuplicateHost {
+        /// The later entry's key, as written.
+        host: String,
+
+        /// The host and port both entries are for.
+        selector: git_reflector_repo::HostSelector,
+    },
+
     /// A rewrite is invalid.
     #[error("rewrites[{index}]: {error}")]
     Rewrite {
@@ -177,10 +203,6 @@ pub enum HostError {
     /// The host, or its port, is invalid.
     #[error(transparent)]
     Host(#[from] git_reflector_repo::ParseHostSelectorError),
-
-    /// Another entry is for the same host and port, spelled differently.
-    #[error("{0} has another entry, spelled differently")]
-    Duplicate(git_reflector_repo::HostSelector),
 
     /// A host key isn't an OpenSSH public key.
     #[error("invalid host key: {0}")]
@@ -351,10 +373,12 @@ impl Config {
                     error,
                 })?;
             if hosts.insert(host.clone(), options).is_some() {
-                let error = HostError::Duplicate(host);
-                return Err(CheckError::Host { host: name, error });
+                return Err(CheckError::DuplicateHost {
+                    host: name,
+                    selector: host,
+                });
             }
-            if !keys.is_empty() {
+            if let Ok(keys) = mitsein::vec1::Vec1::try_from(keys) {
                 host_keys.insert(host, keys);
             }
         }
@@ -405,9 +429,9 @@ impl Config {
     pub fn pinned_keys(
         &self,
         address: &git_reflector_repo::Address,
-    ) -> &[ssh_key::public::KeyData] {
+    ) -> Option<&mitsein::slice1::Slice1<ssh_key::public::KeyData>> {
         git_reflector_repo::HostSelector::lookup(&self.host_keys, address)
-            .map_or(&[], Vec::as_slice)
+            .map(mitsein::vec1::Vec1::as_slice1)
     }
 
     /// What in the configuration is allowed but likely a mistake, as far as the configuration
@@ -509,9 +533,6 @@ fn parse_access(
     identities: &std::collections::BTreeSet<git_reflector_policy::IdentityName>,
     credentials: &std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
 ) -> Result<git_reflector_policy::AccessRule<std::sync::Arc<CredentialChain>>, AccessError> {
-    if raw.identities.is_empty() {
-        return Err(AccessError::NoIdentities);
-    }
     let rule_identities = raw
         .identities
         .iter()
@@ -522,7 +543,9 @@ fn parse_access(
                 .cloned()
                 .ok_or_else(|| AccessError::UnknownIdentity(name.clone()))
         })
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?
+        .try_into()
+        .map_err(|_| AccessError::NoIdentities)?;
     let credential = credentials
         .iter()
         .find(|(name, _)| name.as_str() == raw.upstream_credential)

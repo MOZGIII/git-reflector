@@ -179,6 +179,10 @@ enum CliError {
     #[error(transparent)]
     Config(#[from] git_reflector_config_loader::LoadError),
 
+    /// An edited configuration would be invalid.
+    #[error(transparent)]
+    ConfigText(#[from] git_reflector_config_loader::TextError),
+
     /// A file couldn't be read or written.
     #[error("{}: {error}", path.display())]
     Io {
@@ -215,7 +219,7 @@ enum CliError {
 
     /// The SSH agent couldn't be used.
     #[error(transparent)]
-    Agent(#[from] git_reflector_upstream::AgentError),
+    Agent(#[from] git_reflector_upstream::AgentKeysError),
 
     /// The identity to check has an invalid name.
     #[error(transparent)]
@@ -852,7 +856,7 @@ fn identities_add(
     };
     let old = std::fs::read_to_string(config_path).map_err(io)?;
     let format = git_reflector_config_loader::Format::from_path(config_path).ok_or_else(|| {
-        git_reflector_config_loader::LoadError::UnknownFormat {
+        git_reflector_config_loader::TextError::UnknownFormat {
             path: config_path.to_owned(),
         }
     })?;

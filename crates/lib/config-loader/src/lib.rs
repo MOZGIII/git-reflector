@@ -124,19 +124,9 @@ pub fn locate(dir: &std::path::Path) -> Option<LocatedFile> {
     })
 }
 
-/// Why the configuration couldn't be loaded.
+/// Why the configuration file couldn't be loaded.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
-    /// The file's extension names no format.
-    #[error(
-        "{}: unknown configuration format; name the file *.json, *.jsonc, *.toml, *.yaml or *.yml",
-        path.display()
-    )]
-    UnknownFormat {
-        /// The file.
-        path: std::path::PathBuf,
-    },
-
     /// The file couldn't be read.
     #[error("reading {}: {error}", path.display())]
     Read {
@@ -147,7 +137,25 @@ pub enum LoadError {
         error: std::io::Error,
     },
 
-    /// The file isn't of the configuration's shape.
+    /// What the file holds is invalid.
+    #[error(transparent)]
+    Text(#[from] TextError),
+}
+
+/// Why a configuration file's text is invalid.
+#[derive(Debug, thiserror::Error)]
+pub enum TextError {
+    /// The file's extension names no format.
+    #[error(
+        "{}: unknown configuration format; name the file *.json, *.jsonc, *.toml, *.yaml or *.yml",
+        path.display()
+    )]
+    UnknownFormat {
+        /// The file.
+        path: std::path::PathBuf,
+    },
+
+    /// The text isn't of the configuration's shape.
     #[error("{}: {error}", path.display())]
     Parse {
         /// The file.
@@ -157,7 +165,7 @@ pub enum LoadError {
         error: ParseError,
     },
 
-    /// The configuration in the file is invalid.
+    /// The configuration in the text is invalid.
     #[error("{}: {error}", path.display())]
     Check {
         /// The file.
@@ -175,7 +183,7 @@ pub fn load(path: &std::path::Path) -> Result<git_reflector_config::Config, Load
         path: path.to_owned(),
         error,
     })?;
-    load_text(path, &text)
+    Ok(load_text(path, &text)?)
 }
 
 /// Checks `text` as the content of the configuration file at `path`: in the format its
@@ -183,11 +191,11 @@ pub fn load(path: &std::path::Path) -> Result<git_reflector_config::Config, Load
 pub fn load_text(
     path: &std::path::Path,
     text: &str,
-) -> Result<git_reflector_config::Config, LoadError> {
-    let format = Format::from_path(path).ok_or_else(|| LoadError::UnknownFormat {
+) -> Result<git_reflector_config::Config, TextError> {
+    let format = Format::from_path(path).ok_or_else(|| TextError::UnknownFormat {
         path: path.to_owned(),
     })?;
-    let file = format.parse(text).map_err(|error| LoadError::Parse {
+    let file = format.parse(text).map_err(|error| TextError::Parse {
         path: path.to_owned(),
         error,
     })?;
@@ -196,7 +204,7 @@ pub fn load_text(
         dir: path.parent().unwrap_or_else(|| std::path::Path::new("")),
         home: home.as_deref(),
     };
-    git_reflector_config::Config::check(file, paths).map_err(|error| LoadError::Check {
+    git_reflector_config::Config::check(file, paths).map_err(|error| TextError::Check {
         path: path.to_owned(),
         error: Box::new(error),
     })
@@ -226,7 +234,7 @@ pub fn warnings(config: &git_reflector_config::Config) -> Vec<git_reflector_conf
 
 mod edit;
 
-pub use self::edit::{EditError, add_identity_key};
+pub use self::edit::{EditError, EditTextError, add_identity_key};
 
 #[cfg(test)]
 mod tests;

@@ -4,7 +4,7 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessRule<C> {
     /// The identities the rule is for.
-    pub identities: Vec<crate::IdentityName>,
+    pub identities: mitsein::vec1::Vec1<crate::IdentityName>,
 
     /// A pattern over the URLs of the repositories the rule is for.
     pub url: git_reflector_repo::Pattern,

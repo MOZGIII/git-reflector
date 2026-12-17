@@ -115,16 +115,11 @@ fn full_config() {
             .key_data()
             .clone()
     };
-    assert_eq!(c.pinned_keys(&address("git@git.example:x")), [key(K1)]);
-    assert_eq!(
-        c.pinned_keys(&address("ssh://git@git.example:2222/x")),
-        [key(K2)]
-    );
-    assert_eq!(
-        c.pinned_keys(&address("ssh://git@git.example:2200/x")),
-        [key(K1)]
-    );
-    assert_eq!(c.pinned_keys(&address("git@github.com:x")), []);
+    let pinned = |url| c.pinned_keys(&address(url)).map(|keys| keys.to_vec());
+    assert_eq!(pinned("git@git.example:x"), Some(vec![key(K1)]));
+    assert_eq!(pinned("ssh://git@git.example:2222/x"), Some(vec![key(K2)]));
+    assert_eq!(pinned("ssh://git@git.example:2200/x"), Some(vec![key(K1)]));
+    assert_eq!(pinned("git@github.com:x"), None);
 
     let backend = c.policy.resolve("/github/MyOrg/backend").unwrap();
     let grant = c.policy.authorize_write(&id("alice"), &backend).unwrap();
@@ -183,7 +178,10 @@ fn limits() {
         c.limits.connections_per_identity,
         crate::Limits::DEFAULT.connections_per_identity
     );
-    assert_eq!(c.limits.login_timeout, std::time::Duration::from_secs(5));
+    assert_eq!(
+        c.limits.login_timeout.get(),
+        std::time::Duration::from_secs(5)
+    );
     for bad in [
         "[limits]\nconnections = 0",
         "[limits]\nlogin_timeout_seconds = -1",

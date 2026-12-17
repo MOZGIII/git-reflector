@@ -115,7 +115,7 @@ pub async fn run(
             identity_slot: None,
             logged_in: Some(logged_in),
         };
-        let deadline = tokio::time::Instant::now() + limits.login_timeout;
+        let deadline = tokio::time::Instant::now() + limits.login_timeout.get();
         let config = std::sync::Arc::clone(&config);
         let disconnect = disconnect.clone();
         sessions.spawn(async move {

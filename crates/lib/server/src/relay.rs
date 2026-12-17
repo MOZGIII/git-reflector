@@ -80,10 +80,10 @@ pub async fn handle(request: Request) {
             )
             .await;
         }
-        Err(reason) => {
-            refuse(&mut entry, reason.clone());
+        Err(refusal) => {
+            refuse(&mut entry, refusal.to_string());
             record(&config, &audit, &entry).await;
-            crate::refuse(&client, format!("access denied: {reason}")).await;
+            crate::refuse(&client, format!("access denied: {refusal}")).await;
         }
     }
 }
@@ -95,35 +95,44 @@ fn refuse(entry: &mut git_reflector_audit::Entry, reason: String) {
     entry.exit_status = Some(1);
 }
 
+/// Why a request is refused.
+#[derive(Debug, thiserror::Error)]
+enum RefusalError {
+    /// The command isn't one the reflector runs.
+    #[error(transparent)]
+    Command(#[from] crate::CommandError),
+
+    /// The request path names no repository.
+    #[error(transparent)]
+    Resolve(#[from] git_reflector_policy::ResolveError),
+
+    /// No rule lets the identity fetch from the repository.
+    #[error(transparent)]
+    Read(#[from] git_reflector_policy::NoRuleError),
+
+    /// No rule lets the identity push to the repository.
+    #[error(transparent)]
+    Write(#[from] git_reflector_policy::AuthorizeWriteError),
+}
+
 /// Checks `command` from `identity` against the policy, noting in `entry` what it finds.
-/// Returns what to do, or why not, in words for the client.
+/// Returns what to do, or why not.
 fn decide(
     config: &git_reflector_config::Config,
     identity: &git_reflector_policy::IdentityName,
     command: &str,
     entry: &mut git_reflector_audit::Entry,
-) -> Result<Plan, String> {
-    let command: crate::Command = command
-        .parse()
-        .map_err(|e: crate::CommandError| e.to_string())?;
+) -> Result<Plan, RefusalError> {
+    let command: crate::Command = command.parse()?;
     entry.service = Some(command.service.program().to_owned());
-    let repo = config
-        .policy
-        .resolve(&command.path)
-        .map_err(|e| e.to_string())?;
+    let repo = config.policy.resolve(&command.path)?;
     entry.url = Some(repo.to_string());
     let (index, credential, push) = if command.service.writes() {
-        let grant = config
-            .policy
-            .authorize_write(identity, &repo)
-            .map_err(|e| e.to_string())?;
+        let grant = config.policy.authorize_write(identity, &repo)?;
         let push = grant.push.restricts().then(|| grant.push.clone());
         (grant.index, &grant.rule.upstream_credential, push)
     } else {
-        let grant = config
-            .policy
-            .authorize_read(identity, &repo)
-            .map_err(|e| e.to_string())?;
+        let grant = config.policy.authorize_read(identity, &repo)?;
         (grant.index, &grant.rule.upstream_credential, None)
     };
     entry.repository_rule = Some(index);

@@ -103,7 +103,7 @@ impl Inspector {
             if line.starts_with("push-cert") {
                 return Err(InspectError::Signed);
             }
-            let (refname, change) = parse_command(line)?;
+            let (refname, change) = parse_command(line).ok_or(InspectError::Command)?;
             rules.check(refname, change)?;
             self.refs.push(refname.to_owned());
         }
@@ -121,23 +121,21 @@ impl Inspector {
     }
 }
 
-/// Parses `<old-oid> <new-oid> <refname>`.
-fn parse_command(line: &str) -> Result<(&str, git_reflector_policy::RefChange), InspectError> {
+/// Parses `<old-oid> <new-oid> <refname>`, if `line` is one.
+fn parse_command(line: &str) -> Option<(&str, git_reflector_policy::RefChange)> {
     let mut parts = line.splitn(3, ' ');
-    let (Some(old), Some(new), Some(refname)) = (parts.next(), parts.next(), parts.next()) else {
-        return Err(InspectError::Command);
-    };
+    let (old, new, refname) = (parts.next()?, parts.next()?, parts.next()?);
     // SHA-1 or SHA-256 object names, both of the same kind.
     let oid = |s: &str| matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit());
     if !oid(old) || !oid(new) || old.len() != new.len() || !valid_refname(refname) {
-        return Err(InspectError::Command);
+        return None;
     }
     let change = if new.bytes().all(|b| b == b'0') {
         git_reflector_policy::RefChange::Delete
     } else {
         git_reflector_policy::RefChange::Set
     };
-    Ok((refname, change))
+    Some((refname, change))
 }
 
 /// Whether `name` could be a ref git accepts. Not every rule of `git check-ref-format`, only

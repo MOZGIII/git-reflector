@@ -5,9 +5,9 @@ pub type AgentClient = russh::keys::agent::client::AgentClient<
     Box<dyn russh::keys::agent::client::AgentStream + Send + Unpin + 'static>,
 >;
 
-/// Why the SSH agent couldn't be used.
+/// Why the SSH agent couldn't be reached.
 #[derive(Debug, thiserror::Error)]
-pub enum AgentError {
+pub enum AgentConnectError {
     /// No agent is configured, and `SSH_AUTH_SOCK` isn't set.
     #[error("no SSH agent: SSH_AUTH_SOCK is not set and `agent` is not configured")]
     NoAgent,
@@ -29,30 +29,42 @@ pub enum AgentError {
         /// What failed.
         error: Box<russh::keys::Error>,
     },
+}
+
+/// The SSH agent didn't list its keys.
+#[derive(Debug, thiserror::Error)]
+#[error("listing the SSH agent's keys: {0}")]
+pub struct AgentListError(pub Box<russh::keys::Error>);
+
+/// Why the SSH agent's keys couldn't be listed.
+#[derive(Debug, thiserror::Error)]
+pub enum AgentKeysError {
+    /// The agent couldn't be reached.
+    #[error(transparent)]
+    Connect(#[from] AgentConnectError),
 
     /// The agent didn't list its keys.
-    #[error("listing the SSH agent's keys: {0}")]
-    List(Box<russh::keys::Error>),
+    #[error(transparent)]
+    List(#[from] AgentListError),
 }
 
 /// Connects to the agent at `location`, or to the platform's default agent.
 pub async fn connect(
     location: Option<&git_reflector_config::AgentLocation>,
-) -> Result<AgentClient, AgentError> {
+) -> Result<AgentClient, AgentConnectError> {
     #[cfg(unix)]
     {
         let path = match location {
             Some(git_reflector_config::AgentLocation::Path(path)) => path.clone(),
             Some(git_reflector_config::AgentLocation::Pageant) => {
-                return Err(AgentError::Unsupported("Pageant"));
+                return Err(AgentConnectError::Unsupported("Pageant"));
             }
-            None => {
-                envfury::maybe::<std::path::PathBuf>("SSH_AUTH_SOCK")?.ok_or(AgentError::NoAgent)?
-            }
+            None => envfury::maybe::<std::path::PathBuf>("SSH_AUTH_SOCK")?
+                .ok_or(AgentConnectError::NoAgent)?,
         };
         let client = russh::keys::agent::client::AgentClient::connect_uds(&path)
             .await
-            .map_err(|error| AgentError::Connect {
+            .map_err(|error| AgentConnectError::Connect {
                 location: path.display().to_string(),
                 error: Box::new(error),
             })?;
@@ -66,7 +78,7 @@ pub async fn connect(
             Some(git_reflector_config::AgentLocation::Pageant) => {
                 let client = russh::keys::agent::client::AgentClient::connect_pageant()
                     .await
-                    .map_err(|error| AgentError::Connect {
+                    .map_err(|error| AgentConnectError::Connect {
                         location: "Pageant".to_owned(),
                         error: Box::new(error),
                     })?;
@@ -78,7 +90,7 @@ pub async fn connect(
         };
         let client = russh::keys::agent::client::AgentClient::connect_named_pipe(&path)
             .await
-            .map_err(|error| AgentError::Connect {
+            .map_err(|error| AgentConnectError::Connect {
                 location: path.display().to_string(),
                 error: Box::new(error),
             })?;
@@ -87,7 +99,7 @@ pub async fn connect(
     #[cfg(not(any(unix, windows)))]
     {
         let _ = location;
-        Err(AgentError::Unsupported("an SSH agent"))
+        Err(AgentConnectError::Unsupported("an SSH agent"))
     }
 }
 
@@ -95,7 +107,7 @@ pub async fn connect(
 pub async fn keys(
     agent: &mut AgentClient,
     selector: &git_reflector_config::AgentKey,
-) -> Result<Vec<ssh_key::PublicKey>, AgentError> {
+) -> Result<Vec<ssh_key::PublicKey>, AgentListError> {
     Ok(list(agent)
         .await?
         .into_iter()
@@ -110,11 +122,13 @@ pub async fn keys(
 }
 
 /// The agent's plain public keys and their comments. Certificates are left out.
-async fn list(agent: &mut AgentClient) -> Result<Vec<(ssh_key::PublicKey, String)>, AgentError> {
+async fn list(
+    agent: &mut AgentClient,
+) -> Result<Vec<(ssh_key::PublicKey, String)>, AgentListError> {
     Ok(agent
         .request_identities()
         .await
-        .map_err(|error| AgentError::List(Box::new(error)))?
+        .map_err(|error| AgentListError(Box::new(error)))?
         .into_iter()
         .filter_map(|identity| match identity {
             russh::keys::agent::AgentIdentity::PublicKey { key, comment } => Some((key, comment)),
@@ -127,6 +141,6 @@ async fn list(agent: &mut AgentClient) -> Result<Vec<(ssh_key::PublicKey, String
 /// comments.
 pub async fn agent_keys(
     location: Option<&git_reflector_config::AgentLocation>,
-) -> Result<Vec<(ssh_key::PublicKey, String)>, AgentError> {
-    list(&mut connect(location).await?).await
+) -> Result<Vec<(ssh_key::PublicKey, String)>, AgentKeysError> {
+    Ok(list(&mut connect(location).await?).await?)
 }

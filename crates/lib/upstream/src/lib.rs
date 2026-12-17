@@ -3,7 +3,7 @@
 mod agent;
 mod host_key;
 
-pub use self::agent::{AgentClient, AgentError, agent_keys};
+pub use self::agent::{AgentClient, AgentConnectError, AgentKeysError, AgentListError, agent_keys};
 pub use self::host_key::HostKeyError;
 
 use self::host_key::HostKeyCheck;
@@ -20,9 +20,9 @@ pub struct Target<'a> {
     /// Where the repository lives.
     pub address: &'a git_reflector_repo::Address,
 
-    /// The host keys pinned for the host. If there are any, the host must present one of them,
+    /// The host keys pinned for the host, if any are. The host must present one of them then,
     /// and `known_hosts` isn't consulted.
-    pub pinned_keys: &'a [ssh_key::public::KeyData],
+    pub pinned_keys: Option<&'a mitsein::slice1::Slice1<ssh_key::public::KeyData>>,
 
     /// A `known_hosts` file for hosts without pinned keys.
     pub known_hosts: Option<&'a std::path::Path>,
@@ -99,9 +99,13 @@ pub enum LoginError {
     #[error(transparent)]
     Passphrase(#[from] envfury::Error<envfury::ValueError<std::convert::Infallible>>),
 
-    /// The SSH agent couldn't be used.
+    /// The SSH agent couldn't be reached.
     #[error(transparent)]
-    Agent(#[from] AgentError),
+    AgentConnect(#[from] AgentConnectError),
+
+    /// The SSH agent didn't list its keys.
+    #[error(transparent)]
+    AgentList(#[from] AgentListError),
 
     /// No key in the agent fits the credential.
     #[error("no matching key in the SSH agent")]

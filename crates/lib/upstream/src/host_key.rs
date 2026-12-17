@@ -68,8 +68,8 @@ pub struct HostKeyCheck {
     /// The port to check against `known_hosts`.
     port: u16,
 
-    /// The keys pinned for the host.
-    pinned: Vec<ssh_key::public::KeyData>,
+    /// The keys pinned for the host, if any are.
+    pinned: Option<mitsein::vec1::Vec1<ssh_key::public::KeyData>>,
 
     /// The `known_hosts` file, if any.
     known_hosts: Option<std::path::PathBuf>,
@@ -85,19 +85,25 @@ impl HostKeyCheck {
         let check = Self {
             host: target.address.host.connect_name().to_owned(),
             port: target.address.port.get(),
-            pinned: target.pinned_keys.to_vec(),
+            pinned: target.pinned_keys.map(mitsein::slice1::Slice1::to_vec1),
             known_hosts: target.known_hosts.map(std::path::Path::to_owned),
             rejection: std::sync::Arc::clone(&rejection),
         };
         (check, rejection)
     }
 
-    /// Whether `key` is the host's, or why not.
-    fn check(&self, key: &ssh_key::PublicKey) -> Result<(), HostKeyError> {
+    /// Whether `presented` is the host's key, or why not.
+    fn check(&self, presented: &russh::keys::PublicKeyOrCertificate) -> Result<(), HostKeyError> {
+        let key = match presented {
+            russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => key,
+            russh::keys::PublicKeyOrCertificate::Certificate(_) => {
+                return Err(HostKeyError::Certificate(self.host.clone()));
+            }
+        };
         let target = format!("{}:{}", self.host, self.port);
         let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
-        if !self.pinned.is_empty() {
-            return if self.pinned.contains(key.key_data()) {
+        if let Some(pinned) = &self.pinned {
+            return if pinned.contains(key.key_data()) {
                 Ok(())
             } else {
                 Err(HostKeyError::NotPinned {
@@ -133,13 +139,7 @@ impl russh::client::Handler for HostKeyCheck {
         &mut self,
         key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        let result = match key {
-            russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => self.check(key),
-            russh::keys::PublicKeyOrCertificate::Certificate(_) => {
-                Err(HostKeyError::Certificate(self.host.clone()))
-            }
-        };
-        match result {
+        match self.check(key) {
             Ok(()) => Ok(true),
             Err(error) => {
                 self.rejection.set(error);
@@ -175,12 +175,15 @@ mod tests {
         let pinned: Vec<_> = pinned.iter().map(|k| key(k).key_data().clone()).collect();
         let target = crate::Target {
             address: &url.address,
-            pinned_keys: &pinned,
+            pinned_keys: mitsein::slice1::Slice1::try_from_slice(&pinned).ok(),
             known_hosts,
             agent: None,
         };
         let (check, _) = super::HostKeyCheck::new(&target);
-        check.check(&key(presented))
+        check.check(&russh::keys::PublicKeyOrCertificate::PublicKey {
+            key: key(presented),
+            hash_alg: None,
+        })
     }
 
     /// A `known_hosts` file with `text`, in a directory of its own.

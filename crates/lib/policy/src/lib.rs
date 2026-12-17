@@ -188,7 +188,7 @@ mod tests {
             ],
             access: vec![
                 crate::AccessRule {
-                    identities: vec![id("alice")],
+                    identities: mitsein::vec1::Vec1::from_one(id("alice")),
                     url: "git@github.com:myorg/backend".parse().unwrap(),
                     permission: crate::Permission::Write(crate::PushRules {
                         refs: crate::RefFilter::Matching(mitsein::vec1::Vec1::from_one(
@@ -199,7 +199,7 @@ mod tests {
                     upstream_credential: "me",
                 },
                 crate::AccessRule {
-                    identities: vec![id("alice"), id("bob")],
+                    identities: vec![id("alice"), id("bob")].try_into().unwrap(),
                     url: "git@github.com:myorg/*".parse().unwrap(),
                     permission: crate::Permission::Read,
                     upstream_credential: "deploy",

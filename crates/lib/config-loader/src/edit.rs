@@ -7,6 +7,14 @@ pub enum EditError {
     #[error("{0} configurations can't be edited without losing their comments")]
     Unsupported(crate::Format),
 
+    /// The text can't be edited as it is.
+    #[error(transparent)]
+    Text(#[from] EditTextError),
+}
+
+/// Why a configuration's text, in a format that can be edited, couldn't be.
+#[derive(Debug, thiserror::Error)]
+pub enum EditTextError {
     /// The text isn't valid in its format.
     #[error("{0}")]
     Syntax(String),
@@ -25,44 +33,44 @@ pub fn add_identity_key(
     key: &str,
 ) -> Result<String, EditError> {
     match format {
-        crate::Format::Toml => add_toml(text, identity.as_str(), key),
-        crate::Format::Jsonc => add_jsonc(text, identity.as_str(), key),
+        crate::Format::Toml => Ok(add_toml(text, identity.as_str(), key)?),
+        crate::Format::Jsonc => Ok(add_jsonc(text, identity.as_str(), key)?),
         crate::Format::Yaml => Err(EditError::Unsupported(format)),
     }
 }
 
 /// [`add_identity_key`] for TOML.
-fn add_toml(text: &str, identity: &str, key: &str) -> Result<String, EditError> {
+fn add_toml(text: &str, identity: &str, key: &str) -> Result<String, EditTextError> {
     let mut document: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|error: toml_edit::TomlError| EditError::Syntax(error.to_string()))?;
+        .map_err(|error: toml_edit::TomlError| EditTextError::Syntax(error.to_string()))?;
     let identities = document
         .entry("identities")
         .or_insert_with(toml_edit::table)
         .as_table_like_mut()
-        .ok_or_else(|| EditError::Shape("identities".to_owned()))?;
+        .ok_or_else(|| EditTextError::Shape("identities".to_owned()))?;
     let keys = identities
         .entry(identity)
         .or_insert(toml_edit::value(toml_edit::Array::new()))
         .as_array_mut()
-        .ok_or_else(|| EditError::Shape(format!("identities.{identity}")))?;
+        .ok_or_else(|| EditTextError::Shape(format!("identities.{identity}")))?;
     keys.push(key);
     Ok(document.to_string())
 }
 
 /// [`add_identity_key`] for JSONC.
-fn add_jsonc(text: &str, identity: &str, key: &str) -> Result<String, EditError> {
+fn add_jsonc(text: &str, identity: &str, key: &str) -> Result<String, EditTextError> {
     let root = jsonc_parser::cst::CstRootNode::parse(text, &crate::jsonc_options())
-        .map_err(|error| EditError::Syntax(error.to_string()))?;
+        .map_err(|error| EditTextError::Syntax(error.to_string()))?;
     let config = root
         .object_value_or_create()
-        .ok_or_else(|| EditError::Shape("the top level".to_owned()))?;
+        .ok_or_else(|| EditTextError::Shape("the top level".to_owned()))?;
     let identities = config
         .object_value_or_create("identities")
-        .ok_or_else(|| EditError::Shape("identities".to_owned()))?;
+        .ok_or_else(|| EditTextError::Shape("identities".to_owned()))?;
     let keys = identities
         .array_value_or_create(identity)
-        .ok_or_else(|| EditError::Shape(format!("identities.{identity}")))?;
+        .ok_or_else(|| EditTextError::Shape(format!("identities.{identity}")))?;
     keys.append(jsonc_parser::cst::CstInputValue::String(key.to_owned()));
     Ok(root.to_string())
 }
