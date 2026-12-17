@@ -100,7 +100,7 @@ pub enum Root {
 /// Why a string isn't a repository URL or pattern.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseAddressError {
-    /// The user part, up to `@`, is missing.
+    /// The text has neither URL form: the `@`, the `:` or the `/` before the path is missing.
     #[error("expected user@host:path or ssh://user@host[:port]/path")]
     Syntax,
 

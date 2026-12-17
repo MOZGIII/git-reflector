@@ -201,18 +201,39 @@ pub fn load_text(
     })
 }
 
+/// Something in a configuration that is allowed but likely a mistake.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LoadWarning {
+    /// The configuration itself shows it.
+    #[error(transparent)]
+    Config(#[from] git_reflector_config::Warning),
+
+    /// A credential's key file doesn't exist.
+    #[error("upstream_credentials.{name}[{index}]: {} does not exist", path.display())]
+    MissingKeyFile {
+        /// The chain the credential is in.
+        name: git_reflector_config::CredentialName,
+
+        /// The credential's index in the chain.
+        index: usize,
+
+        /// The key file.
+        path: std::path::PathBuf,
+    },
+}
+
 /// What in `config` is allowed but likely a mistake: [`Config::warnings`], and what a look at
 /// the file system finds, such as key files that don't exist.
 ///
 /// [`Config::warnings`]: git_reflector_config::Config::warnings
-pub fn warnings(config: &git_reflector_config::Config) -> Vec<git_reflector_config::Warning> {
-    let mut warnings = config.warnings();
+pub fn warnings(config: &git_reflector_config::Config) -> Vec<LoadWarning> {
+    let mut warnings: Vec<LoadWarning> = config.warnings().into_iter().map(Into::into).collect();
     for (name, chain) in &config.credentials {
         for (index, credential) in chain.credentials.iter().enumerate() {
             if let git_reflector_config::Credential::KeyFile(key_file) = credential
                 && !key_file.path.exists()
             {
-                warnings.push(git_reflector_config::Warning::MissingKeyFile {
+                warnings.push(LoadWarning::MissingKeyFile {
                     name: name.clone(),
                     index,
                     path: key_file.path.clone(),

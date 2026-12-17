@@ -6,7 +6,7 @@ mod credential;
 pub mod file;
 
 pub use self::credential::{
-    AgentKey, Credential, CredentialChain, CredentialError, CredentialName, KeyFile,
+    AgentKey, Credential, CredentialChain, CredentialError, CredentialName, EnvVarName, KeyFile,
     ParseCredentialNameError,
 };
 
@@ -232,9 +232,13 @@ pub enum RewriteError {
     #[error("url: {0}")]
     Url(git_reflector_repo::ParseUrlError),
 
-    /// The URL prefix is invalid.
+    /// The address part of the URL prefix is invalid.
     #[error("url: {0}")]
-    Prefix(git_reflector_repo::ParseUrlPrefixError),
+    PrefixAddress(git_reflector_repo::ParseAddressError),
+
+    /// The path part of the URL prefix is invalid.
+    #[error("url: {0}")]
+    PrefixPath(git_reflector_repo::ParsePathError),
 }
 
 /// What is wrong with an access rule.
@@ -283,20 +287,6 @@ pub enum Warning {
     /// No access rule names a credential.
     #[error("upstream_credentials.{0} is used by no [[repositories]] entry")]
     UnusedCredential(CredentialName),
-
-    /// A credential's key file doesn't exist. Only a check of the file system finds this, so
-    /// [`Config::warnings`] never reports it.
-    #[error("upstream_credentials.{name}[{index}]: {} does not exist", path.display())]
-    MissingKeyFile {
-        /// The chain the credential is in.
-        name: CredentialName,
-
-        /// The credential's index in the chain.
-        index: usize,
-
-        /// The key file.
-        path: std::path::PathBuf,
-    },
 }
 
 /// Where the paths in a configuration lead.
@@ -436,8 +426,10 @@ impl Config {
         })
     }
 
-    /// The SSH host keys pinned for the host at `address`: those for its exact port if any are
-    /// listed, else those for the whole host.
+    /// The SSH host keys pinned for the host at `address`, as [`HostSelector::lookup`] finds
+    /// them.
+    ///
+    /// [`HostSelector::lookup`]: git_reflector_repo::HostSelector::lookup
     pub fn pinned_keys(
         &self,
         address: &git_reflector_repo::Address,
@@ -523,7 +515,12 @@ fn parse_rewrite(raw: file::Rewrite) -> Result<git_reflector_policy::Rewrite, Re
         Some(path) => {
             let url = raw.url.parse().map_err(|error| match error {
                 git_reflector_repo::ParseUrlPrefixError::NoWildcard => RewriteError::UrlNotWildcard,
-                error => RewriteError::Prefix(error),
+                git_reflector_repo::ParseUrlPrefixError::Address(error) => {
+                    RewriteError::PrefixAddress(error)
+                }
+                git_reflector_repo::ParseUrlPrefixError::Path(error) => {
+                    RewriteError::PrefixPath(error)
+                }
             })?;
             Ok(git_reflector_policy::Rewrite::Prefix { path, url })
         }

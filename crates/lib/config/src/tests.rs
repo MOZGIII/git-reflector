@@ -156,7 +156,7 @@ fn full_config() {
         dep.as_slice(),
         [crate::Credential::KeyFile(crate::KeyFile {
             path: "/nonexistent/key".into(),
-            passphrase_env: Some("DEP_PASS".to_owned()),
+            passphrase_env: super::EnvVarName::parse("DEP_PASS"),
         })]
     );
     let me = &c.credentials[&"me".parse().unwrap()].credentials;

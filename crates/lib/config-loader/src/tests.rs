@@ -298,8 +298,10 @@ alice = []
     assert_eq!(
         super::warnings(&config),
         [
-            git_reflector_config::Warning::IdentityWithoutKeys("alice".parse().unwrap()),
-            git_reflector_config::Warning::MissingKeyFile {
+            super::LoadWarning::Config(git_reflector_config::Warning::IdentityWithoutKeys(
+                "alice".parse().unwrap()
+            )),
+            super::LoadWarning::MissingKeyFile {
                 name: "c".parse().unwrap(),
                 index: 1,
                 path: dir.join("missing"),

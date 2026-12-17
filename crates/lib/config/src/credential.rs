@@ -78,7 +78,26 @@ pub struct KeyFile {
     pub path: std::path::PathBuf,
 
     /// The environment variable that holds the passphrase, if the key has one.
-    pub passphrase_env: Option<String>,
+    pub passphrase_env: Option<EnvVarName>,
+}
+
+/// The name of an environment variable: letters, digits and `_`, not starting with a digit.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EnvVarName(String);
+
+impl EnvVarName {
+    /// Checks `s` and wraps it, or returns `None` if it isn't a valid name.
+    pub fn parse(s: &str) -> Option<Self> {
+        let valid = !s.is_empty()
+            && !s.starts_with(|c: char| c.is_ascii_digit())
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        valid.then(|| Self(s.to_owned()))
+    }
+
+    /// The name.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// Why a credential entry is invalid.
@@ -125,17 +144,13 @@ pub fn parse(
             Ok(Credential::Agent(key))
         }
         (None, Some(path)) => {
-            if let Some(name) = &raw.passphrase_env {
-                let valid = !name.is_empty()
-                    && !name.starts_with(|c: char| c.is_ascii_digit())
-                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-                if !valid {
-                    return Err(CredentialError::EnvName(name.clone()));
-                }
-            }
+            let passphrase_env = raw
+                .passphrase_env
+                .map(|name| EnvVarName::parse(&name).ok_or(CredentialError::EnvName(name)))
+                .transpose()?;
             Ok(Credential::KeyFile(KeyFile {
                 path: paths.resolve(&path),
-                passphrase_env: raw.passphrase_env,
+                passphrase_env,
             }))
         }
         _ => Err(CredentialError::Kind),

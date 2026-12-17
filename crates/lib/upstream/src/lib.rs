@@ -209,7 +209,7 @@ async fn login(
     match credential {
         git_reflector_config::Credential::KeyFile(key_file) => {
             let passphrase = match &key_file.passphrase_env {
-                Some(name) => envfury::maybe::<String>(name.clone())?,
+                Some(name) => envfury::maybe::<String>(name.as_str().to_owned())?,
                 None => None,
             };
             let key = russh::keys::load_secret_key(&key_file.path, passphrase.as_deref()).map_err(
