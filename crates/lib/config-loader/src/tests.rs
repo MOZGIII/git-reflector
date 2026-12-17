@@ -266,7 +266,7 @@ fn starter_config() {
     let file = super::Format::Toml.parse(super::STARTER).unwrap();
     let config = git_reflector_config::Config::check(file, paths()).unwrap();
     assert_eq!(super::warnings(&config), []);
-    assert_eq!(config.host_keys.len(), 3);
+    assert_eq!(config.upstream_host_keys.len(), 3);
     assert_eq!(config.policy.hosts.len(), 3);
     assert_eq!(config.policy.rewrites.len(), 2);
     assert_eq!(

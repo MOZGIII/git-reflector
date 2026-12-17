@@ -9,9 +9,9 @@ pub struct Config {
     #[serde(default = "default_listen")]
     pub listen: std::net::SocketAddr,
 
-    /// The SSH host key of the reflector itself.
-    #[serde(default = "default_host_key")]
-    pub host_key: String,
+    /// The SSH host keys of the reflector itself.
+    #[serde(default = "default_host_keys")]
+    pub host_keys: Vec<String>,
 
     /// Where to append the audit log, if anywhere.
     pub audit_log: Option<String>,
@@ -66,9 +66,9 @@ fn default_listen() -> std::net::SocketAddr {
     std::net::SocketAddr::from(([127, 0, 0, 1], 2222))
 }
 
-/// The `host_key` path when the file names none.
-fn default_host_key() -> String {
-    "host_ed25519_key".to_owned()
+/// The `host_keys` when the file names none.
+fn default_host_keys() -> Vec<String> {
+    vec!["host_ed25519_key".to_owned()]
 }
 
 /// An upstream credential: `agent`, or `key_file` with an optional `passphrase_env`.

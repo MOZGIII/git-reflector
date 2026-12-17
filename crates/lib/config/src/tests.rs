@@ -108,7 +108,7 @@ fn id(s: &str) -> git_reflector_policy::IdentityName {
 fn full_config() {
     let c = parse(&full());
     assert_eq!(c.listen, "0.0.0.0:2200".parse().unwrap());
-    assert_eq!(c.host_key, base().join("host_ed25519_key"));
+    assert_eq!(c.host_keys.as_slice(), [base().join("host_ed25519_key")]);
     assert_eq!(c.audit_log, Some(base().join("audit.jsonl")));
     assert_eq!(c.agent, Some(crate::AgentLocation::Pageant));
     assert_eq!(c.identities.len(), 3);
@@ -182,6 +182,15 @@ fn warnings() {
 }
 
 #[test]
+fn host_keys() {
+    let c = parse("host_keys = [\"keys/ed25519\", \"/etc/rsa\"]");
+    assert_eq!(
+        c.host_keys.as_slice(),
+        [base().join("keys/ed25519"), "/etc/rsa".into()]
+    );
+}
+
+#[test]
 fn limits() {
     assert_eq!(parse("").limits, crate::Limits::DEFAULT);
     let c = parse("[limits]\nconnections = 8\nlogin_timeout_seconds = 5");
@@ -232,6 +241,8 @@ fn rejects_bad_configs() {
         // Shape.
         "default_credential = \"x\"".to_owned(),
         "listen = \"localhost\"".to_owned(),
+        "host_keys = []".to_owned(),
+        "host_key = \"k\"".to_owned(),
         // Identities.
         format!("[identities]\n\"-a\" = [\"{K1}\"]"),
         "[identities]\na = [\"ssh-ed25519 nope\"]".to_owned(),

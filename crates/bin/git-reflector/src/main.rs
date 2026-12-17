@@ -223,6 +223,17 @@ enum HostKeyFileError {
         error: ssh_key::Error,
     },
 
+    /// A missing key's file name doesn't say what type of key to generate.
+    #[error(
+        "host key {} doesn't exist, and its name doesn't say what type of key to generate: \
+         put ed25519, ecdsa or rsa in it, as in ssh_host_ed25519_key",
+        path.display()
+    )]
+    UnknownType {
+        /// The key file.
+        path: std::path::PathBuf,
+    },
+
     /// A new key's file couldn't be written.
     #[error("{}: {error}", path.display())]
     Write {
@@ -575,14 +586,14 @@ fn serve(
     for warning in git_reflector_config_loader::warnings(&config) {
         tracing::warn!("{warning}");
     }
-    let key = load_or_create_host_key(&config.host_key)?;
+    let keys = load_or_create_host_keys(&config.host_keys)?;
     let listen = listen.unwrap_or(config.listen);
     let limits = config.limits;
     let runtime = tokio::runtime::Runtime::new().map_err(ServeError::Runtime)?;
     runtime.block_on(async {
         let shutdown = git_reflector_server::ShutdownTokens::default();
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
-        let result = git_reflector_server::run(config_path, key, listen, limits, shutdown).await;
+        let result = git_reflector_server::run(config_path, keys, listen, limits, shutdown).await;
         signals.abort();
         result.map_err(|error| ServeError::Server { listen, error })
     })?;
@@ -666,12 +677,14 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
         println!("wrote a starter config: {}", config_path.display());
     }
     let config = git_reflector_config_loader::load(config_path)?;
-    let key = load_or_create_host_key(&config.host_key)?;
-    println!(
-        "host key: {} ({})",
-        config.host_key.display(),
-        key.public_key().fingerprint(ssh_key::HashAlg::Sha256)
-    );
+    let keys = load_or_create_host_keys(&config.host_keys)?;
+    for (path, key) in config.host_keys.iter().zip(keys.iter()) {
+        println!(
+            "host key: {} ({})",
+            path.display(),
+            key.public_key().fingerprint(ssh_key::HashAlg::Sha256)
+        );
+    }
     Ok(std::process::ExitCode::SUCCESS)
 }
 
@@ -780,14 +793,15 @@ fn host_key(
     name: &str,
 ) -> Result<std::process::ExitCode, HostKeyCommandError> {
     let config = git_reflector_config_loader::load(config_path)?;
-    let key = load_or_create_host_key(&config.host_key)?;
-    let public = key
-        .public_key()
-        .to_openssh()
-        .map_err(HostKeyCommandError::Encode)?;
-    // `<algorithm> <base64>`, without the comment.
-    let key_part: Vec<&str> = public.split_whitespace().take(2).collect();
-    println!("{name} {}", key_part.join(" "));
+    for key in load_or_create_host_keys(&config.host_keys)? {
+        let public = key
+            .public_key()
+            .to_openssh()
+            .map_err(HostKeyCommandError::Encode)?;
+        // `<algorithm> <base64>`, without the comment.
+        let key_part: Vec<&str> = public.split_whitespace().take(2).collect();
+        println!("{name} {}", key_part.join(" "));
+    }
     Ok(std::process::ExitCode::SUCCESS)
 }
 
@@ -1123,7 +1137,37 @@ fn agent_keys(
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// Loads the host key at `path`, or generates an Ed25519 key there if there is none.
+/// Loads the host keys at `paths`, generating any that are missing.
+fn load_or_create_host_keys(
+    paths: &mitsein::slice1::Slice1<std::path::PathBuf>,
+) -> Result<mitsein::vec1::Vec1<ssh_key::PrivateKey>, HostKeyFileError> {
+    let (first, rest) = paths.split_first();
+    let mut keys = mitsein::vec1::Vec1::from_one(load_or_create_host_key(first)?);
+    for path in rest {
+        keys.push(load_or_create_host_key(path)?);
+    }
+    Ok(keys)
+}
+
+/// The type of key a host key file's name says, as OpenSSH names them: `ssh_host_ed25519_key`,
+/// `ssh_host_ecdsa_key`, `ssh_host_rsa_key`.
+fn host_key_algorithm(path: &std::path::Path) -> Option<ssh_key::Algorithm> {
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if name.contains("ed25519") {
+        Some(ssh_key::Algorithm::Ed25519)
+    } else if name.contains("ecdsa") {
+        Some(ssh_key::Algorithm::Ecdsa {
+            curve: ssh_key::EcdsaCurve::NistP256,
+        })
+    } else if name.contains("rsa") {
+        Some(ssh_key::Algorithm::Rsa { hash: None })
+    } else {
+        None
+    }
+}
+
+/// Loads the host key at `path`, or generates one there, of the type its name says, if there is
+/// none.
 fn load_or_create_host_key(
     path: &std::path::Path,
 ) -> Result<ssh_key::PrivateKey, HostKeyFileError> {
@@ -1134,8 +1178,10 @@ fn load_or_create_host_key(
     if path.exists() {
         return ssh_key::PrivateKey::read_openssh_file(path).map_err(key_error);
     }
-    let key = ssh_key::PrivateKey::random(&mut rand::rng(), ssh_key::Algorithm::Ed25519)
-        .map_err(key_error)?;
+    let algorithm = host_key_algorithm(path).ok_or_else(|| HostKeyFileError::UnknownType {
+        path: path.to_owned(),
+    })?;
+    let key = ssh_key::PrivateKey::random(&mut rand::rng(), algorithm).map_err(key_error)?;
     let io = |path: &std::path::Path| {
         let path = path.to_owned();
         move |error| HostKeyFileError::Write { path, error }
@@ -1174,4 +1220,28 @@ fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
         .create_new(true)
         .open(path)?
         .write_all(data)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn host_key_types_from_names() {
+        let algorithm = |name: &str| super::host_key_algorithm(std::path::Path::new(name));
+        assert_eq!(
+            algorithm("/etc/ssh_host_ed25519_key"),
+            Some(ssh_key::Algorithm::Ed25519)
+        );
+        assert_eq!(
+            algorithm("keys/ssh_host_ECDSA_key"),
+            Some(ssh_key::Algorithm::Ecdsa {
+                curve: ssh_key::EcdsaCurve::NistP256,
+            })
+        );
+        assert_eq!(
+            algorithm("host_rsa_key"),
+            Some(ssh_key::Algorithm::Rsa { hash: None })
+        );
+        assert_eq!(algorithm("rsa/host_key"), None, "only the file name counts");
+        assert_eq!(algorithm("host_key"), None);
+    }
 }

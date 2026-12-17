@@ -16,8 +16,8 @@ pub struct Config {
     /// The address the SSH server listens on.
     pub listen: std::net::SocketAddr,
 
-    /// The reflector's own SSH host key.
-    pub host_key: std::path::PathBuf,
+    /// The reflector's own SSH host keys.
+    pub host_keys: mitsein::vec1::Vec1<std::path::PathBuf>,
 
     /// Where to append the audit log, if anywhere.
     pub audit_log: Option<std::path::PathBuf>,
@@ -38,7 +38,7 @@ pub struct Config {
     pub credentials: std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
 
     /// The SSH host keys pinned for each upstream host, or port of one.
-    pub host_keys: std::collections::HashMap<
+    pub upstream_host_keys: std::collections::HashMap<
         git_reflector_repo::HostSelector,
         mitsein::vec1::Vec1<ssh_key::public::KeyData>,
     >,
@@ -111,6 +111,10 @@ pub enum AgentLocation {
 /// What is wrong with a configuration.
 #[derive(Debug, thiserror::Error)]
 pub enum CheckError {
+    /// `host_keys` names no key.
+    #[error("host_keys is empty; the reflector needs a host key")]
+    NoHostKeys,
+
     /// An identity has an invalid name.
     #[error("identities: {0}")]
     IdentityName(#[from] git_reflector_policy::ParseIdentityNameError),
@@ -365,7 +369,7 @@ impl Config {
         }
 
         let mut hosts = std::collections::HashMap::new();
-        let mut host_keys = std::collections::HashMap::new();
+        let mut upstream_host_keys = std::collections::HashMap::new();
         for (name, raw) in raw.hosts {
             let (host, options, keys) =
                 parse_host(&name, raw).map_err(|error| CheckError::Host {
@@ -379,7 +383,7 @@ impl Config {
                 });
             }
             if let Ok(keys) = mitsein::vec1::Vec1::try_from(keys) {
-                host_keys.insert(host, keys);
+                upstream_host_keys.insert(host, keys);
             }
         }
 
@@ -402,10 +406,18 @@ impl Config {
             })
             .collect::<Result<_, _>>()?;
 
+        let host_keys = raw
+            .host_keys
+            .iter()
+            .map(|path| paths.resolve(path))
+            .collect::<Vec<_>>()
+            .try_into()
+            .map_err(|_| CheckError::NoHostKeys)?;
+
         Ok(Self {
             listen: raw.listen,
             limits: Limits::from_file(raw.limits),
-            host_key: paths.resolve(&raw.host_key),
+            host_keys,
             audit_log: raw.audit_log.map(|p| paths.resolve(&p)),
             known_hosts: raw.known_hosts.map(|p| paths.resolve(&p)),
             agent: raw.agent.map(|agent| match agent.as_str() {
@@ -414,7 +426,7 @@ impl Config {
             }),
             identities,
             credentials,
-            host_keys,
+            upstream_host_keys,
             policy: git_reflector_policy::Policy {
                 identities: keys,
                 hosts,
@@ -430,7 +442,7 @@ impl Config {
         &self,
         address: &git_reflector_repo::Address,
     ) -> Option<&mitsein::slice1::Slice1<ssh_key::public::KeyData>> {
-        git_reflector_repo::HostSelector::lookup(&self.host_keys, address)
+        git_reflector_repo::HostSelector::lookup(&self.upstream_host_keys, address)
             .map(mitsein::vec1::Vec1::as_slice1)
     }
 

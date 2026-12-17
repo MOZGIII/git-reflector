@@ -60,14 +60,14 @@ impl ShutdownTokens {
 /// connections without a restart.
 pub async fn run(
     config_path: std::path::PathBuf,
-    host_key: russh::keys::PrivateKey,
+    host_keys: mitsein::vec1::Vec1<russh::keys::PrivateKey>,
     listen: std::net::SocketAddr,
     limits: git_reflector_config::Limits,
     shutdown: ShutdownTokens,
 ) -> std::io::Result<()> {
     let config = std::sync::Arc::new(russh::server::Config {
         methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]),
-        keys: vec![host_key],
+        keys: host_keys.into(),
         auth_rejection_time: AUTH_REJECTION_TIME,
         auth_rejection_time_initial: Some(std::time::Duration::ZERO),
         inactivity_timeout: Some(INACTIVITY_TIMEOUT),

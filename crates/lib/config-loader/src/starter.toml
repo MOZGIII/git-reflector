@@ -14,7 +14,10 @@
 # Relative paths are relative to this file.
 
 listen = "127.0.0.1:2222"
-host_key = "host_ed25519_key" # generated on first run
+# The reflector's own SSH host keys. A missing one is generated, of the type its file name says:
+# ed25519, ecdsa (P-256) or rsa (4096 bits), as in OpenSSH's ssh_host_<type>_key. Clients that
+# know only RSA, for example, need an RSA key here too.
+host_keys = ["host_ed25519_key"]
 audit_log = "audit.jsonl"
 # known_hosts = "~/.ssh/known_hosts"  # host keys for upstreams not pinned under [hosts]
 # agent = "/path/to/agent.sock"       # default: $SSH_AUTH_SOCK; on Windows the OpenSSH pipe, or "pageant"

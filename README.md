@@ -46,7 +46,7 @@ git clone ssh://git@gw:2222/github/myorg/backend
 ## Quick start
 
 ```bash
-git-reflector init                  # writes a starter config and generates the reflector's host key
+git-reflector init                  # writes a starter config and generates the reflector's host keys
 git-reflector agent-keys            # fingerprints of the keys in your SSH agent
 git-reflector identities add dev-box dev-box.pub   # a client's public key, as identity dev-box
 $EDITOR ~/.config/git-reflector/config.toml   # add identities, credentials, rewrites and repositories
@@ -118,6 +118,11 @@ keys is checked against the `known_hosts` file, if one is configured, and refuse
 A `[hosts]` key is a host, or a host and port: `[hosts."git.example:2222"]` applies to that port
 only, and wins over `[hosts."git.example"]` there.
 
+The reflector's own SSH host keys are `host_keys`: by default one Ed25519 key, generated on first
+run. List several to serve clients that need another key type, or to rotate keys without breaking
+clients' `known_hosts`. A missing key is generated, of the type its file name says, as in
+OpenSSH's `ssh_host_ed25519_key`, `ssh_host_ecdsa_key` and `ssh_host_rsa_key`.
+
 ## Running as a service
 
 `git-reflector service install` runs the reflector as a service of your own user, with the
@@ -139,7 +144,7 @@ configuration it found or the one `--config` names, and starts it; `service stat
    `git-reflector identities add dev-box dev-box.pub`. That keeps the rest of the configuration
    file, comments included, as it is; in a YAML configuration, it prints the lines to add.
 2. Trust the reflector: `git-reflector host-key "[192.0.2.10]:2222" >> ~/.ssh/known_hosts` (run
-   it on the reflector's host, then copy the line over).
+   it on the reflector's host, then copy the lines over, one per host key).
 3. Point git at the reflector, in one of two ways:
    - Use remotes that name it: `ssh://git@192.0.2.10:2222/github/myorg/backend.git`.
    - Keep the upstream URLs, and let git rewrite them. On the reflector's host,
@@ -155,7 +160,7 @@ configuration it found or the one `--config` names, and starts it; `service stat
 
 | Crate | Role |
 |---|---|
-| `crates/bin/git-reflector` | The command line: `serve`, `init`, `validate`, `check`, `host-key`, `agent-keys`. |
+| `crates/bin/git-reflector` | The command line: `serve`, `init`, `validate`, `check`, `host-key`, `agent-keys`, `identities`, `service`, `client-git-config`. |
 | `crates/lib/repo` | Repository URLs (`user@host:path`, `ssh://…`), URL prefixes, patterns, globs. |
 | `crates/lib/policy` | Identities, rewrites, access rules, push rules. |
 | `crates/lib/config` | The configuration's data model (`file`), its checks and warnings. |
