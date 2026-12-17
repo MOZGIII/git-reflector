@@ -1,17 +1,18 @@
 # git-reflector
 
-A **git proxy** for git over SSH. It gives **identities** (VMs, coding agents, CI jobs, …) git
-access to exactly the repositories you allow. Upstream it uses **credentials only the host holds**:
-keys in your SSH agent, or key files. Identity keys are never added to GitHub or GitLab; they work
-only against the reflector.
+A **git proxy** for git over SSH. It gives **identities** (other hosts, containers, VMs, CI jobs,
+…) git access to exactly the repositories you allow. Upstream it uses **credentials only the host
+holds**: keys in your SSH agent, or key files. Identity keys are never added to GitHub or GitLab;
+they work only against the reflector. A client is anything that connects with an identity's key,
+on this machine or another.
 
 Unlike an SSH jump host or port forward, the reflector is the endpoint clients log in to. It runs
 only the git services (fetch, clone, archive, push), checks each request against its policy, and
 relays the git protocol to the upstream over a connection of its own.
 
 ```
-identity (VM)                       git-reflector (host)                          upstream
-─────────────                       ────────────────────                          ────────
+identity (client)                   git-reflector (host)                          upstream
+─────────────────                   ────────────────────                          ────────
 git clone ssh://git@gw:2222/github/myorg/backend
   └─ own key ──────────────────────▶ 1. key → identity            [identities]
                                      2. path → upstream repo      [[rewrites]]
@@ -46,7 +47,7 @@ git-reflector init                  # writes a starter config and generates the 
 git-reflector agent-keys            # fingerprints of the keys in your SSH agent
 $EDITOR ~/.config/git-reflector/config.toml   # add identities, credentials, rewrites and repositories
 git-reflector validate
-git-reflector check vm-claude /github/myorg/backend write --ref refs/heads/main
+git-reflector check dev-box /github/myorg/backend write --ref refs/heads/main
 git-reflector serve                 # or just `git-reflector`
 ```
 
@@ -60,11 +61,11 @@ macOS, `%APPDATA%\git-reflector\` on Windows), where the first of `config.json`,
 For example, in TOML:
 
 ```toml
-listen = "10.0.2.2:2222"
+listen = "192.0.2.10:2222"
 audit_log = "audit.jsonl"
 
 [identities]
-vm-claude = ["ssh-ed25519 AAAA… vm-claude"]
+dev-box = ["ssh-ed25519 AAAA… dev-box"]
 ci-runner = ["ssh-ed25519 AAAA… ci"]
 
 [upstream_credentials]
@@ -83,14 +84,14 @@ path = "/github/*"
 url = "git@github.com:*"
 
 [[repositories]]
-identities = ["vm-claude"]
+identities = ["dev-box"]
 url = "git@github.com:myorg/backend"
 allow = "rw"
 push_refs = ["refs/heads/agent/*"]
 upstream_credential = "me"
 
 [[repositories]]
-identities = ["vm-claude", "ci-runner"]
+identities = ["dev-box", "ci-runner"]
 url = "git@github.com:someone/their-lib"
 allow = "ro"
 upstream_credential = "lib-deploy"
@@ -110,17 +111,17 @@ path in another case slips past the rules written for that path and may hit a br
 A host with `keys` must present one of them, and `known_hosts` doesn't count for it. A host without
 keys is checked against the `known_hosts` file, if one is configured, and refused otherwise.
 
-## On each identity (VM)
+## On each client
 
 1. Give it its own key pair, and put the public key under `[identities]`.
-2. Trust the reflector: `git-reflector host-key "[10.0.2.2]:2222" >> ~/.ssh/known_hosts` (run it on
-   the host, then copy the line over).
+2. Trust the reflector: `git-reflector host-key "[192.0.2.10]:2222" >> ~/.ssh/known_hosts` (run
+   it on the reflector's host, then copy the line over).
 3. Point git at the reflector, in one of two ways:
-   - Use remotes that name it: `ssh://git@10.0.2.2:2222/github/myorg/backend.git`.
-   - Keep the upstream URLs, and let git rewrite them. On the host,
-     `git-reflector guest-git-config --host 10.0.2.2` prints `git config --global` commands that
+   - Use remotes that name it: `ssh://git@192.0.2.10:2222/github/myorg/backend.git`.
+   - Keep the upstream URLs, and let git rewrite them. On the reflector's host,
+     `git-reflector client-git-config --host 192.0.2.10` prints `git config --global` commands that
      reverse the `[[rewrites]]` with `insteadOf` rules, for every spelling of each upstream
-     (`git@github.com:`, `ssh://git@github.com/`, …). Run them in the guest, and
+     (`git@github.com:`, `ssh://git@github.com/`, …). Run them on the client, and
      `git clone git@github.com:myorg/backend` goes through the reflector. Running them again
      changes nothing. They need git 2.30 or later. With `--https`, `https://github.com/…` URLs
      go through the reflector too, which assumes the host serves the same paths over HTTPS as

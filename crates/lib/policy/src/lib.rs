@@ -158,11 +158,11 @@ mod tests {
         s.parse().unwrap()
     }
 
-    /// A policy like the PoC's example: `vm1` may push agent branches to one repository and
-    /// read the rest of its organisation, and `vm2` may only read. Credentials are names.
+    /// A policy like the PoC's example: `alice` may push agent branches to one repository and
+    /// read the rest of its organisation, and `bob` may only read. Credentials are names.
     fn policy() -> crate::Policy<&'static str> {
         crate::Policy {
-            identities: [(key(K1), id("vm1")), (key(K2), id("vm2"))].into(),
+            identities: [(key(K1), id("alice")), (key(K2), id("bob"))].into(),
             hosts: [(
                 url("git@github.com:x").address.host,
                 git_reflector_repo::MatchOptions {
@@ -183,7 +183,7 @@ mod tests {
             ],
             access: vec![
                 crate::AccessRule {
-                    identities: vec![id("vm1")],
+                    identities: vec![id("alice")],
                     url: "git@github.com:myorg/backend".parse().unwrap(),
                     permission: crate::Permission::Write(crate::PushRules {
                         refs: crate::RefFilter::Matching(mitsein::vec1::Vec1::from_one(
@@ -194,7 +194,7 @@ mod tests {
                     upstream_credential: "me",
                 },
                 crate::AccessRule {
-                    identities: vec![id("vm1"), id("vm2")],
+                    identities: vec![id("alice"), id("bob")],
                     url: "git@github.com:myorg/*".parse().unwrap(),
                     permission: crate::Permission::Read,
                     upstream_credential: "deploy",
@@ -206,8 +206,8 @@ mod tests {
     #[test]
     fn identifies_keys() {
         let p = policy();
-        assert_eq!(p.identify(&key(K1)), Some(&id("vm1")));
-        assert_eq!(p.identify(&key(K2)), Some(&id("vm2")));
+        assert_eq!(p.identify(&key(K1)), Some(&id("alice")));
+        assert_eq!(p.identify(&key(K2)), Some(&id("bob")));
         let unknown =
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO";
         assert_eq!(p.identify(&key(unknown)), None);
@@ -219,19 +219,19 @@ mod tests {
         let backend = p.resolve("/github/myorg/backend.git").unwrap();
         let docs = p.resolve("/github/myorg/docs").unwrap();
 
-        let grant = p.authorize_write(&id("vm1"), &backend).unwrap();
+        let grant = p.authorize_write(&id("alice"), &backend).unwrap();
         assert_eq!((grant.index, grant.rule.upstream_credential), (0, "me"));
 
-        let err = p.authorize_write(&id("vm2"), &backend).unwrap_err();
+        let err = p.authorize_write(&id("bob"), &backend).unwrap_err();
         assert!(matches!(err, crate::AuthorizeWriteError::ReadOnly { .. }));
-        let grant = p.authorize_read(&id("vm2"), &backend).unwrap();
+        let grant = p.authorize_read(&id("bob"), &backend).unwrap();
         assert_eq!((grant.index, grant.rule.upstream_credential), (1, "deploy"));
 
         assert!(matches!(
-            p.authorize_write(&id("vm1"), &docs),
+            p.authorize_write(&id("alice"), &docs),
             Err(crate::AuthorizeWriteError::ReadOnly { .. })
         ));
-        assert!(p.authorize_read(&id("vm3"), &docs).is_err());
+        assert!(p.authorize_read(&id("carol"), &docs).is_err());
     }
 
     #[test]
@@ -240,13 +240,13 @@ mod tests {
         // Spelled differently, the backend still hits the rule written for it, not the broader
         // read-only one.
         let backend = p.resolve("/github/MyOrg/Backend").unwrap();
-        assert_eq!(p.authorize_write(&id("vm1"), &backend).unwrap().index, 0);
+        assert_eq!(p.authorize_write(&id("alice"), &backend).unwrap().index, 0);
         let absolute = url("ssh://git@github.com/myorg/backend");
-        assert_eq!(p.authorize_write(&id("vm1"), &absolute).unwrap().index, 0);
+        assert_eq!(p.authorize_write(&id("alice"), &absolute).unwrap().index, 0);
 
         let mut strict = policy();
         strict.hosts.clear();
         let backend = strict.resolve("/github/MyOrg/backend").unwrap();
-        assert!(strict.authorize_read(&id("vm1"), &backend).is_err());
+        assert!(strict.authorize_read(&id("alice"), &backend).is_err());
     }
 }

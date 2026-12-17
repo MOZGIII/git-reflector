@@ -113,7 +113,7 @@ mod tests {
     fn line_format() {
         let mut entry = super::Entry::new(
             Some("127.0.0.1:5000".to_owned()),
-            "vm1".to_owned(),
+            "alice".to_owned(),
             "git-receive-pack '/github/a/b.git'".to_owned(),
         );
         entry.ts = 1;
@@ -127,17 +127,17 @@ mod tests {
         entry.exit_status = Some(1);
         assert_eq!(
             entry.to_line(),
-            r#"{"ts":1,"peer":"127.0.0.1:5000","identity":"vm1","command":"git-receive-pack '/github/a/b.git'","service":"git-receive-pack","url":"git@github.com:a/b","repository_rule":0,"upstream_credential":"me","decision":"deny","reason":"pushing to refs/heads/main is not allowed","refs":["refs/heads/main"],"exit_status":1}"#
+            r#"{"ts":1,"peer":"127.0.0.1:5000","identity":"alice","command":"git-receive-pack '/github/a/b.git'","service":"git-receive-pack","url":"git@github.com:a/b","repository_rule":0,"upstream_credential":"me","decision":"deny","reason":"pushing to refs/heads/main is not allowed","refs":["refs/heads/main"],"exit_status":1}"#
         );
     }
 
     #[test]
     fn leaves_out_empty_fields() {
-        let mut entry = super::Entry::new(None, "vm1".to_owned(), "ls".to_owned());
+        let mut entry = super::Entry::new(None, "alice".to_owned(), "ls".to_owned());
         entry.ts = 1;
         assert_eq!(
             entry.to_line(),
-            r#"{"ts":1,"identity":"vm1","command":"ls","decision":"error"}"#
+            r#"{"ts":1,"identity":"alice","command":"ls","decision":"error"}"#
         );
     }
 
@@ -147,7 +147,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("audit.jsonl");
         let _ = std::fs::remove_file(&path);
-        let entry = super::Entry::new(None, "vm1".to_owned(), "x".to_owned());
+        let entry = super::Entry::new(None, "alice".to_owned(), "x".to_owned());
         entry.append_to(&path).unwrap();
         entry.append_to(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();

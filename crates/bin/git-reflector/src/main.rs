@@ -1,7 +1,7 @@
-//! A git proxy for git over SSH: gives identities (VMs, agents, CI jobs) policy-controlled access
-//! to upstream repositories, using credentials that only the host holds.
+//! A git proxy for git over SSH: gives identities (other hosts, containers, CI jobs, …)
+//! policy-controlled access to upstream repositories, using credentials only the host holds.
 
-mod guest;
+mod client;
 
 /// The command line.
 #[derive(Debug, clap::Parser)]
@@ -60,7 +60,7 @@ enum Subcommand {
 
     /// Print the reflector's host key as a known_hosts line, for clients.
     HostKey {
-        /// The host name or address clients reach the reflector at, such as "[10.0.2.2]:2222".
+        /// The host name or address clients reach the reflector at, such as "[192.0.2.10]:2222".
         #[arg(default_value = "git-reflector")]
         name: String,
     },
@@ -68,15 +68,15 @@ enum Subcommand {
     /// List the keys in the SSH agent, with the fingerprints credentials refer to them by.
     AgentKeys,
 
-    /// Print git commands for a guest that send upstream URLs to the reflector instead, by
+    /// Print git commands for a client that send upstream URLs to the reflector instead, by
     /// `insteadOf` rules that reverse the rewrites.
-    GuestGitConfig {
-        /// The host or address the guest reaches the reflector at, such as 10.0.2.2 [default:
+    ClientGitConfig {
+        /// The host or address the client reaches the reflector at, such as 192.0.2.10 [default:
         /// the configured listen address, unless it is 0.0.0.0 or ::].
         #[arg(long)]
         host: Option<String>,
 
-        /// The port the guest reaches the reflector at [default: the configured listen port].
+        /// The port the client reaches the reflector at [default: the configured listen port].
         #[arg(long)]
         port: Option<std::num::NonZeroU16>,
 
@@ -173,17 +173,17 @@ enum CliError {
     #[error(transparent)]
     IdentityName(#[from] git_reflector_policy::ParseIdentityNameError),
 
-    /// The host for guests is invalid.
+    /// The host for clients is invalid.
     #[error(transparent)]
-    GuestHost(#[from] git_reflector_repo::ParseHostError),
+    ClientHost(#[from] git_reflector_repo::ParseHostError),
 
-    /// The configuration listens on every address, so it doesn't say which one guests use.
-    #[error("the reflector listens on {0}; pass --host with the address guests reach it at")]
-    GuestHostNeeded(std::net::IpAddr),
+    /// The configuration listens on every address, so it doesn't say which one clients use.
+    #[error("the reflector listens on {0}; pass --host with the address clients reach it at")]
+    ClientHostNeeded(std::net::IpAddr),
 
-    /// The configured listen port is 0, so it doesn't say which one guests use.
-    #[error("the reflector listens on port 0; pass --port with the port guests reach it at")]
-    GuestPortNeeded,
+    /// The configured listen port is 0, so it doesn't say which one clients use.
+    #[error("the reflector listens on port 0; pass --port with the port clients reach it at")]
+    ClientPortNeeded,
 
     /// The identity to check isn't in the configuration.
     #[error("unknown identity {0}")]
@@ -232,8 +232,8 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
             refname.as_deref(),
         ),
         Subcommand::HostKey { name } => host_key(&find_config(config)?, &name),
-        Subcommand::GuestGitConfig { host, port, https } => {
-            guest_git_config(&find_config(config)?, host.as_deref(), port, https)
+        Subcommand::ClientGitConfig { host, port, https } => {
+            client_git_config(&find_config(config)?, host.as_deref(), port, https)
         }
         // The agent's keys are worth listing without a configuration, too.
         Subcommand::AgentKeys => agent_keys(find_config(config).ok().as_deref()),
@@ -432,8 +432,8 @@ fn host_key(config_path: &std::path::Path, name: &str) -> Result<std::process::E
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// The `guest-git-config` command.
-fn guest_git_config(
+/// The `client-git-config` command.
+fn client_git_config(
     config_path: &std::path::Path,
     host: Option<&str>,
     port: Option<std::num::NonZeroU16>,
@@ -449,7 +449,7 @@ fn guest_git_config(
         None => {
             let ip = config.listen.ip();
             if ip.is_unspecified() {
-                return Err(CliError::GuestHostNeeded(ip));
+                return Err(CliError::ClientHostNeeded(ip));
             }
             match ip {
                 std::net::IpAddr::V4(ip) => ip.to_string().parse()?,
@@ -459,12 +459,16 @@ fn guest_git_config(
     };
     let port = match port {
         Some(port) => port,
-        None => std::num::NonZeroU16::new(config.listen.port()).ok_or(CliError::GuestPortNeeded)?,
+        None => {
+            std::num::NonZeroU16::new(config.listen.port()).ok_or(CliError::ClientPortNeeded)?
+        }
     };
     let base = format!("ssh://git@{host}:{port}/");
-    println!("# Sends upstream git URLs to git-reflector at {base}, for the guest's user.");
-    println!("# The guest must also trust the reflector's host key: see `git-reflector host-key`.");
-    for rule in guest::instead_of(&config.policy, &base, https) {
+    println!("# Sends upstream git URLs to git-reflector at {base}, for the client's user.");
+    println!(
+        "# The client must also trust the reflector's host key: see `git-reflector host-key`."
+    );
+    for rule in client::instead_of(&config.policy, &base, https) {
         println!("{}", rule.command());
     }
     Ok(std::process::ExitCode::SUCCESS)

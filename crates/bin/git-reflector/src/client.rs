@@ -1,5 +1,5 @@
-//! Git configuration for guests: `insteadOf` rules that undo the reflector's rewrites, so that
-//! upstream URLs in a guest go to the reflector.
+//! Git configuration for clients: `insteadOf` rules that undo the reflector's rewrites, so that
+//! upstream URLs on a client go to the reflector.
 
 /// A git `insteadOf` rule: URLs that start with `upstream` go to `reflector` instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,7 +12,7 @@ pub struct InsteadOf {
 }
 
 impl InsteadOf {
-    /// A shell command that sets the rule in the guest's global git configuration. Running it
+    /// A shell command that sets the rule in the client's global git configuration. Running it
     /// again changes nothing.
     pub fn command(&self) -> String {
         // Neither side can hold a `'`: URLs parse only from safe characters.
@@ -28,7 +28,7 @@ impl InsteadOf {
 }
 
 /// The rules that send upstream URLs to the reflector at `base`, such as
-/// `ssh://git@10.0.2.2:2222/`, by reversing `policy`'s rewrites.
+/// `ssh://git@192.0.2.10:2222/`, by reversing `policy`'s rewrites.
 ///
 /// With `https`, the `https://host/` spellings of upstreams on SSH's default port count too.
 /// That assumes the host serves the same paths over HTTPS as over SSH, as the big forges do.

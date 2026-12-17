@@ -1,6 +1,7 @@
 //! Identity names.
 
-/// The name of an identity: a client of the reflector, such as a VM, an agent or a CI job.
+/// The name of an identity: a client of the reflector, such as another host, a container or a
+/// CI job.
 ///
 /// Letters, digits, `.`, `_` and `-`, starting with a letter, a digit or `_`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -45,7 +46,7 @@ impl std::fmt::Display for IdentityName {
 mod tests {
     #[test]
     fn names() {
-        for ok in ["vm-claude", "ci_1", "a.b", "_x"] {
+        for ok in ["dev-box", "ci_1", "a.b", "_x"] {
             assert!(ok.parse::<crate::IdentityName>().is_ok(), "{ok}");
         }
         for bad in ["", "-x", ".x", "a b", "a/b", "ä"] {

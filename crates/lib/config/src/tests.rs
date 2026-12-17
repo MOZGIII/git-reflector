@@ -2,11 +2,11 @@
 
 /// A client key.
 const K1: &str =
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl vm1";
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl alice";
 
 /// Another client key.
 const K2: &str =
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf vm2";
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf bob";
 
 /// A SHA-256 key fingerprint.
 const FP: &str = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU";
@@ -25,8 +25,8 @@ audit_log = "audit.jsonl"
 agent = "pageant"
 
 [identities]
-vm1 = ["{K1}"]
-vm2 = ["{K2}"]
+alice = ["{K1}"]
+bob = ["{K2}"]
 spare = []
 
 [upstream_credentials]
@@ -54,14 +54,14 @@ path = "*"
 url = "ssh://git@git.example:2222/srv/*"
 
 [[repositories]]
-identities = ["vm1"]
+identities = ["alice"]
 url = "git@github.com:myorg/backend"
 allow = "rw"
 upstream_credential = "me"
 push_refs = ["refs/heads/agent/*"]
 
 [[repositories]]
-identities = ["vm1", "vm2"]
+identities = ["alice", "bob"]
 url = "git@github.com:myorg/*"
 allow = "ro"
 upstream_credential = "dep"
@@ -107,7 +107,7 @@ fn full_config() {
     assert!(!c.host_keys.contains_key(&github));
 
     let backend = c.policy.resolve("/github/MyOrg/backend").unwrap();
-    let grant = c.policy.authorize_write(&id("vm1"), &backend).unwrap();
+    let grant = c.policy.authorize_write(&id("alice"), &backend).unwrap();
     assert_eq!(grant.rule.upstream_credential.name.as_str(), "me");
     assert!(
         grant
@@ -155,7 +155,7 @@ fn warnings() {
     }));
     assert_eq!(warnings.len(), 4, "{warnings:?}");
 
-    let no_rules = parse(&format!("[identities]\nvm1 = [\"{K1}\"]"));
+    let no_rules = parse(&format!("[identities]\nalice = [\"{K1}\"]"));
     assert_eq!(no_rules.warnings(), [crate::Warning::NoAccessRules]);
 }
 

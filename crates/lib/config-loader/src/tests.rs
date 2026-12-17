@@ -2,7 +2,7 @@
 
 /// A client key.
 const KEY: &str =
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl vm1";
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl alice";
 
 /// One configuration that uses every kind of value, in TOML.
 fn toml_text() -> String {
@@ -12,7 +12,7 @@ listen = "127.0.0.1:2200"
 audit_log = "audit.jsonl"
 
 [identities]
-vm1 = ["{KEY}"]
+alice = ["{KEY}"]
 
 [upstream_credentials]
 me = [{{ agent = "*" }}, {{ key_file = "deploy" }}]
@@ -26,7 +26,7 @@ path = "/github/*"
 url = "git@github.com:*"
 
 [[repositories]]
-identities = ["vm1"]
+identities = ["alice"]
 url = "git@github.com:org/*"
 allow = "rw"
 push_refs = ["refs/heads/agent/*"]
@@ -42,13 +42,13 @@ fn json_text() -> String {
         r#"{{
   "listen": "127.0.0.1:2200",
   "audit_log": "audit.jsonl",
-  "identities": {{ "vm1": ["{KEY}"] }},
+  "identities": {{ "alice": ["{KEY}"] }},
   "upstream_credentials": {{ "me": [{{ "agent": "*" }}, {{ "key_file": "deploy" }}] }},
   "hosts": {{ "github.com": {{ "case": "insensitive", "leading_slash": "ignored" }} }},
   "rewrites": [{{ "path": "/github/*", "url": "git@github.com:*" }}],
   "repositories": [
     {{
-      "identities": ["vm1"],
+      "identities": ["alice"],
       "url": "git@github.com:org/*",
       "allow": "rw",
       "push_refs": ["refs/heads/agent/*"],
@@ -67,7 +67,7 @@ fn jsonc_text() -> String {
 {{
   "listen": "127.0.0.1:2200",
   "audit_log": "audit.jsonl", /* relative to this file */
-  "identities": {{ "vm1": ["{KEY}",], }},
+  "identities": {{ "alice": ["{KEY}",], }},
   "upstream_credentials": {{
     // The agent first, then a key file.
     "me": [{{ "agent": "*" }}, {{ "key_file": "deploy" }},],
@@ -76,7 +76,7 @@ fn jsonc_text() -> String {
   "rewrites": [{{ "path": "/github/*", "url": "git@github.com:*" }},],
   "repositories": [
     {{
-      "identities": ["vm1"],
+      "identities": ["alice"],
       "url": "git@github.com:org/*",
       "allow": "rw",
       "push_refs": ["refs/heads/agent/*"],
@@ -95,7 +95,7 @@ fn yaml_text() -> String {
 listen: "127.0.0.1:2200"
 audit_log: audit.jsonl
 identities:
-  vm1:
+  alice:
     - "{KEY}"
 upstream_credentials:
   me:
@@ -109,7 +109,7 @@ rewrites:
   - path: /github/*
     url: "git@github.com:*"
 repositories:
-  - identities: [vm1]
+  - identities: [alice]
     url: "git@github.com:org/*"
     allow: rw
     push_refs: ["refs/heads/agent/*"]
