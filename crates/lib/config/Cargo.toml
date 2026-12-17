@@ -9,6 +9,7 @@ git-reflector-policy = { workspace = true }
 git-reflector-repo = { workspace = true }
 
 dirs = { workspace = true }
+mitsein = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 ssh-key = { workspace = true }
 thiserror = { workspace = true }

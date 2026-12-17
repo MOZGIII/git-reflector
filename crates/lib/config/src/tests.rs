@@ -30,9 +30,9 @@ vm2 = ["{K2}"]
 spare = []
 
 [upstream_credentials]
-me = {{ agent = "{FP}" }}
-dep = {{ key_file = "/nonexistent/key", passphrase_env = "DEP_PASS" }}
-idle = {{ agent = "*" }}
+me = [{{ agent = "{FP}" }}, {{ agent = "*" }}]
+dep = [{{ key_file = "/nonexistent/key", passphrase_env = "DEP_PASS" }}]
+idle = [{{ agent = "*" }}]
 
 [[hosts]]
 host = "GitHub.com"
@@ -120,13 +120,20 @@ fn full_config() {
         "/srv/team/x"
     );
 
-    let dep = &c.credentials[&"dep".parse().unwrap()].credential;
+    let dep = &c.credentials[&"dep".parse().unwrap()].credentials;
     assert_eq!(
-        dep,
-        &crate::Credential::KeyFile(crate::KeyFile {
+        dep.as_slice(),
+        [crate::Credential::KeyFile(crate::KeyFile {
             path: "/nonexistent/key".into(),
             passphrase_env: Some("DEP_PASS".to_owned()),
-        })
+        })]
+    );
+    let me = &c.credentials[&"me".parse().unwrap()].credentials;
+    assert_eq!(me.len().get(), 2);
+    assert_eq!(
+        me[1],
+        crate::Credential::Agent(crate::AgentKey::Any),
+        "credentials keep their order"
     );
 }
 
@@ -139,6 +146,7 @@ fn warnings() {
     assert!(warnings.contains(&crate::Warning::UnusedCredential("idle".parse().unwrap())));
     assert!(warnings.contains(&crate::Warning::MissingKeyFile {
         name: "dep".parse().unwrap(),
+        index: 0,
         path: "/nonexistent/key".into(),
     }));
     assert_eq!(warnings.len(), 4, "{warnings:?}");
@@ -168,7 +176,7 @@ fn home_paths() {
 fn rejects_bad_configs() {
     let rule = |extra: &str| {
         format!(
-            "[identities]\na = [\"{K1}\"]\n[upstream_credentials]\nc = {{ agent = \"*\" }}\n\
+            "[identities]\na = [\"{K1}\"]\n[upstream_credentials]\nc = [{{ agent = \"*\" }}]\n\
              [[access]]\nidentities = [\"a\"]\nrepo = \"git@h.example:x/y\"\n\
              upstream_credential = \"c\"\n{extra}"
         )
@@ -183,11 +191,13 @@ fn rejects_bad_configs() {
         "[identities]\na = [\"ssh-ed25519 nope\"]".to_owned(),
         format!("[identities]\na = [\"{K1}\"]\nb = [\"{K1}\"]"),
         // Credentials.
-        "[upstream_credentials]\nx = { agent = \"*\", key_file = \"k\" }".to_owned(),
-        "[upstream_credentials]\nx = {}".to_owned(),
-        "[upstream_credentials]\nx = { agent = \"SHA256:abc\" }".to_owned(),
-        "[upstream_credentials]\nx = { agent = \"*\", passphrase_env = \"P\" }".to_owned(),
-        "[upstream_credentials]\nx = { key_file = \"k\", passphrase_env = \"A-B\" }".to_owned(),
+        "[upstream_credentials]\nx = [{ agent = \"*\", key_file = \"k\" }]".to_owned(),
+        "[upstream_credentials]\nx = [{}]".to_owned(),
+        "[upstream_credentials]\nx = [{ agent = \"SHA256:abc\" }]".to_owned(),
+        "[upstream_credentials]\nx = [{ agent = \"*\", passphrase_env = \"P\" }]".to_owned(),
+        "[upstream_credentials]\nx = [{ key_file = \"k\", passphrase_env = \"A-B\" }]".to_owned(),
+        "[upstream_credentials]\nx = []".to_owned(),
+        "[upstream_credentials]\nx = { agent = \"*\" }".to_owned(),
         // Hosts.
         "[[hosts]]\nhost = \"a/b\"".to_owned(),
         "[[hosts]]\nhost = \"h\"\n[[hosts]]\nhost = \"H\"".to_owned(),
@@ -212,6 +222,18 @@ fn rejects_bad_configs() {
     for text in bad {
         assert!(crate::Config::parse(&text, base()).is_err(), "{text}");
     }
+}
+
+#[test]
+fn credential_errors_name_the_entry() {
+    let text = "[upstream_credentials]\nx = [{ agent = \"*\" }, { agent = \"nope\" }]";
+    let error = crate::Config::parse(text, base()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "upstream_credentials.x[1]: `agent` must be \"*\" or a \"SHA256:...\" fingerprint, not \"nope\""
+    );
+    let error = crate::Config::parse("[upstream_credentials]\nx = []", base()).unwrap_err();
+    assert_eq!(error.to_string(), "upstream_credentials.x is empty");
 }
 
 #[test]

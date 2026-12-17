@@ -21,12 +21,17 @@ audit_log = "audit.jsonl"
 # vm-claude = ["ssh-ed25519 AAAA... vm-claude"]
 
 [upstream_credentials]
+# Each name maps to a list of credentials, tried in order until one logs in. All attempts
+# happen on one connection, and hosts limit them: GitHub gives up after about 6 keys.
+#
 # A key held by the SSH agent, picked by fingerprint (see `git-reflector agent-keys`):
-# me = { agent = "SHA256:..." }
-# Any key in the agent (GitHub gives up after about 6 wrong keys):
-# any-agent-key = { agent = "*" }
+# me = [{ agent = "SHA256:..." }]
+# Any key in the agent:
+# any-agent-key = [{ agent = "*" }]
 # A private key file, e.g. a deploy key; passphrase read from an environment variable if needed:
-# lib-deploy = { key_file = "~/.ssh/deploy_their_lib", passphrase_env = "LIB_DEPLOY_PASSPHRASE" }
+# lib-deploy = [{ key_file = "~/.ssh/deploy_their_lib", passphrase_env = "LIB_DEPLOY_PASSPHRASE" }]
+# An agent key, and a key file for when the agent doesn't have it:
+# me-or-file = [{ agent = "SHA256:..." }, { key_file = "~/.ssh/id_ed25519" }]
 
 # What the reflector knows about upstream hosts:
 #   case = "insensitive"  repository paths match regardless of case (default "sensitive").

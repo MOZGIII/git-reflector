@@ -4,7 +4,7 @@ mod credential;
 mod raw;
 
 pub use self::credential::{
-    AgentKey, Credential, CredentialError, CredentialName, KeyFile, NamedCredential,
+    AgentKey, Credential, CredentialChain, CredentialError, CredentialName, KeyFile,
     ParseCredentialNameError,
 };
 
@@ -32,15 +32,15 @@ pub struct Config {
     /// Every identity, including those without keys.
     pub identities: std::collections::BTreeSet<git_reflector_policy::IdentityName>,
 
-    /// Every upstream credential.
-    pub credentials: std::collections::BTreeMap<CredentialName, std::sync::Arc<NamedCredential>>,
+    /// Every upstream credential chain.
+    pub credentials: std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
 
     /// The SSH host keys pinned for each upstream host.
     pub host_keys:
         std::collections::HashMap<git_reflector_repo::Host, Vec<ssh_key::public::KeyData>>,
 
     /// Who may reach what, and with which credential.
-    pub policy: git_reflector_policy::Policy<std::sync::Arc<NamedCredential>>,
+    pub policy: git_reflector_policy::Policy<std::sync::Arc<CredentialChain>>,
 }
 
 /// Where the SSH agent is.
@@ -112,11 +112,18 @@ pub enum ParseError {
     #[error("upstream_credentials: {0}")]
     CredentialName(#[from] ParseCredentialNameError),
 
+    /// A credential chain is empty.
+    #[error("upstream_credentials.{0} is empty")]
+    EmptyCredentials(CredentialName),
+
     /// A credential is invalid.
-    #[error("upstream_credentials.{name}: {error}")]
+    #[error("upstream_credentials.{name}[{index}]: {error}")]
     Credential {
-        /// The credential.
+        /// The chain the credential is in.
         name: CredentialName,
+
+        /// The credential's index in the chain.
+        index: usize,
 
         /// What is wrong with it.
         error: CredentialError,
@@ -241,10 +248,13 @@ pub enum Warning {
     UnusedCredential(CredentialName),
 
     /// A credential's key file doesn't exist.
-    #[error("upstream_credentials.{name}: {} does not exist", path.display())]
+    #[error("upstream_credentials.{name}[{index}]: {} does not exist", path.display())]
     MissingKeyFile {
-        /// The credential.
+        /// The chain the credential is in.
         name: CredentialName,
+
+        /// The credential's index in the chain.
+        index: usize,
 
         /// The key file.
         path: std::path::PathBuf,
@@ -309,16 +319,24 @@ impl Config {
         let mut credentials = std::collections::BTreeMap::new();
         for (name, raw) in raw.upstream_credentials {
             let name: CredentialName = name.parse()?;
-            let credential =
-                credential::parse(raw, base).map_err(|error| ParseError::Credential {
-                    name: name.clone(),
-                    error,
-                })?;
-            let named = std::sync::Arc::new(NamedCredential {
+            let chain = raw
+                .into_iter()
+                .enumerate()
+                .map(|(index, raw)| {
+                    credential::parse(raw, base).map_err(|error| ParseError::Credential {
+                        name: name.clone(),
+                        index,
+                        error,
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?
+                .try_into()
+                .map_err(|_| ParseError::EmptyCredentials(name.clone()))?;
+            let chain = std::sync::Arc::new(CredentialChain {
                 name: name.clone(),
-                credential,
+                credentials: chain,
             });
-            credentials.insert(name, named);
+            credentials.insert(name, chain);
         }
 
         let mut hosts = std::collections::HashMap::new();
@@ -390,20 +408,23 @@ impl Config {
                 warnings.push(Warning::UnusedIdentity(identity.clone()));
             }
         }
-        for (name, named) in &self.credentials {
+        for (name, chain) in &self.credentials {
             if !access
                 .iter()
-                .any(|r| std::sync::Arc::ptr_eq(&r.upstream_credential, named))
+                .any(|r| std::sync::Arc::ptr_eq(&r.upstream_credential, chain))
             {
                 warnings.push(Warning::UnusedCredential(name.clone()));
             }
-            if let Credential::KeyFile(key_file) = &named.credential
-                && !key_file.path.exists()
-            {
-                warnings.push(Warning::MissingKeyFile {
-                    name: name.clone(),
-                    path: key_file.path.clone(),
-                });
+            for (index, credential) in chain.credentials.iter().enumerate() {
+                if let Credential::KeyFile(key_file) = credential
+                    && !key_file.path.exists()
+                {
+                    warnings.push(Warning::MissingKeyFile {
+                        name: name.clone(),
+                        index,
+                        path: key_file.path.clone(),
+                    });
+                }
             }
         }
         warnings
@@ -478,8 +499,8 @@ fn parse_mount(raw: raw::RawMount) -> Result<git_reflector_policy::Mount, MountE
 fn parse_access(
     raw: raw::RawAccess,
     identities: &std::collections::BTreeSet<git_reflector_policy::IdentityName>,
-    credentials: &std::collections::BTreeMap<CredentialName, std::sync::Arc<NamedCredential>>,
-) -> Result<git_reflector_policy::AccessRule<std::sync::Arc<NamedCredential>>, AccessError> {
+    credentials: &std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
+) -> Result<git_reflector_policy::AccessRule<std::sync::Arc<CredentialChain>>, AccessError> {
     if raw.identities.is_empty() {
         return Err(AccessError::NoIdentities);
     }

@@ -41,14 +41,14 @@ impl std::fmt::Display for CredentialName {
     }
 }
 
-/// A credential with the name the configuration gives it.
+/// The credentials an access rule names, to log in with in order until one works.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NamedCredential {
-    /// The name.
+pub struct CredentialChain {
+    /// The name the configuration gives the chain.
     pub name: CredentialName,
 
-    /// The credential.
-    pub credential: Credential,
+    /// The credentials, in the order to try them.
+    pub credentials: mitsein::vec1::Vec1<Credential>,
 }
 
 /// How to log in to an upstream host.

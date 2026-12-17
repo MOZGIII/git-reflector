@@ -25,9 +25,9 @@ pub struct RawConfig {
     #[serde(default)]
     pub identities: std::collections::BTreeMap<String, Vec<String>>,
 
-    /// Named upstream credentials.
+    /// Named lists of upstream credentials, each tried in order.
     #[serde(default)]
-    pub upstream_credentials: std::collections::BTreeMap<String, RawCredential>,
+    pub upstream_credentials: std::collections::BTreeMap<String, Vec<RawCredential>>,
 
     /// Upstream hosts.
     #[serde(default)]
@@ -134,7 +134,7 @@ pub struct RawAccess {
     /// Read-only or read-write.
     pub allow: RawAllow,
 
-    /// The name of the upstream credential.
+    /// The name of the upstream credential list.
     pub upstream_credential: String,
 
     /// Globs over the refs a push may change; any ref if absent.

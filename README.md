@@ -58,9 +58,10 @@ vm-claude = ["ssh-ed25519 AAAA… vm-claude"]
 ci-runner = ["ssh-ed25519 AAAA… ci"]
 
 [upstream_credentials]
-me         = { agent = "SHA256:…" }                 # one key from the SSH agent
-any-agent  = { agent = "*" }                        # any key in the agent
-lib-deploy = { key_file = "~/.ssh/deploy_their_lib" }
+me         = [{ agent = "SHA256:…" }]               # one key from the SSH agent
+any-agent  = [{ agent = "*" }]                      # any key in the agent
+lib-deploy = [{ key_file = "~/.ssh/deploy_their_lib" }]
+me-or-file = [{ agent = "SHA256:…" }, { key_file = "~/.ssh/id_ed25519" }]   # tried in order
 
 [[hosts]]
 host = "github.com"
@@ -85,6 +86,10 @@ repo = "git@github.com:someone/their-lib"
 allow = "ro"
 upstream_credential = "lib-deploy"
 ```
+
+Each credential name maps to a list, tried in order on one upstream connection until a login
+works. Hosts limit the attempts per connection (GitHub gives up after about six keys), and
+`agent = "*"` counts every key in the agent.
 
 Repository patterns: `*` and `?` match within one path segment, and a final `**` matches any depth
 (for GitLab subgroups). `push_refs` globs match across `/`.

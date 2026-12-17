@@ -56,9 +56,25 @@ pub enum ConnectError {
     #[error(transparent)]
     HostKey(#[from] HostKeyError),
 
-    /// The login failed.
-    #[error(transparent)]
-    Login(#[from] LoginError),
+    /// Every credential failed to log in, each for its reason, in the order they were tried.
+    #[error("{}", describe_failures(.0))]
+    Login(mitsein::vec1::Vec1<LoginError>),
+}
+
+/// Describes why each credential failed: the one reason alone, or every reason numbered by
+/// the credential's place in the chain.
+fn describe_failures(failures: &[LoginError]) -> String {
+    match failures {
+        [failure] => failure.to_string(),
+        failures => {
+            let reasons: Vec<String> = failures
+                .iter()
+                .enumerate()
+                .map(|(index, failure)| format!("[{index}] {failure}"))
+                .collect();
+            format!("no credential worked: {}", reasons.join("; "))
+        }
+    }
 }
 
 /// Why logging in to an upstream host failed.
@@ -105,10 +121,14 @@ pub enum LoginError {
     Session(Box<russh::Error>),
 }
 
-/// Connects to the host `target` names, checks its host key, and logs in with `credential`.
+/// Connects to the host `target` names, checks its host key, and logs in with the first of
+/// `credentials` that works.
+///
+/// Every credential is tried on the same connection, so a host that limits login attempts
+/// counts them all: GitHub, for one, gives up after about six keys.
 pub async fn connect(
     target: Target<'_>,
-    credential: &git_reflector_config::Credential,
+    credentials: &mitsein::slice1::Slice1<git_reflector_config::Credential>,
 ) -> Result<Connection, ConnectError> {
     let address = target.address;
     let host = address.host.connect_name();
@@ -135,8 +155,22 @@ pub async fn connect(
         }
     };
 
-    login(&mut handle, target, credential).await?;
-    Ok(Connection { handle })
+    let (first, rest) = credentials.split_first();
+    let mut failures = match login(&mut handle, target, first).await {
+        Ok(()) => return Ok(Connection { handle }),
+        Err(failure) => mitsein::vec1::Vec1::from_one(failure),
+    };
+    for credential in rest {
+        // A session that broke down won't take another login.
+        if matches!(failures.last(), LoginError::Session(_)) {
+            break;
+        }
+        match login(&mut handle, target, credential).await {
+            Ok(()) => return Ok(Connection { handle }),
+            Err(failure) => failures.push(failure),
+        }
+    }
+    Err(ConnectError::Login(failures))
 }
 
 /// Logs in to the host `target` names with `credential`.

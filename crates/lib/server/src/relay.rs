@@ -29,8 +29,8 @@ struct Plan {
     /// The upstream repository.
     repo: git_reflector_repo::Url,
 
-    /// The credential to log in to the upstream with.
-    credential: std::sync::Arc<git_reflector_config::NamedCredential>,
+    /// The credentials to log in to the upstream with, in order.
+    credential: std::sync::Arc<git_reflector_config::CredentialChain>,
 
     /// The limits to check a push against, if it has any.
     push: Option<git_reflector_policy::PushRules>,
@@ -133,7 +133,7 @@ async fn relay(
         known_hosts: config.known_hosts.as_deref(),
         agent: config.agent.as_ref(),
     };
-    let upstream = match git_reflector_upstream::connect(target, &plan.credential.credential).await
+    let upstream = match git_reflector_upstream::connect(target, &plan.credential.credentials).await
     {
         Ok(upstream) => upstream,
         Err(error) => {

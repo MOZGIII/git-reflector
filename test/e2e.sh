@@ -72,10 +72,10 @@ vm1 = ["$(cat "$W/vm1.pub")"]
 vm2 = ["$(cat "$W/vm2.pub")"]
 
 [upstream_credentials]
-host-agent  = { agent = "$FP" }
-wrong-agent = { agent = "$FP_OTHER" }
-any-agent   = { agent = "*" }
-deploy      = { key_file = "$W/deploy" }
+host-agent  = [{ agent = "$FP" }]
+wrong-agent = [{ agent = "$FP_OTHER" }]
+any-agent   = [{ agent = "*" }]
+fallback    = [{ agent = "$FP_OTHER" }, { key_file = "$W/deploy" }]
 
 [[mounts]]
 path = "/up/*"
@@ -107,7 +107,7 @@ identities = ["vm2"]
 repo = "ssh://up@127.0.0.1:2201/srv/git/myorg/docs"
 allow = "rw"
 allow_delete = true
-upstream_credential = "deploy"
+upstream_credential = "fallback"
 
 [[access]]
 identities = ["vm2"]
@@ -169,7 +169,7 @@ expect_deny "mixed push is refused as a whole"   "refs/heads/main is not allowed
 if git -c safe.directory="*" -C /srv/git/myorg/backend.git rev-parse -q --verify refs/heads/agent/y >/dev/null; then bad "refused push partly landed"; else ok "refused push left upstream untouched"; fi
 expect_deny "vm1 cannot push to a read-only repo" "read-only access"               vm vm1 -C "$W/c2" push origin HEAD:refs/heads/agent/z
 vm vm2 clone -q $GW/up/myorg/docs "$W/c3"; vm vm2 -C "$W/c3" commit -q --allow-empty -m docs
-expect_ok   "vm2 pushes to main with a deploy key file"        vm vm2 -C "$W/c3" push -q origin HEAD:main
+expect_ok   "vm2 pushes to main, falling back to a key file"   vm vm2 -C "$W/c3" push -q origin HEAD:main
 expect_ok   "vm2 creates and deletes a branch"                 bash -c "$(declare -f vm); W=$W; vm vm2 -C $W/c3 push -q origin HEAD:tmp && vm vm2 -C $W/c3 push -q origin :tmp"
 expect_ok   "nothing-to-push is fine"                          vm vm1 -C "$W/c1" push -q origin HEAD:refs/heads/agent/x
 
@@ -188,7 +188,7 @@ expect_deny "removed key stops working without restart" "Permission denied" vm v
 
 echo "== audit"
 A=$W/reflector/audit.jsonl
-if grep -q '"decision":"deny"' "$A" && grep -q '"refs":\["refs/heads/agent/x"\]' "$A" && grep -q '"upstream_credential":"deploy"' "$A"; then
+if grep -q '"decision":"deny"' "$A" && grep -q '"refs":\["refs/heads/agent/x"\]' "$A" && grep -q '"upstream_credential":"fallback"' "$A"; then
   ok "audit log has allows, denies, refs and credentials ($(wc -l < "$A") entries)"
 else bad "audit log incomplete"; cat "$A"; fi
 
