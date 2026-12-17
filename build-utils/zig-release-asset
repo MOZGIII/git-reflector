@@ -1,0 +1,37 @@
+#!/bin/bash
+# Prints the URL of the Zig release asset for this machine and its SHA-256, separated by a space.
+# Nothing is downloaded: .github/scripts/download-verified does that. The checksums come from
+# https://ziglang.org/download/index.json.
+set -euo pipefail
+
+VERSION="0.17.1"
+
+case "$(uname -s)-$(uname -m)" in
+"Linux-x86_64")
+  PACKAGE="x86_64-linux.tar.xz"
+  SHA256="3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
+  ;;
+"Linux-aarch64")
+  PACKAGE="aarch64-linux.tar.xz"
+  SHA256="a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795"
+  ;;
+"Darwin-x86_64")
+  PACKAGE="x86_64-macos.tar.xz"
+  SHA256="9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7"
+  ;;
+"Darwin-arm64")
+  PACKAGE="aarch64-macos.tar.xz"
+  SHA256="75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d"
+  ;;
+"MINGW"*"-x86_64" | "MSYS"*"-x86_64")
+  PACKAGE="x86_64-windows.zip"
+  SHA256="b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"
+  ;;
+*)
+  printf "Unsupported system: %s-%s\n" "$(uname -s)" "$(uname -m)" >&2
+  exit 1
+  ;;
+esac
+
+NAME="zig-${PACKAGE%%.*}-$VERSION.${PACKAGE#*.}"
+printf "%s %s\n" "https://ziglang.org/download/$VERSION/$NAME" "$SHA256"

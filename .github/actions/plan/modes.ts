@@ -10,6 +10,8 @@ export type Mode = {
   // so the saved cache is always the larger one.
   cargoCacheRestoreOnly?: true;
   platformIndependent?: true;
+  // Pass the platform's `buildTarget`, if it has one, as `--target`.
+  passZigbuildTarget?: true;
 };
 
 export type Modes = Record<string, Mode>;
@@ -28,11 +30,12 @@ export const code = {
     cargoCacheKey: "build",
   },
   build: {
-    name: "cargo build",
-    cargoCommand: "build",
+    name: "cargo zigbuild",
+    cargoCommand: "zigbuild",
     cargoArgs: "--locked --workspace",
-    cargoCacheKey: "build",
-    cargoCacheRestoreOnly: true, // `test` adds the dev-dependencies
+    // Its own cache: it builds for the platform's `buildTarget`, which `test` doesn't.
+    cargoCacheKey: "zigbuild",
+    passZigbuildTarget: true,
   },
   fmt: {
     name: "cargo fmt",
@@ -52,9 +55,10 @@ export const code = {
 
 export const build = {
   build: {
-    name: "cargo build",
-    cargoCommand: "build",
+    name: "cargo zigbuild",
+    cargoCommand: "zigbuild",
     cargoArgs: "--locked --workspace --release",
-    cargoCacheKey: "release-build",
+    cargoCacheKey: "release-zigbuild",
+    passZigbuildTarget: true,
   },
 } satisfies Modes;

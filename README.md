@@ -141,6 +141,21 @@ keys is checked against the `known_hosts` file, if one is configured, and refuse
 | `crates/lib/server` | The SSH server for identities, and the relay to the upstream. |
 | `crates/lib/audit` | Audit log entries. |
 
+## Build
+
+Release builds go through [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild), so the
+Linux binaries need nothing newer than glibc 2.17:
+
+```bash
+cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.17
+cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.17
+```
+
+CI installs the Zig and cargo-zigbuild versions pinned in `build-utils/zig-release-asset` and
+`build-utils/cargo-zigbuild-release-asset`, and checks each download against the SHA-256 pinned
+there.
+macOS and Windows build for the runner's own target.
+
 ## Test
 
 `cargo test` runs the unit tests. `test/e2e.sh [binary]` runs the whole path: stock `git` and `ssh` →

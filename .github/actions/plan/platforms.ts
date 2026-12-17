@@ -14,6 +14,12 @@ export type Platform = {
   cacheKey: string;
   artifactMarker: string | null;
   isBroken: boolean;
+  // The `--target` for `cargo zigbuild`; null to build for the runner's own target. A Linux
+  // target carries the oldest glibc the binaries must run with, as in
+  // `x86_64-unknown-linux-gnu.2.17`.
+  buildTarget: string | null;
+  // The directory under `target/` the build lands in; null for the runner's own target.
+  buildTargetDir: string | null;
 };
 
 export type Platforms = Record<string, Platform>;
@@ -33,6 +39,8 @@ export const all = {
     cacheKey: "ubuntu2604-amd64",
     artifactMarker: "amd64-ubuntu2604",
     isBroken: false,
+    buildTarget: "x86_64-unknown-linux-gnu.2.17",
+    buildTargetDir: "x86_64-unknown-linux-gnu",
   },
   ubuntu2604_aarch64: {
     name: "Ubuntu 26.04 (aarch64)",
@@ -43,6 +51,8 @@ export const all = {
     cacheKey: "ubuntu2604-aarch64",
     artifactMarker: "aarch64-ubuntu2604",
     isBroken: false,
+    buildTarget: "aarch64-unknown-linux-gnu.2.17",
+    buildTargetDir: "aarch64-unknown-linux-gnu",
   },
   windows_amd64: {
     name: "Windows (amd64)",
@@ -52,7 +62,9 @@ export const all = {
     env: {},
     cacheKey: "windows-amd64",
     artifactMarker: "amd64",
-    isBroken: true,
+    isBroken: false,
+    buildTarget: null, // native
+    buildTargetDir: null, // native
   },
   macos26_amd64: {
     name: "macOS 26 (amd64)",
@@ -63,6 +75,8 @@ export const all = {
     cacheKey: "macos26-amd64",
     artifactMarker: "amd64",
     isBroken: true, // needs payment, because it's a `-large` runner
+    buildTarget: null, // native
+    buildTargetDir: null, // native
   },
   macos26_aarch64: {
     name: "macOS 26 (aarch64)",
@@ -73,6 +87,8 @@ export const all = {
     cacheKey: "macos26-aarch64",
     artifactMarker: "aarch64",
     isBroken: false,
+    buildTarget: null, // native
+    buildTargetDir: null, // native
   },
 } satisfies Platforms;
 
