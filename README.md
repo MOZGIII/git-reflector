@@ -51,6 +51,7 @@ git clone ssh://git@gw:2222/github/myorg/backend
 ```bash
 git-reflector init                  # writes a starter config and generates the reflector's host key
 git-reflector agent-keys            # fingerprints of the keys in your SSH agent
+git-reflector identities add dev-box dev-box.pub   # a client's public key, as identity dev-box
 $EDITOR ~/.config/git-reflector/config.toml   # add identities, credentials, rewrites and repositories
 git-reflector validate
 git-reflector check dev-box /github/myorg/backend write --ref refs/heads/main
@@ -122,7 +123,9 @@ only, and wins over `[hosts."git.example"]` there.
 
 ## On each client
 
-1. Give it its own key pair, and put the public key under `[identities]`.
+1. Give it its own key pair, and add the public key to an identity:
+   `git-reflector identities add dev-box dev-box.pub`. That keeps the rest of the configuration
+   file, comments included, as it is; in a YAML configuration, it prints the lines to add.
 2. Trust the reflector: `git-reflector host-key "[192.0.2.10]:2222" >> ~/.ssh/known_hosts` (run
    it on the reflector's host, then copy the line over).
 3. Point git at the reflector, in one of two ways:

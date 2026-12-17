@@ -70,6 +70,13 @@ enum Subcommand {
     /// List the keys in the SSH agent, with the fingerprints credentials refer to them by.
     AgentKeys,
 
+    /// Manage identities in the configuration.
+    Identities {
+        /// What to do.
+        #[command(subcommand)]
+        command: IdentitiesCommand,
+    },
+
     /// Print git commands for a client that send upstream URLs to the reflector instead, by
     /// `insteadOf` rules that reverse the rewrites.
     ClientGitConfig {
@@ -87,6 +94,20 @@ enum Subcommand {
         /// GitLab and Bitbucket do.
         #[arg(long)]
         https: bool,
+    },
+}
+
+/// What to do with identities.
+#[derive(Debug, clap::Subcommand)]
+enum IdentitiesCommand {
+    /// Add a client's public key to an identity, creating the identity if needed. The rest of
+    /// the configuration file, comments included, stays as it is.
+    Add {
+        /// The identity.
+        name: String,
+
+        /// The public key file, such as ~/.ssh/id_ed25519.pub, or - to read the key from stdin.
+        key: std::path::PathBuf,
     },
 }
 
@@ -187,6 +208,33 @@ enum CliError {
     #[error("the reflector listens on port 0; pass --port with the port clients reach it at")]
     ClientPortNeeded,
 
+    /// The key to add isn't an OpenSSH public key.
+    #[error("{origin}: not an OpenSSH public key: {error}")]
+    PublicKey {
+        /// Where the key came from.
+        origin: String,
+
+        /// Why it isn't one.
+        error: ssh_key::Error,
+    },
+
+    /// The key to add belongs to another identity already.
+    #[error("the key is listed for identity {0} already")]
+    KeyTaken(git_reflector_policy::IdentityName),
+
+    /// The configuration file can't be edited in its format.
+    #[error("{error}; add the key by hand, under identities:\n  {identity}:\n    - \"{key}\"")]
+    Edit {
+        /// Why it can't.
+        error: git_reflector_config_loader::EditError,
+
+        /// The identity.
+        identity: git_reflector_policy::IdentityName,
+
+        /// The key line.
+        key: String,
+    },
+
     /// The identity to check isn't in the configuration.
     #[error("unknown identity {0}")]
     UnknownIdentity(git_reflector_policy::IdentityName),
@@ -247,6 +295,9 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
         }
         // The agent's keys are worth listing without a configuration, too.
         Subcommand::AgentKeys => agent_keys(find_config(config).ok().as_deref()),
+        Subcommand::Identities {
+            command: IdentitiesCommand::Add { name, key },
+        } => identities_add(&find_config(config)?, &name, &key),
     }
 }
 
@@ -522,6 +573,87 @@ fn client_git_config(
         println!("{}", rule.command());
     }
     Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// The `identities add` command.
+fn identities_add(
+    config_path: &std::path::Path,
+    name: &str,
+    key_path: &std::path::Path,
+) -> Result<std::process::ExitCode, CliError> {
+    let config = git_reflector_config_loader::load(config_path)?;
+    let identity: git_reflector_policy::IdentityName = name.parse()?;
+
+    let (origin, text) = if key_path == std::path::Path::new("-") {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|error| {
+            CliError::Io {
+                path: "stdin".into(),
+                error,
+            }
+        })?;
+        ("stdin".to_owned(), text)
+    } else {
+        let text = std::fs::read_to_string(key_path).map_err(|error| CliError::Io {
+            path: key_path.to_owned(),
+            error,
+        })?;
+        (key_path.display().to_string(), text)
+    };
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    let key = ssh_key::PublicKey::from_openssh(line)
+        .map_err(|error| CliError::PublicKey { origin, error })?;
+    let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
+
+    match config.policy.identify(key.key_data()) {
+        Some(owner) if *owner == identity => {
+            println!("{identity} has key {fingerprint} already");
+            return Ok(std::process::ExitCode::SUCCESS);
+        }
+        Some(owner) => return Err(CliError::KeyTaken(owner.clone())),
+        None => {}
+    }
+
+    let io = |error| CliError::Io {
+        path: config_path.to_owned(),
+        error,
+    };
+    let old = std::fs::read_to_string(config_path).map_err(io)?;
+    let format = git_reflector_config_loader::Format::from_path(config_path).ok_or_else(|| {
+        git_reflector_config_loader::LoadError::UnknownFormat {
+            path: config_path.to_owned(),
+        }
+    })?;
+    let new = git_reflector_config_loader::add_identity_key(format, &old, &identity, line)
+        .map_err(|error| CliError::Edit {
+            error,
+            identity: identity.clone(),
+            key: line.to_owned(),
+        })?;
+    // Nothing is written unless the result is a valid configuration.
+    git_reflector_config_loader::load_text(config_path, &new)?;
+    replace_file(config_path, &new).map_err(io)?;
+    println!(
+        "added key {fingerprint} to identity {identity} in {}",
+        config_path.display()
+    );
+    Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// Replaces the file at `path` with `text` in one step, keeping its permissions: the new text
+/// goes to a file next to it, which then takes its place.
+fn replace_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let permissions = std::fs::metadata(path)?.permissions();
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".new");
+    let temp = std::path::PathBuf::from(temp);
+    std::fs::write(&temp, text)?;
+    std::fs::set_permissions(&temp, permissions)?;
+    std::fs::rename(&temp, path)
 }
 
 /// The `agent-keys` command.

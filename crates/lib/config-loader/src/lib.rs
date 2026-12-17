@@ -45,6 +45,16 @@ pub enum ParseError {
     Yaml(Box<serde_saphyr::Error>),
 }
 
+impl std::fmt::Display for Format {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Jsonc => "JSONC",
+            Self::Toml => "TOML",
+            Self::Yaml => "YAML",
+        })
+    }
+}
+
 impl Format {
     /// The format a file's extension names, if any.
     pub fn from_path(path: &std::path::Path) -> Option<Self> {
@@ -60,26 +70,28 @@ impl Format {
     /// Parses `text` in this format.
     pub fn parse(self, text: &str) -> Result<git_reflector_config::file::Config, ParseError> {
         match self {
-            Self::Jsonc => {
-                // JSONC as editors know it: JSON plus comments and trailing commas, and none of
-                // JSON5's other extensions.
-                let options = jsonc_parser::ParseOptions {
-                    allow_comments: true,
-                    allow_trailing_commas: true,
-                    allow_loose_object_property_names: false,
-                    allow_missing_commas: false,
-                    allow_single_quoted_strings: false,
-                    allow_hexadecimal_numbers: false,
-                    allow_unary_plus_numbers: false,
-                    allow_bare_decimal_point_numbers: false,
-                    allow_non_finite_numbers: false,
-                    allow_extended_string_escapes: false,
-                };
-                jsonc_parser::parse_to_serde_value(text, &options).map_err(ParseError::Jsonc)
-            }
+            Self::Jsonc => jsonc_parser::parse_to_serde_value(text, &jsonc_options())
+                .map_err(ParseError::Jsonc),
             Self::Toml => toml::from_str(text).map_err(|e| ParseError::Toml(Box::new(e))),
             Self::Yaml => serde_saphyr::from_str(text).map_err(|e| ParseError::Yaml(Box::new(e))),
         }
+    }
+}
+
+/// JSONC as editors know it: JSON plus comments and trailing commas, and none of JSON5's other
+/// extensions.
+fn jsonc_options() -> jsonc_parser::ParseOptions {
+    jsonc_parser::ParseOptions {
+        allow_comments: true,
+        allow_trailing_commas: true,
+        allow_loose_object_property_names: false,
+        allow_missing_commas: false,
+        allow_single_quoted_strings: false,
+        allow_hexadecimal_numbers: false,
+        allow_unary_plus_numbers: false,
+        allow_bare_decimal_point_numbers: false,
+        allow_non_finite_numbers: false,
+        allow_extended_string_escapes: false,
     }
 }
 
@@ -159,14 +171,23 @@ pub enum LoadError {
 /// Reads the configuration file at `path` in the format its extension names, and checks it.
 /// Relative paths in it are relative to its directory.
 pub fn load(path: &std::path::Path) -> Result<git_reflector_config::Config, LoadError> {
-    let format = Format::from_path(path).ok_or_else(|| LoadError::UnknownFormat {
-        path: path.to_owned(),
-    })?;
     let text = std::fs::read_to_string(path).map_err(|error| LoadError::Read {
         path: path.to_owned(),
         error,
     })?;
-    let file = format.parse(&text).map_err(|error| LoadError::Parse {
+    load_text(path, &text)
+}
+
+/// Checks `text` as the content of the configuration file at `path`: in the format its
+/// extension names, with relative paths relative to its directory.
+pub fn load_text(
+    path: &std::path::Path,
+    text: &str,
+) -> Result<git_reflector_config::Config, LoadError> {
+    let format = Format::from_path(path).ok_or_else(|| LoadError::UnknownFormat {
+        path: path.to_owned(),
+    })?;
+    let file = format.parse(text).map_err(|error| LoadError::Parse {
         path: path.to_owned(),
         error,
     })?;
@@ -202,6 +223,10 @@ pub fn warnings(config: &git_reflector_config::Config) -> Vec<git_reflector_conf
     }
     warnings
 }
+
+mod edit;
+
+pub use self::edit::{EditError, add_identity_key};
 
 #[cfg(test)]
 mod tests;
