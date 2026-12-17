@@ -18,7 +18,7 @@ git clone ssh://git@gw:2222/github/myorg/backend
                                      3. identity × repo → allowed? which credential?   [[repositories]]
                                      4. on push: check refs (push_refs, allow_delete)
                                      5. connect with credential ──▶ git@github.com:myorg/backend
-                                        (agent key / key file)      host key checked per [[hosts]]
+                                        (agent key / key file)      host key checked per [hosts]
 ```
 
 - **Unmodified tooling.** To a client the reflector is an ordinary git-over-SSH host: `git`, shell
@@ -31,7 +31,7 @@ git clone ssh://git@gw:2222/github/myorg/backend
 - **Policy:** read-only or read-write per repository, ref patterns a push may change, no ref
   deletion unless allowed. The first matching rule wins, and nothing is allowed unless a rule allows
   it. A push with one refused ref update is refused whole.
-- **Upstream hosts are configured, not built in.** Each `[[hosts]]` entry pins a host's SSH keys and
+- **Upstream hosts are configured, not built in.** Each entry under `[hosts]` pins a host's SSH keys and
   says how it treats paths. The starter config has entries for github.com, gitlab.com and
   bitbucket.org; other hosts can use a `known_hosts` file.
 - **Live config.** The config is read again for each connection, so keys, rewrites and rules change
@@ -68,8 +68,7 @@ any-agent  = [{ agent = "*" }]                      # any key in the agent
 lib-deploy = [{ key_file = "~/.ssh/deploy_their_lib" }]
 me-or-file = [{ agent = "SHA256:…" }, { key_file = "~/.ssh/id_ed25519" }]   # tried in order
 
-[[hosts]]
-host = "github.com"
+[hosts."github.com"]
 case = "insensitive"      # paths match regardless of case
 leading_slash = "ignored" # `host:path` and `host:/path` are the same repository
 keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"]
@@ -99,7 +98,7 @@ works. Hosts limit the attempts per connection (GitHub gives up after about six 
 Repository patterns: `*` and `?` match within one path segment, and a final `**` matches any depth
 (for GitLab subgroups). `push_refs` globs match across `/`.
 
-Paths match exactly, case and leading `/` included, unless a `[[hosts]]` entry says otherwise. Set
+Paths match exactly, case and leading `/` included, unless the host's entry under `[hosts]` says otherwise. Set
 `case = "insensitive"` for every host that ignores case: with exact matching, a client that spells a
 path in another case slips past the rules written for that path and may hit a broader one.
 

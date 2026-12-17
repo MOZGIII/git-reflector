@@ -34,13 +34,11 @@ me = [{{ agent = "{FP}" }}, {{ agent = "*" }}]
 dep = [{{ key_file = "/nonexistent/key", passphrase_env = "DEP_PASS" }}]
 idle = [{{ agent = "*" }}]
 
-[[hosts]]
-host = "GitHub.com"
+[hosts."GitHub.com"]
 case = "insensitive"
 leading_slash = "ignored"
 
-[[hosts]]
-host = "git.example"
+[hosts."git.example"]
 keys = ["{K1}"]
 
 [[rewrites]]
@@ -199,10 +197,11 @@ fn rejects_bad_configs() {
         "[upstream_credentials]\nx = []".to_owned(),
         "[upstream_credentials]\nx = { agent = \"*\" }".to_owned(),
         // Hosts.
-        "[[hosts]]\nhost = \"a/b\"".to_owned(),
-        "[[hosts]]\nhost = \"h\"\n[[hosts]]\nhost = \"H\"".to_owned(),
-        "[[hosts]]\nhost = \"h\"\ncase = \"upper\"".to_owned(),
-        "[[hosts]]\nhost = \"h\"\nkeys = [\"nope\"]".to_owned(),
+        "[hosts.\"a/b\"]".to_owned(),
+        "[hosts.h]\n[hosts.H]".to_owned(),
+        "[hosts.h]\nhost = \"h\"".to_owned(),
+        "[hosts.h]\ncase = \"upper\"".to_owned(),
+        "[hosts.h]\nkeys = [\"nope\"]".to_owned(),
         // Rewrites.
         "[[rewrites]]\npath = \"/g/*\"\nurl = \"git@github.com:org\"".to_owned(),
         "[[rewrites]]\npath = \"/g\"\nurl = \"git@github.com:*\"".to_owned(),
@@ -234,6 +233,23 @@ fn credential_errors_name_the_entry() {
     );
     let error = crate::Config::parse("[upstream_credentials]\nx = []", base()).unwrap_err();
     assert_eq!(error.to_string(), "upstream_credentials.x is empty");
+}
+
+#[test]
+fn host_errors_name_the_entry() {
+    let error =
+        crate::Config::parse("[hosts.\"git.example\"]\nkeys = [\"nope\"]", base()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("hosts.\"git.example\": invalid host key: "),
+        "{error}"
+    );
+    let error = crate::Config::parse("[hosts.h]\n[hosts.H]", base()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "hosts.\"h\": h has another entry, spelled in another case"
+    );
 }
 
 #[test]

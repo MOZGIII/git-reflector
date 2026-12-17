@@ -130,10 +130,10 @@ pub enum ParseError {
     },
 
     /// A host entry is invalid.
-    #[error("hosts[{index}]: {error}")]
+    #[error("hosts.{host:?}: {error}")]
     Host {
-        /// The entry's index.
-        index: usize,
+        /// The entry's key, as written.
+        host: String,
 
         /// What is wrong with it.
         error: HostError,
@@ -167,8 +167,8 @@ pub enum HostError {
     #[error(transparent)]
     Host(#[from] git_reflector_repo::ParseHostError),
 
-    /// An earlier entry is for the same host.
-    #[error("{0} is listed twice")]
+    /// Another entry is for the same host, spelled in another case.
+    #[error("{0} has another entry, spelled in another case")]
     Duplicate(git_reflector_repo::Host),
 
     /// A host key isn't an OpenSSH public key.
@@ -341,12 +341,15 @@ impl Config {
 
         let mut hosts = std::collections::HashMap::new();
         let mut host_keys = std::collections::HashMap::new();
-        for (index, raw) in raw.hosts.into_iter().enumerate() {
+        for (name, raw) in raw.hosts {
             let (host, options, keys) =
-                parse_host(raw).map_err(|error| ParseError::Host { index, error })?;
+                parse_host(&name, raw).map_err(|error| ParseError::Host {
+                    host: name.clone(),
+                    error,
+                })?;
             if hosts.insert(host.clone(), options).is_some() {
                 let error = HostError::Duplicate(host);
-                return Err(ParseError::Host { index, error });
+                return Err(ParseError::Host { host: name, error });
             }
             if !keys.is_empty() {
                 host_keys.insert(host, keys);
@@ -431,8 +434,9 @@ impl Config {
     }
 }
 
-/// Checks a host entry.
+/// Checks the entry for the host `name`.
 fn parse_host(
+    name: &str,
     raw: raw::RawHost,
 ) -> Result<
     (
@@ -442,7 +446,7 @@ fn parse_host(
     ),
     HostError,
 > {
-    let host = raw.host.parse()?;
+    let host = name.parse()?;
     let options = git_reflector_repo::MatchOptions {
         case: match raw.case {
             raw::RawCase::Sensitive => git_reflector_repo::glob::Case::Sensitive,

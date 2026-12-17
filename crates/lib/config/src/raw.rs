@@ -29,9 +29,9 @@ pub struct RawConfig {
     #[serde(default)]
     pub upstream_credentials: std::collections::BTreeMap<String, Vec<RawCredential>>,
 
-    /// Upstream hosts.
+    /// Upstream hosts, by host name or address as repository URLs spell it.
     #[serde(default)]
-    pub hosts: Vec<RawHost>,
+    pub hosts: std::collections::BTreeMap<String, RawHost>,
 
     /// Rewrites from request paths to upstream URLs, in order.
     #[serde(default)]
@@ -70,9 +70,6 @@ pub struct RawCredential {
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RawHost {
-    /// The host name or address, as in repository URLs.
-    pub host: String,
-
     /// Whether the host treats repository paths case-insensitively.
     #[serde(default)]
     pub case: RawCase,

@@ -150,9 +150,9 @@ echo "[127.0.0.1]:2201 $(cut -d' ' -f1,2 "$W/vm1.pub")" > "$W/reflector/known_ho
 expect_deny "untrusted upstream host key is refused"  "host key"                   vm vm1 ls-remote $GW/backend
 echo "[127.0.0.1]:2201 $(cut -d' ' -f1,2 "$W/up_hostkey.pub")" > "$W/reflector/known_hosts"
 cp "$W/reflector/config.toml" "$W/reflector/config.toml.orig"
-# A key pinned under [[hosts]] decides on its own: known_hosts no longer counts for the host.
+# A key pinned under [hosts] decides on its own: known_hosts no longer counts for the host.
 pin() { cp "$W/reflector/config.toml.orig" "$W/reflector/config.toml"
-  printf '\n[[hosts]]\nhost = "127.0.0.1"\nkeys = ["%s"]\n' "$(cut -d' ' -f1,2 "$1")" >> "$W/reflector/config.toml"; }
+  printf '\n[hosts."127.0.0.1"]\nkeys = ["%s"]\n' "$(cut -d' ' -f1,2 "$1")" >> "$W/reflector/config.toml"; }
 pin "$W/up_hostkey.pub"
 expect_ok   "a pinned upstream host key is trusted"            vm vm1 ls-remote $GW/backend
 pin "$W/vm1.pub"

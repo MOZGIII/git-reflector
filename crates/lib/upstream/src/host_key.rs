@@ -19,7 +19,7 @@ pub enum HostKeyError {
 
     /// The host has no pinned keys, and its key isn't in `known_hosts`, or there is none.
     #[error(
-        "{target} presented host key {fingerprint}, which is neither pinned under [[hosts]] \
+        "{target} presented host key {fingerprint}, which is neither pinned under [hosts] \
          nor in known_hosts"
     )]
     Unknown {
