@@ -72,6 +72,7 @@ pub async fn run(
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("listening on {listen}");
 
+    let (audit, audit_writer) = audit_log::AuditLog::start();
     let sessions = tokio_util::task::TaskTracker::new();
     let relays = tokio_util::task::TaskTracker::new();
     // Cancelled once the relays are done, to end the sessions that are left.
@@ -97,6 +98,7 @@ pub async fn run(
             git_protocol: std::collections::HashMap::new(),
             shutdown: shutdown.clone(),
             relays: relays.clone(),
+            audit: audit.clone(),
         };
         sessions.spawn(serve(
             std::sync::Arc::clone(&config),
@@ -118,6 +120,11 @@ pub async fn run(
     disconnect.cancel();
     sessions.close();
     sessions.wait().await;
+    // The writer stops once the last sender is gone, with every entry written.
+    drop(audit);
+    if let Err(error) = audit_writer.await {
+        tracing::warn!("the audit log writer failed: {error}");
+    }
     tracing::info!("stopped");
     Ok(())
 }
@@ -190,6 +197,9 @@ struct Connection {
 
     /// The server's relays, which it waits for before it stops.
     relays: tokio_util::task::TaskTracker,
+
+    /// Where audit entries go.
+    audit: audit_log::AuditLog,
 }
 
 impl Connection {
@@ -363,6 +373,7 @@ impl russh::server::Handler for Connection {
             command,
             git_protocol: self.git_protocol.remove(&channel),
             shutdown: self.shutdown.clone(),
+            audit: self.audit.clone(),
         };
         self.relays.spawn(relay::handle(request));
         Ok(())

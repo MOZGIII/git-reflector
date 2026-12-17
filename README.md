@@ -41,7 +41,8 @@ git clone ssh://git@gw:2222/github/myorg/backend
   lets transfers in progress finish (for up to 60 seconds), then disconnects idle clients. A
   second signal cuts the remaining transfers off, with a message to the client.
 - **Audit log.** One JSON line per request: identity, repository, rule, credential, decision, refs
-  pushed, exit status.
+  pushed, exit status. It can be rotated by renaming it, as logrotate does by default: the
+  reflector notices and starts a new file.
 
 ## Quick start
 

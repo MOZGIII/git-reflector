@@ -22,6 +22,9 @@ pub struct Request {
 
     /// How the server is told to stop.
     pub shutdown: crate::Shutdown,
+
+    /// Where the audit entry goes.
+    pub audit: crate::audit_log::AuditLog,
 }
 
 /// How long the client gets to acknowledge the end of its channel.
@@ -55,19 +58,31 @@ pub async fn handle(request: Request) {
         command,
         git_protocol,
         shutdown,
+        audit,
     } = request;
     if shutdown.is_stopping() {
         let reason = "the reflector is shutting down".to_owned();
         refuse(&mut entry, reason.clone());
-        record(&config, &entry);
+        record(&config, &audit, &entry).await;
         crate::refuse(&client, reason).await;
         return;
     }
     match decide(&config, &identity, &command, &mut entry) {
-        Ok(plan) => relay(client, &config, entry, plan, git_protocol, &shutdown.abort).await,
+        Ok(plan) => {
+            relay(
+                client,
+                &config,
+                &audit,
+                entry,
+                plan,
+                git_protocol,
+                &shutdown.abort,
+            )
+            .await;
+        }
         Err(reason) => {
             refuse(&mut entry, reason.clone());
-            record(&config, &entry);
+            record(&config, &audit, &entry).await;
             crate::refuse(&client, format!("access denied: {reason}")).await;
         }
     }
@@ -122,13 +137,14 @@ fn decide(
 }
 
 /// Writes `entry` to the log, and to the audit log file if there is one.
-fn record(config: &git_reflector_config::Config, entry: &git_reflector_audit::Entry) {
-    let line = entry.to_line();
-    tracing::info!(target: "audit", "{line}");
-    if let Some(path) = &config.audit_log
-        && let Err(error) = crate::audit_log::append(path, entry)
-    {
-        tracing::warn!("writing the audit log {}: {error}", path.display());
+async fn record(
+    config: &git_reflector_config::Config,
+    audit: &crate::audit_log::AuditLog,
+    entry: &git_reflector_audit::Entry,
+) {
+    tracing::info!(target: "audit", "{}", entry.to_line());
+    if let Some(path) = &config.audit_log {
+        audit.append(path.clone(), entry.clone()).await;
     }
 }
 
@@ -137,6 +153,7 @@ fn record(config: &git_reflector_config::Config, entry: &git_reflector_audit::En
 async fn relay(
     client: russh::Channel<russh::server::Msg>,
     config: &git_reflector_config::Config,
+    audit: &crate::audit_log::AuditLog,
     mut entry: git_reflector_audit::Entry,
     plan: Plan,
     git_protocol: Option<String>,
@@ -153,7 +170,7 @@ async fn relay(
         connected = connecting => connected,
         () = abort.cancelled() => {
             fail(&mut entry, ABORTED.to_owned());
-            record(config, &entry);
+            record(config, audit, &entry).await;
             crate::refuse(&client, ABORTED.to_owned()).await;
             return;
         }
@@ -163,7 +180,7 @@ async fn relay(
         Err(error) => {
             tracing::warn!("upstream {}: {error}", plan.repo);
             fail(&mut entry, error.to_string());
-            record(config, &entry);
+            record(config, audit, &entry).await;
             crate::refuse(&client, format!("upstream error: {error}")).await;
             return;
         }
@@ -173,7 +190,7 @@ async fn relay(
         Ok(channel) => channel,
         Err(error) => {
             fail(&mut entry, format!("running {command}: {error}"));
-            record(config, &entry);
+            record(config, audit, &entry).await;
             crate::refuse(&client, "the upstream refused the request".to_owned()).await;
             upstream.disconnect().await;
             return;
@@ -296,7 +313,7 @@ async fn relay(
         let _ = tokio::time::timeout(CLOSE_GRACE, &mut up).await;
     }
     upstream.disconnect().await;
-    record(config, &entry);
+    record(config, audit, &entry).await;
 }
 
 /// Marks `entry` as failed for `reason`.
