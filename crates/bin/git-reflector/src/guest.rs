@@ -1,0 +1,218 @@
+//! Git configuration for guests: `insteadOf` rules that undo the reflector's rewrites, so that
+//! upstream URLs in a guest go to the reflector.
+
+/// A git `insteadOf` rule: URLs that start with `upstream` go to `reflector` instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InsteadOf {
+    /// What replaces the matched prefix: a URL of the reflector.
+    pub reflector: String,
+
+    /// The prefix of upstream URLs the rule matches.
+    pub upstream: String,
+}
+
+impl InsteadOf {
+    /// A shell command that sets the rule in the guest's global git configuration. Running it
+    /// again changes nothing.
+    pub fn command(&self) -> String {
+        // Neither side can hold a `'`: URLs parse only from safe characters.
+        let Self {
+            reflector,
+            upstream,
+        } = self;
+        format!(
+            "git config --global --fixed-value --replace-all 'url.{reflector}.insteadOf' \
+             '{upstream}' '{upstream}'"
+        )
+    }
+}
+
+/// The rules that send upstream URLs to the reflector at `base`, such as
+/// `ssh://git@10.0.2.2:2222/`, by reversing `policy`'s rewrites.
+///
+/// A prefix rewrite gets a rule for every spelling of its upstream prefix. An exact rewrite gets
+/// rules for its URL with and without `.git`, unless a prefix rewrite already covers the URL:
+/// git matches rules by prefix, so the exact one would also catch repositories whose names
+/// merely start the same. Where two rewrites have the same upstream, the first one's rule wins,
+/// as it does in the reflector.
+pub fn instead_of<C>(policy: &git_reflector_policy::Policy<C>, base: &str) -> Vec<InsteadOf> {
+    let mut rules: Vec<InsteadOf> = Vec::new();
+    let mut add = |upstream: String, reflector: String| {
+        if !rules.iter().any(|rule| rule.upstream == upstream) {
+            rules.push(InsteadOf {
+                reflector,
+                upstream,
+            });
+        }
+    };
+    for rewrite in &policy.rewrites {
+        match rewrite {
+            git_reflector_policy::Rewrite::Prefix { path, url } => {
+                let options = policy.match_options(&url.address.host);
+                let reflector = match path {
+                    Some(path) => format!("{base}{path}/"),
+                    None => base.to_owned(),
+                };
+                let rest = url
+                    .path
+                    .as_ref()
+                    .map_or_else(String::new, |path| format!("{path}/"));
+                for spelling in url.address.spellings(options.leading_slash) {
+                    add(format!("{spelling}{rest}"), reflector.clone());
+                }
+            }
+            git_reflector_policy::Rewrite::Exact { path, url } => {
+                let options = policy.match_options(&url.address.host);
+                let covered = policy.rewrites.iter().any(|other| {
+                    matches!(
+                        other,
+                        git_reflector_policy::Rewrite::Prefix { url: prefix, .. }
+                            if prefix.contains(url, options.leading_slash)
+                    )
+                });
+                if covered {
+                    continue;
+                }
+                let reflector = format!("{base}{path}");
+                for spelling in url.address.spellings(options.leading_slash) {
+                    add(format!("{spelling}{}.git", url.path), reflector.clone());
+                    add(format!("{spelling}{}", url.path), reflector.clone());
+                }
+            }
+        }
+    }
+    rules
+}
+
+#[cfg(test)]
+mod tests {
+    /// A policy with these rewrites, and GitHub's root-insensitive host options.
+    fn policy(rewrites: &[(&str, &str)]) -> git_reflector_policy::Policy<()> {
+        git_reflector_policy::Policy {
+            identities: std::collections::HashMap::new(),
+            hosts: [(
+                "github.com".parse().unwrap(),
+                git_reflector_repo::MatchOptions {
+                    case: git_reflector_repo::glob::Case::Insensitive,
+                    leading_slash: git_reflector_repo::LeadingSlash::Ignored,
+                },
+            )]
+            .into(),
+            rewrites: rewrites
+                .iter()
+                .map(|(path, url)| {
+                    let path = path.strip_prefix('/').unwrap_or(path);
+                    if path == "*" {
+                        git_reflector_policy::Rewrite::Prefix {
+                            path: None,
+                            url: url.parse().unwrap(),
+                        }
+                    } else if let Some(path) = path.strip_suffix("/*") {
+                        git_reflector_policy::Rewrite::Prefix {
+                            path: Some(path.parse().unwrap()),
+                            url: url.parse().unwrap(),
+                        }
+                    } else {
+                        git_reflector_policy::Rewrite::Exact {
+                            path: path.parse().unwrap(),
+                            url: url.parse().unwrap(),
+                        }
+                    }
+                })
+                .collect(),
+            access: Vec::new(),
+        }
+    }
+
+    /// The rules for `rewrites`, as `(upstream, reflector)` pairs.
+    fn rules(rewrites: &[(&str, &str)]) -> Vec<(String, String)> {
+        super::instead_of(&policy(rewrites), "ssh://git@gw:2222/")
+            .into_iter()
+            .map(|rule| (rule.upstream, rule.reflector))
+            .collect()
+    }
+
+    /// Pairs from string slices.
+    fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+        expected
+            .iter()
+            .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn prefix_rewrites_cover_every_spelling() {
+        assert_eq!(
+            rules(&[("/github/*", "git@github.com:*")]),
+            pairs(&[
+                ("git@github.com:", "ssh://git@gw:2222/github/"),
+                ("ssh://git@github.com/~/", "ssh://git@gw:2222/github/"),
+                ("git@github.com:/", "ssh://git@gw:2222/github/"),
+                ("ssh://git@github.com/", "ssh://git@gw:2222/github/"),
+            ])
+        );
+        // On a plain host the root matters, so only spellings of the same root count.
+        assert_eq!(
+            rules(&[("/up/*", "ssh://up@h.example:2201/srv/git/*")]),
+            pairs(&[("ssh://up@h.example:2201/srv/git/", "ssh://git@gw:2222/up/")])
+        );
+        assert_eq!(
+            rules(&[("*", "git@h.example:/srv/*")]),
+            pairs(&[
+                ("git@h.example:/srv/", "ssh://git@gw:2222/"),
+                ("ssh://git@h.example/srv/", "ssh://git@gw:2222/"),
+            ])
+        );
+    }
+
+    #[test]
+    fn exact_rewrites() {
+        assert_eq!(
+            rules(&[("/backend", "ssh://git@h.example:2201/srv/backend.git")]),
+            pairs(&[
+                (
+                    "ssh://git@h.example:2201/srv/backend.git",
+                    "ssh://git@gw:2222/backend"
+                ),
+                (
+                    "ssh://git@h.example:2201/srv/backend",
+                    "ssh://git@gw:2222/backend"
+                ),
+            ])
+        );
+        // Covered by a prefix rewrite, which serves it already, and without capturing
+        // `backend-other`.
+        assert_eq!(
+            rules(&[
+                ("/github/*", "git@github.com:*"),
+                ("/backend", "ssh://git@github.com/myorg/backend.git"),
+            ])
+            .len(),
+            4
+        );
+    }
+
+    #[test]
+    fn the_first_rewrite_of_an_upstream_wins() {
+        assert_eq!(
+            rules(&[
+                ("/a/*", "ssh://git@h.example:2201/x/*"),
+                ("/b/*", "ssh://git@h.example:2201/x/*"),
+            ]),
+            pairs(&[("ssh://git@h.example:2201/x/", "ssh://git@gw:2222/a/")])
+        );
+    }
+
+    #[test]
+    fn commands() {
+        let rule = super::InsteadOf {
+            reflector: "ssh://git@gw:2222/github/".to_owned(),
+            upstream: "git@github.com:".to_owned(),
+        };
+        assert_eq!(
+            rule.command(),
+            "git config --global --fixed-value --replace-all \
+             'url.ssh://git@gw:2222/github/.insteadOf' 'git@github.com:' 'git@github.com:'"
+        );
+    }
+}

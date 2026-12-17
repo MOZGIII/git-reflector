@@ -152,6 +152,36 @@ impl std::fmt::Display for Address {
     }
 }
 
+impl Address {
+    /// Every way a git remote can spell this address, up to where the path starts: the scp
+    /// form on the default port, and the `ssh://` form. When `leading_slash` says the root
+    /// doesn't matter, the spellings for the other root name the same repositories, so they are
+    /// in too.
+    pub fn spellings(&self, leading_slash: crate::LeadingSlash) -> Vec<String> {
+        let roots: &[Root] = match leading_slash {
+            crate::LeadingSlash::Significant => &[self.root],
+            crate::LeadingSlash::Ignored => &[Root::Home, Root::Absolute],
+        };
+        let Self {
+            user, host, port, ..
+        } = self;
+        let mut spellings = Vec::new();
+        for root in roots {
+            let (scp_root, ssh_root) = match root {
+                Root::Home => ("", "~/"),
+                Root::Absolute => ("/", ""),
+            };
+            if *port == DEFAULT_PORT {
+                spellings.push(format!("{user}@{host}:{scp_root}"));
+                spellings.push(format!("ssh://{user}@{host}/{ssh_root}"));
+            } else {
+                spellings.push(format!("ssh://{user}@{host}:{port}/{ssh_root}"));
+            }
+        }
+        spellings
+    }
+}
+
 /// Splits a URL in either git remote form into its address and the rest, with the `/` or `~/`
 /// that gave the root taken off.
 pub fn split(s: &str) -> Result<(Address, &str), ParseAddressError> {

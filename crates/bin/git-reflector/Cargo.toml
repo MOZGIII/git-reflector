@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 git-reflector-config-loader = { workspace = true }
 git-reflector-policy = { workspace = true }
+git-reflector-repo = { workspace = true }
 git-reflector-server = { workspace = true }
 git-reflector-upstream = { workspace = true }
 

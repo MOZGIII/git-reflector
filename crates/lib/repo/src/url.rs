@@ -181,6 +181,40 @@ mod tests {
     }
 
     #[test]
+    fn address_spellings() {
+        let address = |s: &str| url(s).address;
+        let strict = crate::LeadingSlash::Significant;
+        assert_eq!(
+            address("git@h.example:x").spellings(strict),
+            ["git@h.example:", "ssh://git@h.example/~/"]
+        );
+        assert_eq!(
+            address("ssh://git@h.example/srv/x").spellings(strict),
+            ["git@h.example:/", "ssh://git@h.example/"]
+        );
+        assert_eq!(
+            address("ssh://git@h.example:2222/x").spellings(strict),
+            ["ssh://git@h.example:2222/"]
+        );
+        assert_eq!(
+            address("git@github.com:x").spellings(crate::LeadingSlash::Ignored),
+            [
+                "git@github.com:",
+                "ssh://git@github.com/~/",
+                "git@github.com:/",
+                "ssh://git@github.com/",
+            ]
+        );
+        // Each spelling, with a path after it, parses back to the same address.
+        for spelling in address("ssh://git@[::1]:2222/~/x").spellings(strict) {
+            assert_eq!(
+                address(&format!("{spelling}x")),
+                address("ssh://git@[::1]:2222/~/x")
+            );
+        }
+    }
+
+    #[test]
     fn ipv6_hosts() {
         let u = url("ssh://git@[2001:DB8::1]:2222/x");
         assert_eq!(u.address.host.as_str(), "[2001:db8::1]");

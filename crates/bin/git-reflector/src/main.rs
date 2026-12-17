@@ -1,6 +1,8 @@
 //! A git proxy for git over SSH: gives identities (VMs, agents, CI jobs) policy-controlled access
 //! to upstream repositories, using credentials that only the host holds.
 
+mod guest;
+
 /// The command line.
 #[derive(Debug, clap::Parser)]
 #[command(
@@ -65,6 +67,19 @@ enum Subcommand {
 
     /// List the keys in the SSH agent, with the fingerprints credentials refer to them by.
     AgentKeys,
+
+    /// Print git commands for a guest that send upstream URLs to the reflector instead, by
+    /// `insteadOf` rules that reverse the rewrites.
+    GuestGitConfig {
+        /// The host or address the guest reaches the reflector at, such as 10.0.2.2 [default:
+        /// the configured listen address, unless it is 0.0.0.0 or ::].
+        #[arg(long)]
+        host: Option<String>,
+
+        /// The port the guest reaches the reflector at [default: the configured listen port].
+        #[arg(long)]
+        port: Option<std::num::NonZeroU16>,
+    },
 }
 
 /// What a checked request does.
@@ -152,6 +167,18 @@ enum CliError {
     #[error(transparent)]
     IdentityName(#[from] git_reflector_policy::ParseIdentityNameError),
 
+    /// The host for guests is invalid.
+    #[error(transparent)]
+    GuestHost(#[from] git_reflector_repo::ParseHostError),
+
+    /// The configuration listens on every address, so it doesn't say which one guests use.
+    #[error("the reflector listens on {0}; pass --host with the address guests reach it at")]
+    GuestHostNeeded(std::net::IpAddr),
+
+    /// The configured listen port is 0, so it doesn't say which one guests use.
+    #[error("the reflector listens on port 0; pass --port with the port guests reach it at")]
+    GuestPortNeeded,
+
     /// The identity to check isn't in the configuration.
     #[error("unknown identity {0}")]
     UnknownIdentity(git_reflector_policy::IdentityName),
@@ -199,6 +226,9 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
             refname.as_deref(),
         ),
         Subcommand::HostKey { name } => host_key(&find_config(config)?, &name),
+        Subcommand::GuestGitConfig { host, port } => {
+            guest_git_config(&find_config(config)?, host.as_deref(), port)
+        }
         // The agent's keys are worth listing without a configuration, too.
         Subcommand::AgentKeys => agent_keys(find_config(config).ok().as_deref()),
     }
@@ -393,6 +423,43 @@ fn host_key(config_path: &std::path::Path, name: &str) -> Result<std::process::E
     // `<algorithm> <base64>`, without the comment.
     let key_part: Vec<&str> = public.split_whitespace().take(2).collect();
     println!("{name} {}", key_part.join(" "));
+    Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// The `guest-git-config` command.
+fn guest_git_config(
+    config_path: &std::path::Path,
+    host: Option<&str>,
+    port: Option<std::num::NonZeroU16>,
+) -> Result<std::process::ExitCode, CliError> {
+    let config = git_reflector_config_loader::load(config_path)?;
+    let host: git_reflector_repo::Host = match host {
+        // A bare IPv6 address goes in brackets, as in URLs.
+        Some(host) => match host.parse::<std::net::Ipv6Addr>() {
+            Ok(ip) => format!("[{ip}]").parse()?,
+            Err(_) => host.parse()?,
+        },
+        None => {
+            let ip = config.listen.ip();
+            if ip.is_unspecified() {
+                return Err(CliError::GuestHostNeeded(ip));
+            }
+            match ip {
+                std::net::IpAddr::V4(ip) => ip.to_string().parse()?,
+                std::net::IpAddr::V6(ip) => format!("[{ip}]").parse()?,
+            }
+        }
+    };
+    let port = match port {
+        Some(port) => port,
+        None => std::num::NonZeroU16::new(config.listen.port()).ok_or(CliError::GuestPortNeeded)?,
+    };
+    let base = format!("ssh://git@{host}:{port}/");
+    println!("# Sends upstream git URLs to git-reflector at {base}, for the guest's user.");
+    println!("# The guest must also trust the reflector's host key: see `git-reflector host-key`.");
+    for rule in guest::instead_of(&config.policy, &base) {
+        println!("{}", rule.command());
+    }
     Ok(std::process::ExitCode::SUCCESS)
 }
 

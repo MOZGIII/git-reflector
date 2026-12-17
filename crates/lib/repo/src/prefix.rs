@@ -48,6 +48,26 @@ impl std::str::FromStr for UrlPrefix {
 }
 
 impl UrlPrefix {
+    /// Whether `url` is under this prefix, with at least one more path segment, on a host that
+    /// treats the leading `/` as `leading_slash` says.
+    pub fn contains(&self, url: &crate::Url, leading_slash: crate::LeadingSlash) -> bool {
+        let (ours, theirs) = (&self.address, &url.address);
+        let root_fits = match leading_slash {
+            crate::LeadingSlash::Significant => ours.root == theirs.root,
+            crate::LeadingSlash::Ignored => true,
+        };
+        if ours.user != theirs.user || ours.host != theirs.host || ours.port != theirs.port {
+            return false;
+        }
+        let prefix: Vec<&str> = self
+            .path
+            .as_ref()
+            .map(|path| path.segments().collect())
+            .unwrap_or_default();
+        let segments: Vec<&str> = url.path.segments().collect();
+        root_fits && segments.len() > prefix.len() && segments.starts_with(&prefix)
+    }
+
     /// The URL of the repository at `rest` under this prefix.
     pub fn join(&self, rest: &crate::Path, git_suffix: bool) -> crate::Url {
         crate::Url {
@@ -93,6 +113,21 @@ mod tests {
         let url = team.join(&path("sub/proj"), false);
         assert_eq!(url.to_string(), "ssh://git@git.example:2222/team/sub/proj");
         assert_eq!(url.upstream_path(), "/team/sub/proj");
+    }
+
+    #[test]
+    fn contains() {
+        let url = |s: &str| s.parse::<crate::Url>().unwrap();
+        let strict = crate::LeadingSlash::Significant;
+        let team = prefix("git@h.example:team/*");
+        assert!(team.contains(&url("git@h.example:team/x.git"), strict));
+        assert!(team.contains(&url("git@h.example:team/a/b"), strict));
+        assert!(!team.contains(&url("git@h.example:team"), strict));
+        assert!(!team.contains(&url("git@h.example:teams/x"), strict));
+        assert!(!team.contains(&url("git@h.example:/team/x"), strict));
+        assert!(team.contains(&url("git@h.example:/team/x"), crate::LeadingSlash::Ignored));
+        assert!(!team.contains(&url("ssh://git@h.example:2222/~/team/x"), strict));
+        assert!(prefix("git@h.example:*").contains(&url("git@h.example:x"), strict));
     }
 
     #[test]

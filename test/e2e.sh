@@ -159,6 +159,13 @@ pin "$W/vm1.pub"
 expect_deny "a host key other than the pinned one is refused" "not one pinned"     vm vm1 ls-remote $GW/backend
 cp "$W/reflector/config.toml.orig" "$W/reflector/config.toml"
 
+echo "== guest git config"
+"$BIN" -c "$W/reflector/config.toml" guest-git-config > "$W/guest.sh"
+HOME=$W/home-vm1 sh "$W/guest.sh"
+# vm1's key can't log in upstream, so only the reflector can answer for the upstream URL.
+expect_ok   "an upstream URL goes through the reflector"      vm vm1 ls-remote ssh://up@127.0.0.1:2201/srv/git/myorg/backend.git
+rm -f "$W/home-vm1/.gitconfig"
+
 echo "== write"
 vm vm1 -C "$W/c1" commit -q --allow-empty -m "agent work"
 expect_ok   "vm1 pushes to refs/heads/agent/x"                 vm vm1 -C "$W/c1" push -q origin HEAD:refs/heads/agent/x

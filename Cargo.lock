@@ -796,6 +796,7 @@ dependencies = [
  "clap",
  "git-reflector-config-loader",
  "git-reflector-policy",
+ "git-reflector-repo",
  "git-reflector-server",
  "git-reflector-upstream",
  "rand",

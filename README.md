@@ -115,7 +115,14 @@ keys is checked against the `known_hosts` file, if one is configured, and refuse
 1. Give it its own key pair, and put the public key under `[identities]`.
 2. Trust the reflector: `git-reflector host-key "[10.0.2.2]:2222" >> ~/.ssh/known_hosts` (run it on
    the host, then copy the line over).
-3. Use remotes that point at the reflector: `ssh://git@10.0.2.2:2222/github/myorg/backend.git`.
+3. Point git at the reflector, in one of two ways:
+   - Use remotes that name it: `ssh://git@10.0.2.2:2222/github/myorg/backend.git`.
+   - Keep the upstream URLs, and let git rewrite them. On the host,
+     `git-reflector guest-git-config --host 10.0.2.2` prints `git config --global` commands that
+     reverse the `[[rewrites]]` with `insteadOf` rules, for every spelling of each upstream
+     (`git@github.com:`, `ssh://git@github.com/`, …). Run them in the guest, and
+     `git clone git@github.com:myorg/backend` goes through the reflector. Running them again
+     changes nothing. They need git 2.30 or later.
 
 ## Layout
 
