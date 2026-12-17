@@ -149,9 +149,53 @@ enum Operation {
 /// Why a command failed.
 #[derive(Debug, thiserror::Error)]
 enum CliError {
+    /// There is no configuration file to use.
+    #[error(transparent)]
+    FindConfig(#[from] FindConfigError),
+
+    /// `serve` failed.
+    #[error(transparent)]
+    Serve(#[from] ServeError),
+
+    /// `init` failed.
+    #[error(transparent)]
+    Init(#[from] InitError),
+
+    /// `validate` found the configuration invalid.
+    #[error(transparent)]
+    Validate(#[from] git_reflector_config_loader::LoadError),
+
+    /// `check` failed.
+    #[error(transparent)]
+    Check(#[from] CheckCommandError),
+
+    /// `host-key` failed.
+    #[error(transparent)]
+    HostKey(#[from] HostKeyCommandError),
+
+    /// `agent-keys` failed.
+    #[error(transparent)]
+    AgentKeys(#[from] AgentKeysCommandError),
+
+    /// `service` failed.
+    #[error(transparent)]
+    Service(#[from] ServiceError),
+
+    /// `identities add` failed.
+    #[error(transparent)]
+    IdentitiesAdd(#[from] IdentitiesAddError),
+
+    /// `client-git-config` failed.
+    #[error(transparent)]
+    ClientGitConfig(#[from] ClientGitConfigError),
+}
+
+/// Why there is no configuration file to use.
+#[derive(Debug, thiserror::Error)]
+enum FindConfigError {
     /// No configuration file was named, and the platform has no configuration directory.
     #[error("no configuration directory on this platform; pass --config")]
-    NoConfigPath,
+    NoConfigDir,
 
     /// No configuration file was named, and the configuration directory has none.
     #[error(
@@ -163,9 +207,66 @@ enum CliError {
         /// The configuration directory.
         dir: std::path::PathBuf,
     },
+}
 
-    /// `init` was asked to write the starter configuration, which is TOML, under another
-    /// format's extension.
+/// Why the reflector's host key couldn't be loaded or generated.
+#[derive(Debug, thiserror::Error)]
+enum HostKeyFileError {
+    /// The key couldn't be read, generated or encoded.
+    #[error("host key {}: {error}", path.display())]
+    Key {
+        /// The key file.
+        path: std::path::PathBuf,
+
+        /// What failed.
+        error: ssh_key::Error,
+    },
+
+    /// A new key's file couldn't be written.
+    #[error("{}: {error}", path.display())]
+    Write {
+        /// The file.
+        path: std::path::PathBuf,
+
+        /// What failed.
+        error: std::io::Error,
+    },
+}
+
+/// Why `serve` failed.
+#[derive(Debug, thiserror::Error)]
+enum ServeError {
+    /// The configuration couldn't be loaded.
+    #[error(transparent)]
+    Config(#[from] git_reflector_config_loader::LoadError),
+
+    /// The host key couldn't be loaded or generated.
+    #[error(transparent)]
+    HostKey(#[from] HostKeyFileError),
+
+    /// The async runtime didn't start.
+    #[error("starting the async runtime: {0}")]
+    Runtime(std::io::Error),
+
+    /// The server stopped with an error.
+    #[error("serving on {listen}: {error}")]
+    Server {
+        /// The address it listened on.
+        listen: std::net::SocketAddr,
+
+        /// What failed.
+        error: std::io::Error,
+    },
+}
+
+/// Why `init` failed.
+#[derive(Debug, thiserror::Error)]
+enum InitError {
+    /// No configuration file was named, and the platform has no configuration directory.
+    #[error("no configuration directory on this platform; pass --config")]
+    NoConfigDir,
+
+    /// The starter configuration, which is TOML, was to go under another format's extension.
     #[error(
         "the starter configuration is TOML; name the file *.toml, or write {} by hand",
         path.display()
@@ -175,17 +276,9 @@ enum CliError {
         path: std::path::PathBuf,
     },
 
-    /// The configuration couldn't be loaded.
-    #[error(transparent)]
-    Config(#[from] git_reflector_config_loader::LoadError),
-
-    /// An edited configuration would be invalid.
-    #[error(transparent)]
-    ConfigText(#[from] git_reflector_config_loader::TextError),
-
-    /// A file couldn't be read or written.
+    /// The starter configuration couldn't be written.
     #[error("{}: {error}", path.display())]
-    Io {
+    Write {
         /// The file.
         path: std::path::PathBuf,
 
@@ -193,51 +286,139 @@ enum CliError {
         error: std::io::Error,
     },
 
-    /// The host key couldn't be loaded, generated or encoded.
-    #[error("host key {}: {error}", path.display())]
-    HostKey {
-        /// The key file.
-        path: std::path::PathBuf,
+    /// The configuration couldn't be loaded.
+    #[error(transparent)]
+    Config(#[from] git_reflector_config_loader::LoadError),
 
-        /// What failed.
-        error: ssh_key::Error,
-    },
+    /// The host key couldn't be loaded or generated.
+    #[error(transparent)]
+    HostKey(#[from] HostKeyFileError),
+}
 
+/// Why `check` failed.
+#[derive(Debug, thiserror::Error)]
+enum CheckCommandError {
+    /// The configuration couldn't be loaded.
+    #[error(transparent)]
+    Config(#[from] git_reflector_config_loader::LoadError),
+
+    /// The identity's name is invalid.
+    #[error(transparent)]
+    IdentityName(#[from] git_reflector_policy::ParseIdentityNameError),
+
+    /// The identity isn't in the configuration.
+    #[error("unknown identity {0}")]
+    UnknownIdentity(git_reflector_policy::IdentityName),
+}
+
+/// Why `host-key` failed.
+#[derive(Debug, thiserror::Error)]
+enum HostKeyCommandError {
+    /// The configuration couldn't be loaded.
+    #[error(transparent)]
+    Config(#[from] git_reflector_config_loader::LoadError),
+
+    /// The host key couldn't be loaded or generated.
+    #[error(transparent)]
+    HostKey(#[from] HostKeyFileError),
+
+    /// The public key couldn't be encoded.
+    #[error("encoding the host key: {0}")]
+    Encode(ssh_key::Error),
+}
+
+/// Why `agent-keys` failed.
+#[derive(Debug, thiserror::Error)]
+enum AgentKeysCommandError {
     /// The async runtime didn't start.
     #[error("starting the async runtime: {0}")]
     Runtime(std::io::Error),
 
-    /// The server stopped with an error.
-    #[error("serving on {listen}: {error}")]
-    Serve {
-        /// The address it listened on.
-        listen: std::net::SocketAddr,
+    /// The agent's keys couldn't be listed.
+    #[error(transparent)]
+    Agent(#[from] git_reflector_upstream::AgentKeysError),
+}
+
+/// Why `service` failed.
+#[derive(Debug, thiserror::Error)]
+enum ServiceError {
+    /// The platform has no service manager the reflector supports.
+    #[error("running as a service isn't supported on this platform")]
+    Unsupported,
+
+    /// The home or configuration directory the service goes in is unknown.
+    #[error("no home directory to put the service in")]
+    NoServiceDir,
+
+    /// What the service is to run couldn't be worked out.
+    #[error(transparent)]
+    Definition(#[from] ServiceDefinitionError),
+
+    /// The service file couldn't be written or removed.
+    #[error(transparent)]
+    File(#[from] ServiceFileError),
+
+    /// A service manager command couldn't run or failed.
+    #[error(transparent)]
+    Command(#[from] ServiceCommandError),
+}
+
+/// Why what the service is to run couldn't be worked out.
+#[derive(Debug, thiserror::Error)]
+enum ServiceDefinitionError {
+    /// The configuration couldn't be loaded.
+    #[error(transparent)]
+    Config(#[from] git_reflector_config_loader::LoadError),
+
+    /// The binary or the configuration file has no absolute path.
+    #[error(transparent)]
+    File(#[from] ServiceFileError),
+}
+
+/// A file the service involves couldn't be found, written or removed.
+#[derive(Debug, thiserror::Error)]
+#[error("{}: {error}", path.display())]
+struct ServiceFileError {
+    /// The file.
+    path: std::path::PathBuf,
+
+    /// What failed.
+    error: std::io::Error,
+}
+
+/// A service manager command couldn't run or failed.
+#[derive(Debug, thiserror::Error)]
+#[error("`{command}` {outcome}")]
+struct ServiceCommandError {
+    /// The command.
+    command: String,
+
+    /// What went wrong.
+    outcome: String,
+}
+
+/// Why `identities add` failed.
+#[derive(Debug, thiserror::Error)]
+enum IdentitiesAddError {
+    /// The configuration couldn't be loaded.
+    #[error(transparent)]
+    Config(#[from] git_reflector_config_loader::LoadError),
+
+    /// The identity's name is invalid.
+    #[error(transparent)]
+    IdentityName(#[from] git_reflector_policy::ParseIdentityNameError),
+
+    /// The key couldn't be read.
+    #[error("reading {origin}: {error}")]
+    ReadKey {
+        /// Where the key was to come from.
+        origin: String,
 
         /// What failed.
         error: std::io::Error,
     },
 
-    /// The SSH agent couldn't be used.
-    #[error(transparent)]
-    Agent(#[from] git_reflector_upstream::AgentKeysError),
-
-    /// The identity to check has an invalid name.
-    #[error(transparent)]
-    IdentityName(#[from] git_reflector_policy::ParseIdentityNameError),
-
-    /// The host for clients is invalid.
-    #[error(transparent)]
-    ClientHost(#[from] git_reflector_repo::ParseHostError),
-
-    /// The configuration listens on every address, so it doesn't say which one clients use.
-    #[error("the reflector listens on {0}; pass --host with the address clients reach it at")]
-    ClientHostNeeded(std::net::IpAddr),
-
-    /// The configured listen port is 0, so it doesn't say which one clients use.
-    #[error("the reflector listens on port 0; pass --port with the port clients reach it at")]
-    ClientPortNeeded,
-
-    /// The key to add isn't an OpenSSH public key.
+    /// The key isn't an OpenSSH public key.
     #[error("{origin}: not an OpenSSH public key: {error}")]
     PublicKey {
         /// Where the key came from.
@@ -247,9 +428,19 @@ enum CliError {
         error: ssh_key::Error,
     },
 
-    /// The key to add belongs to another identity already.
+    /// The key belongs to another identity already.
     #[error("the key is listed for identity {0} already")]
     KeyTaken(git_reflector_policy::IdentityName),
+
+    /// The configuration file couldn't be read or replaced.
+    #[error("{}: {error}", path.display())]
+    Io {
+        /// The file.
+        path: std::path::PathBuf,
+
+        /// What failed.
+        error: std::io::Error,
+    },
 
     /// The configuration file can't be edited in its format.
     #[error("{error}; add the key by hand, under identities:\n  {identity}:\n    - \"{key}\"")]
@@ -264,27 +455,29 @@ enum CliError {
         key: String,
     },
 
-    /// The platform has no service manager the reflector supports.
-    #[error("running as a service isn't supported on this platform")]
-    ServiceUnsupported,
+    /// The edited configuration would be invalid.
+    #[error(transparent)]
+    Invalid(#[from] git_reflector_config_loader::TextError),
+}
 
-    /// The home or configuration directory the service goes in is unknown.
-    #[error("no home directory to put the service in")]
-    NoServiceDir,
+/// Why `client-git-config` failed.
+#[derive(Debug, thiserror::Error)]
+enum ClientGitConfigError {
+    /// The configuration couldn't be loaded.
+    #[error(transparent)]
+    Config(#[from] git_reflector_config_loader::LoadError),
 
-    /// A service manager command couldn't run or failed.
-    #[error("`{command}` {outcome}")]
-    ServiceCommand {
-        /// The command.
-        command: String,
+    /// The host for clients is invalid.
+    #[error(transparent)]
+    Host(#[from] git_reflector_repo::ParseHostError),
 
-        /// What went wrong.
-        outcome: String,
-    },
+    /// The configuration listens on every address, so it doesn't say which one clients use.
+    #[error("the reflector listens on {0}; pass --host with the address clients reach it at")]
+    HostNeeded(std::net::IpAddr),
 
-    /// The identity to check isn't in the configuration.
-    #[error("unknown identity {0}")]
-    UnknownIdentity(git_reflector_policy::IdentityName),
+    /// The configured listen port is 0, so it doesn't say which one clients use.
+    #[error("the reflector listens on port 0; pass --port with the port clients reach it at")]
+    PortNeeded,
 }
 
 fn main() -> std::process::ExitCode {
@@ -320,43 +513,48 @@ fn log_filter(verbose: u8) -> &'static str {
 /// Runs the command `cli` names.
 fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
     let config = cli.config;
-    match cli.command.unwrap_or(Subcommand::Serve { listen: None }) {
-        Subcommand::Init => init(config),
-        Subcommand::Serve { listen } => serve(find_config(config)?, listen),
-        Subcommand::Validate => validate(&find_config(config)?),
-        Subcommand::Check {
-            identity,
-            path,
-            operation,
-            refname,
-        } => check(
-            &find_config(config)?,
-            &identity,
-            &path,
-            operation,
-            refname.as_deref(),
-        ),
-        Subcommand::HostKey { name } => host_key(&find_config(config)?, &name),
-        Subcommand::ClientGitConfig { host, port, https } => {
-            client_git_config(&find_config(config)?, host.as_deref(), port, https)
-        }
-        // The agent's keys are worth listing without a configuration, too.
-        Subcommand::AgentKeys => agent_keys(find_config(config).ok().as_deref()),
-        Subcommand::Identities {
-            command: IdentitiesCommand::Add { name, key },
-        } => identities_add(&find_config(config)?, &name, &key),
-        Subcommand::Service { command } => service(&find_config(config)?, command),
-    }
+    Ok(
+        match cli.command.unwrap_or(Subcommand::Serve { listen: None }) {
+            Subcommand::Init => init(config)?,
+            Subcommand::Serve { listen } => serve(find_config(config)?, listen)?,
+            Subcommand::Validate => validate(&find_config(config)?)?,
+            Subcommand::Check {
+                identity,
+                path,
+                operation,
+                refname,
+            } => check(
+                &find_config(config)?,
+                &identity,
+                &path,
+                operation,
+                refname.as_deref(),
+            )?,
+            Subcommand::HostKey { name } => host_key(&find_config(config)?, &name)?,
+            Subcommand::ClientGitConfig { host, port, https } => {
+                client_git_config(&find_config(config)?, host.as_deref(), port, https)?
+            }
+            // The agent's keys are worth listing without a configuration, too.
+            Subcommand::AgentKeys => agent_keys(find_config(config).ok().as_deref())?,
+            Subcommand::Identities {
+                command: IdentitiesCommand::Add { name, key },
+            } => identities_add(&find_config(config)?, &name, &key)?,
+            Subcommand::Service { command } => service(&find_config(config)?, command)?,
+        },
+    )
 }
 
 /// The configuration file: `explicit` if given, else the first that exists in the default
 /// directory.
-fn find_config(explicit: Option<std::path::PathBuf>) -> Result<std::path::PathBuf, CliError> {
+fn find_config(
+    explicit: Option<std::path::PathBuf>,
+) -> Result<std::path::PathBuf, FindConfigError> {
     if let Some(path) = explicit {
         return Ok(path);
     }
-    let dir = git_reflector_config_loader::default_dir().ok_or(CliError::NoConfigPath)?;
-    let located = git_reflector_config_loader::locate(&dir).ok_or(CliError::NoConfig { dir })?;
+    let dir = git_reflector_config_loader::default_dir().ok_or(FindConfigError::NoConfigDir)?;
+    let located =
+        git_reflector_config_loader::locate(&dir).ok_or(FindConfigError::NoConfig { dir })?;
     for shadowed in &located.shadowed {
         tracing::warn!(
             "ignoring {}: {} comes first",
@@ -371,7 +569,7 @@ fn find_config(explicit: Option<std::path::PathBuf>) -> Result<std::path::PathBu
 fn serve(
     config_path: std::path::PathBuf,
     listen: Option<std::net::SocketAddr>,
-) -> Result<std::process::ExitCode, CliError> {
+) -> Result<std::process::ExitCode, ServeError> {
     let config = git_reflector_config_loader::load(&config_path)?;
     for warning in git_reflector_config_loader::warnings(&config) {
         tracing::warn!("{warning}");
@@ -379,13 +577,13 @@ fn serve(
     let key = load_or_create_host_key(&config.host_key)?;
     let listen = listen.unwrap_or(config.listen);
     let limits = config.limits;
-    let runtime = tokio::runtime::Runtime::new().map_err(CliError::Runtime)?;
+    let runtime = tokio::runtime::Runtime::new().map_err(ServeError::Runtime)?;
     runtime.block_on(async {
         let shutdown = git_reflector_server::ShutdownTokens::default();
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
         let result = git_reflector_server::run(config_path, key, listen, limits, shutdown).await;
         signals.abort();
-        result.map_err(|error| CliError::Serve { listen, error })
+        result.map_err(|error| ServeError::Server { listen, error })
     })?;
     Ok(std::process::ExitCode::SUCCESS)
 }
@@ -435,11 +633,11 @@ async fn stop_signal() -> std::io::Result<()> {
 
 /// The `init` command: writes the starter configuration to `explicit`, or into the default
 /// directory unless it has a configuration already.
-fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, CliError> {
+fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, InitError> {
     let config_path = match explicit {
         Some(path) => path,
         None => {
-            let dir = git_reflector_config_loader::default_dir().ok_or(CliError::NoConfigPath)?;
+            let dir = git_reflector_config_loader::default_dir().ok_or(InitError::NoConfigDir)?;
             git_reflector_config_loader::locate(&dir).map_or_else(
                 || dir.join(git_reflector_config_loader::STARTER_FILE_NAME),
                 |located| located.path,
@@ -452,11 +650,11 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
     } else {
         let format = git_reflector_config_loader::Format::from_path(config_path);
         if format != Some(git_reflector_config_loader::Format::Toml) {
-            return Err(CliError::StarterNotToml {
+            return Err(InitError::StarterNotToml {
                 path: config_path.to_owned(),
             });
         }
-        let io = |error| CliError::Io {
+        let io = |error| InitError::Write {
             path: config_path.to_owned(),
             error,
         };
@@ -477,7 +675,9 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
 }
 
 /// The `validate` command.
-fn validate(config_path: &std::path::Path) -> Result<std::process::ExitCode, CliError> {
+fn validate(
+    config_path: &std::path::Path,
+) -> Result<std::process::ExitCode, git_reflector_config_loader::LoadError> {
     let config = git_reflector_config_loader::load(config_path)?;
     println!(
         "ok: {} identities, {} upstream credentials, {} hosts, {} rewrites, {} repository rules",
@@ -493,6 +693,26 @@ fn validate(config_path: &std::path::Path) -> Result<std::process::ExitCode, Cli
     Ok(std::process::ExitCode::SUCCESS)
 }
 
+/// Why the policy refuses what `check` asks about.
+#[derive(Debug, thiserror::Error)]
+enum Denial {
+    /// The request path names no repository.
+    #[error(transparent)]
+    Resolve(#[from] git_reflector_policy::ResolveError),
+
+    /// No rule lets the identity fetch from the repository.
+    #[error(transparent)]
+    Read(#[from] git_reflector_policy::NoRuleError),
+
+    /// No rule lets the identity push to the repository.
+    #[error(transparent)]
+    Write(#[from] git_reflector_policy::AuthorizeWriteError),
+
+    /// The rule doesn't let the push change the ref.
+    #[error(transparent)]
+    Ref(#[from] git_reflector_policy::RefUpdateError),
+}
+
 /// The `check` command.
 fn check(
     config_path: &std::path::Path,
@@ -500,39 +720,32 @@ fn check(
     path: &str,
     operation: Operation,
     refname: Option<&str>,
-) -> Result<std::process::ExitCode, CliError> {
+) -> Result<std::process::ExitCode, CheckCommandError> {
     let config = git_reflector_config_loader::load(config_path)?;
     let identity: git_reflector_policy::IdentityName = identity.parse()?;
     if !config.identities.contains(&identity) {
-        return Err(CliError::UnknownIdentity(identity));
+        return Err(CheckCommandError::UnknownIdentity(identity));
     }
     let policy = &config.policy;
-    let decision = policy
-        .resolve(path)
-        .map_err(|e| e.to_string())
-        .and_then(|repo| {
-            let (index, rule) = match operation {
-                Operation::Read => {
-                    let grant = policy
-                        .authorize_read(&identity, &repo)
-                        .map_err(|e| e.to_string())?;
-                    (grant.index, grant.rule)
+    let decision = (|| {
+        let repo = policy.resolve(path)?;
+        let (index, rule) = match operation {
+            Operation::Read => {
+                let grant = policy.authorize_read(&identity, &repo)?;
+                (grant.index, grant.rule)
+            }
+            Operation::Write => {
+                let grant = policy.authorize_write(&identity, &repo)?;
+                if let Some(refname) = refname {
+                    grant
+                        .push
+                        .check(refname, git_reflector_policy::RefChange::Set)?;
                 }
-                Operation::Write => {
-                    let grant = policy
-                        .authorize_write(&identity, &repo)
-                        .map_err(|e| e.to_string())?;
-                    if let Some(refname) = refname {
-                        grant
-                            .push
-                            .check(refname, git_reflector_policy::RefChange::Set)
-                            .map_err(|e| e.to_string())?;
-                    }
-                    (grant.index, grant.rule)
-                }
-            };
-            Ok((repo, index, rule))
-        });
+                (grant.index, grant.rule)
+            }
+        };
+        Ok::<_, Denial>((repo, index, rule))
+    })();
     let operation = match operation {
         Operation::Read => "read",
         Operation::Write => "write",
@@ -565,16 +778,16 @@ fn check(
 }
 
 /// The `host-key` command.
-fn host_key(config_path: &std::path::Path, name: &str) -> Result<std::process::ExitCode, CliError> {
+fn host_key(
+    config_path: &std::path::Path,
+    name: &str,
+) -> Result<std::process::ExitCode, HostKeyCommandError> {
     let config = git_reflector_config_loader::load(config_path)?;
     let key = load_or_create_host_key(&config.host_key)?;
     let public = key
         .public_key()
         .to_openssh()
-        .map_err(|error| CliError::HostKey {
-            path: config.host_key.clone(),
-            error,
-        })?;
+        .map_err(HostKeyCommandError::Encode)?;
     // `<algorithm> <base64>`, without the comment.
     let key_part: Vec<&str> = public.split_whitespace().take(2).collect();
     println!("{name} {}", key_part.join(" "));
@@ -587,7 +800,7 @@ fn client_git_config(
     host: Option<&str>,
     port: Option<std::num::NonZeroU16>,
     https: bool,
-) -> Result<std::process::ExitCode, CliError> {
+) -> Result<std::process::ExitCode, ClientGitConfigError> {
     let config = git_reflector_config_loader::load(config_path)?;
     let host: git_reflector_repo::Host = match host {
         // A bare IPv6 address goes in brackets, as in URLs.
@@ -598,7 +811,7 @@ fn client_git_config(
         None => {
             let ip = config.listen.ip();
             if ip.is_unspecified() {
-                return Err(CliError::ClientHostNeeded(ip));
+                return Err(ClientGitConfigError::HostNeeded(ip));
             }
             match ip {
                 std::net::IpAddr::V4(ip) => ip.to_string().parse()?,
@@ -608,9 +821,8 @@ fn client_git_config(
     };
     let port = match port {
         Some(port) => port,
-        None => {
-            std::num::NonZeroU16::new(config.listen.port()).ok_or(CliError::ClientPortNeeded)?
-        }
+        None => std::num::NonZeroU16::new(config.listen.port())
+            .ok_or(ClientGitConfigError::PortNeeded)?,
     };
     let base = format!("ssh://git@{host}:{port}/");
     println!("# Sends upstream git URLs to git-reflector at {base}, for the client's user.");
@@ -627,13 +839,13 @@ fn client_git_config(
 fn service(
     config_path: &std::path::Path,
     command: ServiceCommand,
-) -> Result<std::process::ExitCode, CliError> {
-    let manager = service::Manager::current().ok_or(CliError::ServiceUnsupported)?;
-    let home = dirs::home_dir().ok_or(CliError::NoServiceDir)?;
+) -> Result<std::process::ExitCode, ServiceError> {
+    let manager = service::Manager::current().ok_or(ServiceError::Unsupported)?;
+    let home = dirs::home_dir().ok_or(ServiceError::NoServiceDir)?;
     match manager {
         service::Manager::Systemd => {
             let dir = dirs::config_dir()
-                .ok_or(CliError::NoServiceDir)?
+                .ok_or(ServiceError::NoServiceDir)?
                 .join("systemd/user");
             let unit = dir.join(format!("{}.service", service::NAME));
             let unit_name = format!("{}.service", service::NAME);
@@ -699,15 +911,18 @@ fn service(
 /// What the service runs: this binary with `config_path`, both as absolute paths. With
 /// `pass_agent`, the current SSH agent socket goes along, unless the configuration names an
 /// agent of its own.
-fn service_for(config_path: &std::path::Path, pass_agent: bool) -> Result<Service, CliError> {
+fn service_for(
+    config_path: &std::path::Path,
+    pass_agent: bool,
+) -> Result<Service, ServiceDefinitionError> {
     let config = git_reflector_config_loader::load(config_path)?;
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
-        .map_err(|error| CliError::Io {
+        .map_err(|error| ServiceFileError {
             path: "the git-reflector binary".into(),
             error,
         })?;
-    let config_path = std::fs::canonicalize(config_path).map_err(|error| CliError::Io {
+    let config_path = std::fs::canonicalize(config_path).map_err(|error| ServiceFileError {
         path: config_path.to_owned(),
         error,
     })?;
@@ -743,21 +958,21 @@ fn write_service_file(
     dir: &std::path::Path,
     path: &std::path::Path,
     text: &str,
-) -> Result<(), CliError> {
-    std::fs::create_dir_all(dir).map_err(|error| CliError::Io {
+) -> Result<(), ServiceFileError> {
+    std::fs::create_dir_all(dir).map_err(|error| ServiceFileError {
         path: dir.to_owned(),
         error,
     })?;
-    std::fs::write(path, text).map_err(|error| CliError::Io {
+    std::fs::write(path, text).map_err(|error| ServiceFileError {
         path: path.to_owned(),
         error,
     })
 }
 
 /// Removes the service file at `path`, if there is one.
-fn remove_service_file(path: &std::path::Path) -> Result<(), CliError> {
+fn remove_service_file(path: &std::path::Path) -> Result<(), ServiceFileError> {
     match std::fs::remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(CliError::Io {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(ServiceFileError {
             path: path.to_owned(),
             error,
         }),
@@ -766,20 +981,20 @@ fn remove_service_file(path: &std::path::Path) -> Result<(), CliError> {
 }
 
 /// Runs `program` with `args`, showing the command, and fails if it does.
-fn run_command(program: &str, args: &[&str]) -> Result<(), CliError> {
+fn run_command(program: &str, args: &[&str]) -> Result<(), ServiceCommandError> {
     let command = format!("{program} {}", args.join(" "));
     println!("$ {command}");
     let status = std::process::Command::new(program)
         .args(args)
         .status()
-        .map_err(|error| CliError::ServiceCommand {
+        .map_err(|error| ServiceCommandError {
             command: command.clone(),
             outcome: format!("didn't run: {error}"),
         })?;
     if status.success() {
         Ok(())
     } else {
-        Err(CliError::ServiceCommand {
+        Err(ServiceCommandError {
             command,
             outcome: format!("failed: {status}"),
         })
@@ -787,12 +1002,12 @@ fn run_command(program: &str, args: &[&str]) -> Result<(), CliError> {
 }
 
 /// The current user's numeric ID, as `id -u` gives it.
-fn user_id() -> Result<String, CliError> {
+fn user_id() -> Result<String, ServiceCommandError> {
     let command = "id -u".to_owned();
     let output = std::process::Command::new("id")
         .arg("-u")
         .output()
-        .map_err(|error| CliError::ServiceCommand {
+        .map_err(|error| ServiceCommandError {
             command: command.clone(),
             outcome: format!("didn't run: {error}"),
         })?;
@@ -800,7 +1015,7 @@ fn user_id() -> Result<String, CliError> {
     if output.status.success() && !id.is_empty() {
         Ok(id)
     } else {
-        Err(CliError::ServiceCommand {
+        Err(ServiceCommandError {
             command,
             outcome: format!("failed: {}", output.status),
         })
@@ -812,24 +1027,25 @@ fn identities_add(
     config_path: &std::path::Path,
     name: &str,
     key_path: &std::path::Path,
-) -> Result<std::process::ExitCode, CliError> {
+) -> Result<std::process::ExitCode, IdentitiesAddError> {
     let config = git_reflector_config_loader::load(config_path)?;
     let identity: git_reflector_policy::IdentityName = name.parse()?;
 
     let (origin, text) = if key_path == std::path::Path::new("-") {
         let mut text = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|error| {
-            CliError::Io {
-                path: "stdin".into(),
+            IdentitiesAddError::ReadKey {
+                origin: "stdin".to_owned(),
                 error,
             }
         })?;
         ("stdin".to_owned(), text)
     } else {
-        let text = std::fs::read_to_string(key_path).map_err(|error| CliError::Io {
-            path: key_path.to_owned(),
-            error,
-        })?;
+        let text =
+            std::fs::read_to_string(key_path).map_err(|error| IdentitiesAddError::ReadKey {
+                origin: key_path.display().to_string(),
+                error,
+            })?;
         (key_path.display().to_string(), text)
     };
     let line = text
@@ -838,7 +1054,7 @@ fn identities_add(
         .find(|line| !line.is_empty())
         .unwrap_or("");
     let key = ssh_key::PublicKey::from_openssh(line)
-        .map_err(|error| CliError::PublicKey { origin, error })?;
+        .map_err(|error| IdentitiesAddError::PublicKey { origin, error })?;
     let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
 
     match config.policy.identify(key.key_data()) {
@@ -846,11 +1062,11 @@ fn identities_add(
             println!("{identity} has key {fingerprint} already");
             return Ok(std::process::ExitCode::SUCCESS);
         }
-        Some(owner) => return Err(CliError::KeyTaken(owner.clone())),
+        Some(owner) => return Err(IdentitiesAddError::KeyTaken(owner.clone())),
         None => {}
     }
 
-    let io = |error| CliError::Io {
+    let io = |error| IdentitiesAddError::Io {
         path: config_path.to_owned(),
         error,
     };
@@ -861,7 +1077,7 @@ fn identities_add(
         }
     })?;
     let new = git_reflector_config_loader::add_identity_key(format, &old, &identity, line)
-        .map_err(|error| CliError::Edit {
+        .map_err(|error| IdentitiesAddError::Edit {
             error,
             identity: identity.clone(),
             key: line.to_owned(),
@@ -889,12 +1105,14 @@ fn replace_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
 }
 
 /// The `agent-keys` command.
-fn agent_keys(config_path: Option<&std::path::Path>) -> Result<std::process::ExitCode, CliError> {
+fn agent_keys(
+    config_path: Option<&std::path::Path>,
+) -> Result<std::process::ExitCode, AgentKeysCommandError> {
     // The configuration may name the agent; without one, the default agent will do.
     let agent = config_path
         .and_then(|path| git_reflector_config_loader::load(path).ok())
         .and_then(|config| config.agent);
-    let runtime = tokio::runtime::Runtime::new().map_err(CliError::Runtime)?;
+    let runtime = tokio::runtime::Runtime::new().map_err(AgentKeysCommandError::Runtime)?;
     let keys = runtime.block_on(git_reflector_upstream::agent_keys(agent.as_ref()))?;
     if keys.is_empty() {
         println!("(the agent has no keys)");
@@ -910,8 +1128,10 @@ fn agent_keys(config_path: Option<&std::path::Path>) -> Result<std::process::Exi
 }
 
 /// Loads the host key at `path`, or generates an Ed25519 key there if there is none.
-fn load_or_create_host_key(path: &std::path::Path) -> Result<ssh_key::PrivateKey, CliError> {
-    let key_error = |error| CliError::HostKey {
+fn load_or_create_host_key(
+    path: &std::path::Path,
+) -> Result<ssh_key::PrivateKey, HostKeyFileError> {
+    let key_error = |error| HostKeyFileError::Key {
         path: path.to_owned(),
         error,
     };
@@ -922,7 +1142,7 @@ fn load_or_create_host_key(path: &std::path::Path) -> Result<ssh_key::PrivateKey
         .map_err(key_error)?;
     let io = |path: &std::path::Path| {
         let path = path.to_owned();
-        move |error| CliError::Io { path, error }
+        move |error| HostKeyFileError::Write { path, error }
     };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(io(dir))?;
