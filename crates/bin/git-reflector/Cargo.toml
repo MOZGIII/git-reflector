@@ -12,6 +12,8 @@ git-reflector-server = { workspace = true }
 git-reflector-upstream = { workspace = true }
 
 clap = { workspace = true, features = ["derive", "env"] }
+dirs = { workspace = true }
+envfury = { workspace = true }
 rand = { workspace = true, features = ["thread_rng"] }
 ssh-key = { workspace = true, features = ["ed25519", "rand_core", "sha2"] }
 thiserror = { workspace = true }

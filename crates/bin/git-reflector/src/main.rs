@@ -2,6 +2,7 @@
 //! policy-controlled access to upstream repositories, using credentials only the host holds.
 
 mod client;
+mod service;
 
 /// The command line.
 #[derive(Debug, clap::Parser)]
@@ -70,6 +71,14 @@ enum Subcommand {
     /// List the keys in the SSH agent, with the fingerprints credentials refer to them by.
     AgentKeys,
 
+    /// Run the reflector as a service of this user's service manager: a systemd user unit on
+    /// Linux, a launchd agent on macOS.
+    Service {
+        /// What to do.
+        #[command(subcommand)]
+        command: ServiceCommand,
+    },
+
     /// Manage identities in the configuration.
     Identities {
         /// What to do.
@@ -109,6 +118,20 @@ enum IdentitiesCommand {
         /// The public key file, such as ~/.ssh/id_ed25519.pub, or - to read the key from stdin.
         key: std::path::PathBuf,
     },
+}
+
+/// What to do with the service.
+#[derive(Debug, Clone, Copy, clap::Subcommand)]
+enum ServiceCommand {
+    /// Install the service for this binary and configuration, and start it. Running it again
+    /// updates the service and restarts it.
+    Install,
+
+    /// Stop the service and remove it.
+    Uninstall,
+
+    /// Show the service manager's view of the service.
+    Status,
 }
 
 /// What a checked request does.
@@ -235,6 +258,24 @@ enum CliError {
         key: String,
     },
 
+    /// The platform has no service manager the reflector supports.
+    #[error("running as a service isn't supported on this platform")]
+    ServiceUnsupported,
+
+    /// The home or configuration directory the service goes in is unknown.
+    #[error("no home directory to put the service in")]
+    NoServiceDir,
+
+    /// A service manager command couldn't run or failed.
+    #[error("`{command}` {outcome}")]
+    ServiceCommand {
+        /// The command.
+        command: String,
+
+        /// What went wrong.
+        outcome: String,
+    },
+
     /// The identity to check isn't in the configuration.
     #[error("unknown identity {0}")]
     UnknownIdentity(git_reflector_policy::IdentityName),
@@ -298,6 +339,7 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
         Subcommand::Identities {
             command: IdentitiesCommand::Add { name, key },
         } => identities_add(&find_config(config)?, &name, &key),
+        Subcommand::Service { command } => service(&find_config(config)?, command),
     }
 }
 
@@ -573,6 +615,193 @@ fn client_git_config(
         println!("{}", rule.command());
     }
     Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// The `service` commands.
+fn service(
+    config_path: &std::path::Path,
+    command: ServiceCommand,
+) -> Result<std::process::ExitCode, CliError> {
+    let manager = service::Manager::current().ok_or(CliError::ServiceUnsupported)?;
+    let home = dirs::home_dir().ok_or(CliError::NoServiceDir)?;
+    match manager {
+        service::Manager::Systemd => {
+            let dir = dirs::config_dir()
+                .ok_or(CliError::NoServiceDir)?
+                .join("systemd/user");
+            let unit = dir.join(format!("{}.service", service::NAME));
+            let unit_name = format!("{}.service", service::NAME);
+            match command {
+                ServiceCommand::Install => {
+                    let service = service_for(config_path, true)?;
+                    write_service_file(&dir, &unit, &service.systemd_unit())?;
+                    run_command("systemctl", &["--user", "daemon-reload"])?;
+                    run_command("systemctl", &["--user", "enable", &unit_name])?;
+                    run_command("systemctl", &["--user", "restart", &unit_name])?;
+                    println!("installed {}", unit.display());
+                    println!("logs: journalctl --user -u {unit_name}");
+                    println!(
+                        "user services stop when you log out, unless lingering is on: loginctl enable-linger"
+                    );
+                }
+                ServiceCommand::Uninstall => {
+                    // A unit that isn't running or enabled is fine to remove all the same.
+                    let _ = run_command("systemctl", &["--user", "disable", "--now", &unit_name]);
+                    remove_service_file(&unit)?;
+                    run_command("systemctl", &["--user", "daemon-reload"])?;
+                    println!("removed {}", unit.display());
+                }
+                ServiceCommand::Status => {
+                    // `status` exits non-zero for a stopped unit, which is still an answer.
+                    let _ = run_command("systemctl", &["--user", "status", &unit_name]);
+                }
+            }
+        }
+        service::Manager::Launchd => {
+            let dir = home.join("Library/LaunchAgents");
+            let plist = dir.join(format!("{}.plist", service::NAME));
+            let domain = format!("gui/{}", user_id()?);
+            let target = format!("{domain}/{}", service::NAME);
+            match command {
+                ServiceCommand::Install => {
+                    let service = service_for(config_path, false)?;
+                    let log = home.join(format!("Library/Logs/{}.log", service::NAME));
+                    // An agent loaded already has to go before the new one can come in.
+                    let _ = run_command("launchctl", &["bootout", &target]);
+                    write_service_file(&dir, &plist, &service.launchd_plist(&log))?;
+                    run_command(
+                        "launchctl",
+                        &["bootstrap", &domain, &plist.display().to_string()],
+                    )?;
+                    println!("installed {}", plist.display());
+                    println!("logs: {}", log.display());
+                }
+                ServiceCommand::Uninstall => {
+                    let _ = run_command("launchctl", &["bootout", &target]);
+                    remove_service_file(&plist)?;
+                    println!("removed {}", plist.display());
+                }
+                ServiceCommand::Status => {
+                    let _ = run_command("launchctl", &["print", &target]);
+                }
+            }
+        }
+    }
+    Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// What the service runs: this binary with `config_path`, both as absolute paths. With
+/// `pass_agent`, the current SSH agent socket goes along, unless the configuration names an
+/// agent of its own.
+fn service_for(
+    config_path: &std::path::Path,
+    pass_agent: bool,
+) -> Result<service::Service, CliError> {
+    let config = git_reflector_config_loader::load(config_path)?;
+    let exe = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .map_err(|error| CliError::Io {
+            path: "the git-reflector binary".into(),
+            error,
+        })?;
+    let config_path = std::fs::canonicalize(config_path).map_err(|error| CliError::Io {
+        path: config_path.to_owned(),
+        error,
+    })?;
+    let agent_socket = if pass_agent && config.agent.is_none() {
+        let socket = envfury::maybe::<std::path::PathBuf>("SSH_AUTH_SOCK")
+            .ok()
+            .flatten();
+        match &socket {
+            Some(socket) if socket.starts_with("/tmp/") => tracing::warn!(
+                "the service gets SSH_AUTH_SOCK={}, which looks like it belongs to this login \
+                 and goes away with it; set `agent` in the configuration to a socket that stays",
+                socket.display()
+            ),
+            Some(_) => {}
+            None => tracing::warn!(
+                "SSH_AUTH_SOCK is not set and the configuration names no `agent`: the service \
+                 can't use agent credentials"
+            ),
+        }
+        socket
+    } else {
+        None
+    };
+    Ok(service::Service {
+        exe,
+        config: config_path,
+        agent_socket,
+    })
+}
+
+/// Writes `text` to the service file at `path`, in `dir`.
+fn write_service_file(
+    dir: &std::path::Path,
+    path: &std::path::Path,
+    text: &str,
+) -> Result<(), CliError> {
+    std::fs::create_dir_all(dir).map_err(|error| CliError::Io {
+        path: dir.to_owned(),
+        error,
+    })?;
+    std::fs::write(path, text).map_err(|error| CliError::Io {
+        path: path.to_owned(),
+        error,
+    })
+}
+
+/// Removes the service file at `path`, if there is one.
+fn remove_service_file(path: &std::path::Path) -> Result<(), CliError> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(CliError::Io {
+            path: path.to_owned(),
+            error,
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// Runs `program` with `args`, showing the command, and fails if it does.
+fn run_command(program: &str, args: &[&str]) -> Result<(), CliError> {
+    let command = format!("{program} {}", args.join(" "));
+    println!("$ {command}");
+    let status = std::process::Command::new(program)
+        .args(args)
+        .status()
+        .map_err(|error| CliError::ServiceCommand {
+            command: command.clone(),
+            outcome: format!("didn't run: {error}"),
+        })?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(CliError::ServiceCommand {
+            command,
+            outcome: format!("failed: {status}"),
+        })
+    }
+}
+
+/// The current user's numeric ID, as `id -u` gives it.
+fn user_id() -> Result<String, CliError> {
+    let command = "id -u".to_owned();
+    let output = std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .map_err(|error| CliError::ServiceCommand {
+            command: command.clone(),
+            outcome: format!("didn't run: {error}"),
+        })?;
+    let id = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if output.status.success() && !id.is_empty() {
+        Ok(id)
+    } else {
+        Err(CliError::ServiceCommand {
+            command,
+            outcome: format!("failed: {}", output.status),
+        })
+    }
 }
 
 /// The `identities add` command.

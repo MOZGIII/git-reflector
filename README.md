@@ -121,6 +121,24 @@ keys is checked against the `known_hosts` file, if one is configured, and refuse
 A `[hosts]` key is a host, or a host and port: `[hosts."git.example:2222"]` applies to that port
 only, and wins over `[hosts."git.example"]` there.
 
+## Running as a service
+
+`git-reflector service install` runs the reflector as a service of your own user, with the
+configuration it found or the one `--config` names, and starts it; `service status` and
+`service uninstall` do what they say. Running `install` again updates the service.
+
+- **Linux:** a systemd user unit, `~/.config/systemd/user/git-reflector.service`, logging to the
+  journal (`journalctl --user -u git-reflector`). A user service doesn't get your login's
+  `SSH_AUTH_SOCK`, so `install` writes the current one into the unit unless the configuration
+  sets `agent`; it warns when the socket looks like it ends with your login. User services stop
+  at logout unless lingering is on (`loginctl enable-linger`).
+- **macOS:** a launchd agent, `~/Library/LaunchAgents/git-reflector.plist`, logging to
+  `~/Library/Logs/git-reflector.log`.
+- **Windows:** not supported yet.
+
+Both give the reflector 75 seconds to stop, so transfers in progress get their 60 seconds to
+finish.
+
 ## On each client
 
 1. Give it its own key pair, and add the public key to an identity:
