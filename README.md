@@ -122,7 +122,9 @@ keys is checked against the `known_hosts` file, if one is configured, and refuse
      reverse the `[[rewrites]]` with `insteadOf` rules, for every spelling of each upstream
      (`git@github.com:`, `ssh://git@github.com/`, …). Run them in the guest, and
      `git clone git@github.com:myorg/backend` goes through the reflector. Running them again
-     changes nothing. They need git 2.30 or later.
+     changes nothing. They need git 2.30 or later. With `--https`, `https://github.com/…` URLs
+     go through the reflector too, which assumes the host serves the same paths over HTTPS as
+     over SSH, as the big forges do.
 
 ## Layout
 

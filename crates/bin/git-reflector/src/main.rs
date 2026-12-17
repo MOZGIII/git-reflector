@@ -79,6 +79,12 @@ enum Subcommand {
         /// The port the guest reaches the reflector at [default: the configured listen port].
         #[arg(long)]
         port: Option<std::num::NonZeroU16>,
+
+        /// Also send `https://host/…` URLs of upstreams on SSH's default port to the reflector.
+        /// This assumes the host serves the same paths over HTTPS as over SSH, as GitHub,
+        /// GitLab and Bitbucket do.
+        #[arg(long)]
+        https: bool,
     },
 }
 
@@ -226,8 +232,8 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
             refname.as_deref(),
         ),
         Subcommand::HostKey { name } => host_key(&find_config(config)?, &name),
-        Subcommand::GuestGitConfig { host, port } => {
-            guest_git_config(&find_config(config)?, host.as_deref(), port)
+        Subcommand::GuestGitConfig { host, port, https } => {
+            guest_git_config(&find_config(config)?, host.as_deref(), port, https)
         }
         // The agent's keys are worth listing without a configuration, too.
         Subcommand::AgentKeys => agent_keys(find_config(config).ok().as_deref()),
@@ -431,6 +437,7 @@ fn guest_git_config(
     config_path: &std::path::Path,
     host: Option<&str>,
     port: Option<std::num::NonZeroU16>,
+    https: bool,
 ) -> Result<std::process::ExitCode, CliError> {
     let config = git_reflector_config_loader::load(config_path)?;
     let host: git_reflector_repo::Host = match host {
@@ -457,7 +464,7 @@ fn guest_git_config(
     let base = format!("ssh://git@{host}:{port}/");
     println!("# Sends upstream git URLs to git-reflector at {base}, for the guest's user.");
     println!("# The guest must also trust the reflector's host key: see `git-reflector host-key`.");
-    for rule in guest::instead_of(&config.policy, &base) {
+    for rule in guest::instead_of(&config.policy, &base, https) {
         println!("{}", rule.command());
     }
     Ok(std::process::ExitCode::SUCCESS)

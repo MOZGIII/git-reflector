@@ -30,12 +30,19 @@ impl InsteadOf {
 /// The rules that send upstream URLs to the reflector at `base`, such as
 /// `ssh://git@10.0.2.2:2222/`, by reversing `policy`'s rewrites.
 ///
+/// With `https`, the `https://host/` spellings of upstreams on SSH's default port count too.
+/// That assumes the host serves the same paths over HTTPS as over SSH, as the big forges do.
+///
 /// A prefix rewrite gets a rule for every spelling of its upstream prefix. An exact rewrite gets
 /// rules for its URL with and without `.git`, unless a prefix rewrite already covers the URL:
 /// git matches rules by prefix, so the exact one would also catch repositories whose names
 /// merely start the same. Where two rewrites have the same upstream, the first one's rule wins,
 /// as it does in the reflector.
-pub fn instead_of<C>(policy: &git_reflector_policy::Policy<C>, base: &str) -> Vec<InsteadOf> {
+pub fn instead_of<C>(
+    policy: &git_reflector_policy::Policy<C>,
+    base: &str,
+    https: bool,
+) -> Vec<InsteadOf> {
     let mut rules: Vec<InsteadOf> = Vec::new();
     let mut add = |upstream: String, reflector: String| {
         if !rules.iter().any(|rule| rule.upstream == upstream) {
@@ -57,7 +64,7 @@ pub fn instead_of<C>(policy: &git_reflector_policy::Policy<C>, base: &str) -> Ve
                     .path
                     .as_ref()
                     .map_or_else(String::new, |path| format!("{path}/"));
-                for spelling in url.address.spellings(options.leading_slash) {
+                for spelling in spellings(&url.address, options.leading_slash, https) {
                     add(format!("{spelling}{rest}"), reflector.clone());
                 }
             }
@@ -74,7 +81,7 @@ pub fn instead_of<C>(policy: &git_reflector_policy::Policy<C>, base: &str) -> Ve
                     continue;
                 }
                 let reflector = format!("{base}{path}");
-                for spelling in url.address.spellings(options.leading_slash) {
+                for spelling in spellings(&url.address, options.leading_slash, https) {
                     add(format!("{spelling}{}.git", url.path), reflector.clone());
                     add(format!("{spelling}{}", url.path), reflector.clone());
                 }
@@ -82,6 +89,20 @@ pub fn instead_of<C>(policy: &git_reflector_policy::Policy<C>, base: &str) -> Ve
         }
     }
     rules
+}
+
+/// The ways a git remote can spell `address`, up to where the path starts, and with `https`
+/// also `https://host/` if the address is on SSH's default port.
+fn spellings(
+    address: &git_reflector_repo::Address,
+    leading_slash: git_reflector_repo::LeadingSlash,
+    https: bool,
+) -> Vec<String> {
+    let mut spellings = address.spellings(leading_slash);
+    if https && address.port == git_reflector_repo::DEFAULT_PORT {
+        spellings.push(format!("https://{}/", address.host));
+    }
+    spellings
 }
 
 #[cfg(test)]
@@ -126,7 +147,12 @@ mod tests {
 
     /// The rules for `rewrites`, as `(upstream, reflector)` pairs.
     fn rules(rewrites: &[(&str, &str)]) -> Vec<(String, String)> {
-        super::instead_of(&policy(rewrites), "ssh://git@gw:2222/")
+        rules_with(rewrites, false)
+    }
+
+    /// The rules for `rewrites`, with or without `https` spellings.
+    fn rules_with(rewrites: &[(&str, &str)], https: bool) -> Vec<(String, String)> {
+        super::instead_of(&policy(rewrites), "ssh://git@gw:2222/", https)
             .into_iter()
             .map(|rule| (rule.upstream, rule.reflector))
             .collect()
@@ -162,6 +188,37 @@ mod tests {
                 ("git@h.example:/srv/", "ssh://git@gw:2222/"),
                 ("ssh://git@h.example/srv/", "ssh://git@gw:2222/"),
             ])
+        );
+    }
+
+    #[test]
+    fn https_spellings_on_request() {
+        let with = rules_with(&[("/github/*", "git@github.com:*")], true);
+        assert_eq!(with.len(), 5);
+        assert_eq!(
+            with.last(),
+            Some(&(
+                "https://github.com/".to_owned(),
+                "ssh://git@gw:2222/github/".to_owned()
+            ))
+        );
+        assert!(
+            rules_with(&[("/team/*", "git@h.example:team/*")], true).contains(&(
+                "https://h.example/team/".to_owned(),
+                "ssh://git@gw:2222/team/".to_owned()
+            ))
+        );
+        assert!(
+            rules_with(&[("/b", "git@h.example:x/b.git")], true).contains(&(
+                "https://h.example/x/b.git".to_owned(),
+                "ssh://git@gw:2222/b".to_owned()
+            ))
+        );
+        // An SSH port of its own says nothing about HTTPS.
+        assert!(
+            rules_with(&[("/up/*", "ssh://up@h.example:2201/srv/*")], true)
+                .iter()
+                .all(|(upstream, _)| !upstream.starts_with("https://"))
         );
     }
 
