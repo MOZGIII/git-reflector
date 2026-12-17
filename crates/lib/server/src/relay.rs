@@ -1,0 +1,268 @@
+//! Deciding a request, and relaying an allowed one to the upstream.
+
+/// A command a logged-in client asked to run.
+pub struct Request {
+    /// The client's channel.
+    pub client: russh::Channel<russh::server::Msg>,
+
+    /// The configuration of the client's connection.
+    pub config: std::sync::Arc<git_reflector_config::Config>,
+
+    /// The audit entry to fill in.
+    pub entry: git_reflector_audit::Entry,
+
+    /// The identity the client logged in as.
+    pub identity: git_reflector_policy::IdentityName,
+
+    /// The command, as the client sent it.
+    pub command: String,
+
+    /// The `GIT_PROTOCOL` the client asked for.
+    pub git_protocol: Option<String>,
+}
+
+/// What an allowed request does.
+struct Plan {
+    /// The git service to run upstream.
+    service: crate::Service,
+
+    /// The upstream repository.
+    repo: git_reflector_repo::Url,
+
+    /// The credential to log in to the upstream with.
+    credential: std::sync::Arc<git_reflector_config::NamedCredential>,
+
+    /// The limits to check a push against, if it has any.
+    push: Option<git_reflector_policy::PushRules>,
+}
+
+/// Decides `request`, relays it if allowed, and records it in the audit log.
+pub async fn handle(request: Request) {
+    let Request {
+        client,
+        config,
+        mut entry,
+        identity,
+        command,
+        git_protocol,
+    } = request;
+    match decide(&config, &identity, &command, &mut entry) {
+        Ok(plan) => relay(client, &config, entry, plan, git_protocol).await,
+        Err(reason) => {
+            refuse(&mut entry, reason.clone());
+            record(&config, &entry);
+            crate::refuse(&client, format!("access denied: {reason}")).await;
+        }
+    }
+}
+
+/// Marks `entry` as refused for `reason`.
+fn refuse(entry: &mut git_reflector_audit::Entry, reason: String) {
+    entry.decision = git_reflector_audit::Decision::Deny;
+    entry.reason = Some(reason);
+    entry.exit_status = Some(1);
+}
+
+/// Checks `command` from `identity` against the policy, noting in `entry` what it finds.
+/// Returns what to do, or why not, in words for the client.
+fn decide(
+    config: &git_reflector_config::Config,
+    identity: &git_reflector_policy::IdentityName,
+    command: &str,
+    entry: &mut git_reflector_audit::Entry,
+) -> Result<Plan, String> {
+    let command: crate::Command = command
+        .parse()
+        .map_err(|e: crate::CommandError| e.to_string())?;
+    entry.service = Some(command.service.program().to_owned());
+    let repo = config
+        .policy
+        .resolve(&command.path)
+        .map_err(|e| e.to_string())?;
+    entry.repo = Some(repo.to_string());
+    let (index, credential, push) = if command.service.writes() {
+        let grant = config
+            .policy
+            .authorize_write(identity, &repo)
+            .map_err(|e| e.to_string())?;
+        let push = grant.push.restricts().then(|| grant.push.clone());
+        (grant.index, &grant.rule.upstream_credential, push)
+    } else {
+        let grant = config
+            .policy
+            .authorize_read(identity, &repo)
+            .map_err(|e| e.to_string())?;
+        (grant.index, &grant.rule.upstream_credential, None)
+    };
+    entry.access_rule = Some(index);
+    entry.upstream_credential = Some(credential.name.to_string());
+    Ok(Plan {
+        service: command.service,
+        repo,
+        credential: std::sync::Arc::clone(credential),
+        push,
+    })
+}
+
+/// Writes `entry` to the log, and to the audit log file if there is one.
+fn record(config: &git_reflector_config::Config, entry: &git_reflector_audit::Entry) {
+    let line = entry.to_line();
+    tracing::info!(target: "audit", "{line}");
+    if let Some(path) = &config.audit_log
+        && let Err(error) = entry.append_to(path)
+    {
+        tracing::warn!("writing the audit log {}: {error}", path.display());
+    }
+}
+
+/// Runs `plan` upstream and copies data both ways until the upstream is done, checking a push
+/// against its limits on the way.
+async fn relay(
+    client: russh::Channel<russh::server::Msg>,
+    config: &git_reflector_config::Config,
+    mut entry: git_reflector_audit::Entry,
+    plan: Plan,
+    git_protocol: Option<String>,
+) {
+    let target = git_reflector_upstream::Target {
+        address: &plan.repo.address,
+        pinned_keys: config
+            .host_keys
+            .get(&plan.repo.address.host)
+            .map_or(&[], Vec::as_slice),
+        known_hosts: config.known_hosts.as_deref(),
+        agent: config.agent.as_ref(),
+    };
+    let upstream = match git_reflector_upstream::connect(target, &plan.credential.credential).await
+    {
+        Ok(upstream) => upstream,
+        Err(error) => {
+            tracing::warn!("upstream {}: {error}", plan.repo);
+            fail(&mut entry, error.to_string());
+            record(config, &entry);
+            crate::refuse(&client, format!("upstream error: {error}")).await;
+            return;
+        }
+    };
+    let command = format!("{} '{}'", plan.service.program(), plan.repo.upstream_path());
+    let channel = match upstream.exec(&command, git_protocol.as_deref()).await {
+        Ok(channel) => channel,
+        Err(error) => {
+            fail(&mut entry, format!("running {command}: {error}"));
+            record(config, &entry);
+            crate::refuse(&client, "the upstream refused the request".to_owned()).await;
+            upstream.disconnect().await;
+            return;
+        }
+    };
+    entry.decision = git_reflector_audit::Decision::Allow;
+
+    let (mut up_rx, up_tx) = channel.split();
+    let (mut client_rx, client_tx) = client.split();
+    // The refs a push updates, as far as the inspector got; shared with the upward copy, which
+    // may still be running when the downward one ends the relay.
+    let refs = std::sync::Mutex::new(Vec::new());
+
+    // Upstream to client, until the upstream closes. Returns its exit status.
+    let down = async {
+        let mut status = None;
+        while let Some(msg) = up_rx.wait().await {
+            match msg {
+                russh::ChannelMsg::Data { data } => {
+                    if client_tx.data_bytes(data).await.is_err() {
+                        break;
+                    }
+                }
+                russh::ChannelMsg::ExtendedData { data, ext } => {
+                    // Lost stderr output is no reason to stop the transfer.
+                    let _ = client_tx.extended_data_bytes(ext, data).await;
+                }
+                russh::ChannelMsg::Eof => {
+                    let _ = client_tx.eof().await;
+                }
+                russh::ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+                russh::ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        status
+    };
+
+    // Client to upstream, until the client closes, with a push held back until its ref
+    // updates are checked.
+    let up = async {
+        let mut inspector = git_reflector_push::Inspector::default();
+        while let Some(msg) = client_rx.wait().await {
+            match msg {
+                russh::ChannelMsg::Data { data } => {
+                    let out = match &plan.push {
+                        Some(rules) => {
+                            let out = inspector.feed(&data, rules);
+                            if let Ok(mut refs) = refs.lock() {
+                                inspector.refs().clone_into(&mut refs);
+                            }
+                            out?
+                        }
+                        None => data.to_vec(),
+                    };
+                    if !out.is_empty() && up_tx.data_bytes(out).await.is_err() {
+                        break;
+                    }
+                }
+                russh::ChannelMsg::Eof => {
+                    let held = std::mem::take(&mut inspector).finish();
+                    if !held.is_empty() {
+                        let _ = up_tx.data_bytes(held).await;
+                    }
+                    let _ = up_tx.eof().await;
+                }
+                russh::ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        Ok::<(), git_reflector_push::InspectError>(())
+    };
+
+    tokio::pin!(down);
+    tokio::pin!(up);
+    let mut up_done = false;
+    let status = loop {
+        tokio::select! {
+            status = &mut down => break status,
+            result = &mut up, if !up_done => {
+                up_done = true;
+                if let Err(error) = result {
+                    // Nothing of the push has gone upstream; dropping the channel discards it.
+                    let _ = up_tx.close().await;
+                    let message = format!("git-reflector: access denied: {error}\n");
+                    let _ = client_tx.extended_data_bytes(1, message.into_bytes()).await;
+                    refuse(&mut entry, error.to_string());
+                    break Some(1);
+                }
+            }
+        }
+    };
+
+    entry.refs = refs
+        .lock()
+        .map(|mut refs| std::mem::take(&mut *refs))
+        .unwrap_or_default();
+    let status = status.unwrap_or(match entry.decision {
+        git_reflector_audit::Decision::Allow => 0,
+        git_reflector_audit::Decision::Deny | git_reflector_audit::Decision::Error => 1,
+    });
+    entry.exit_status = Some(status);
+    // The client may have gone; the record below is what matters then.
+    let _ = client_tx.exit_status(status).await;
+    let _ = client_tx.eof().await;
+    let _ = client_tx.close().await;
+    upstream.disconnect().await;
+    record(config, &entry);
+}
+
+/// Marks `entry` as failed for `reason`.
+fn fail(entry: &mut git_reflector_audit::Entry, reason: String) {
+    entry.decision = git_reflector_audit::Decision::Error;
+    entry.reason = Some(reason);
+    entry.exit_status = Some(1);
+}

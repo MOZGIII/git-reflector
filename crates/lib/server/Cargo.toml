@@ -1,0 +1,21 @@
+[package]
+name = "git-reflector-server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+git-reflector-audit = { workspace = true }
+git-reflector-config = { workspace = true }
+git-reflector-policy = { workspace = true }
+git-reflector-push = { workspace = true }
+git-reflector-repo = { workspace = true }
+git-reflector-upstream = { workspace = true }
+
+russh = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

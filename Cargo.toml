@@ -3,9 +3,12 @@ resolver = "3"
 members = ["crates/*/*"]
 
 [workspace.dependencies]
+git-reflector-audit = { path = "crates/lib/audit" }
 git-reflector-config = { path = "crates/lib/config" }
 git-reflector-policy = { path = "crates/lib/policy" }
+git-reflector-push = { path = "crates/lib/push" }
 git-reflector-repo = { path = "crates/lib/repo" }
+git-reflector-upstream = { path = "crates/lib/upstream" }
 
 dirs = "7"
 envfury = "0.3"
@@ -28,6 +31,7 @@ ssh-key = { version = "0.7", default-features = false, features = ["ecdsa", "std
 thiserror = "2"
 tokio = "1"
 toml = "1"
+tracing = "0.1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
