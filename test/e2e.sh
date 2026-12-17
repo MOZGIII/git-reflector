@@ -193,6 +193,47 @@ echo "== config reload"
 sed -i 's/^bob = .*/bob = []/' "$W/reflector/config.toml"
 expect_deny "removed key stops working without restart" "Permission denied" client bob ls-remote $GW/up/myorg/docs
 
+echo "== shutdown"
+# A second reflector, so the first one's audit log stays as the checks below expect.
+"$BIN" -c "$W/reflector/config.toml" host-key "[127.0.0.1]:2223" >> "$W/client_known_hosts"
+start_second() {
+  "$BIN" -c "$W/reflector/config.toml" serve --listen 127.0.0.1:2223 > "$W/second.log" 2>&1 &
+  SECOND=$!; PIDS+=("$SECOND")
+  for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/2223) 2>/dev/null && break; sleep 0.1; done
+}
+# Runs a fetch that stays open for $1 seconds: upload-pack waits for the client's wants until
+# its stdin closes.
+hold_fetch() {
+  { sleep "$1"; } | ssh -i "$W/alice" -o IdentitiesOnly=yes -o UserKnownHostsFile="$W/client_known_hosts" \
+    -o BatchMode=yes -p 2223 git@127.0.0.1 "git-upload-pack '/up/myorg/backend.git'" > "$W/held.out" 2> "$W/held.err" &
+  HELD=$!
+  # The transfer is under way once the upstream's ref advertisement has come through.
+  for _ in $(seq 100); do grep -q 'refs/heads/main' "$W/held.out" 2>/dev/null && break; sleep 0.1; done
+}
+exits_within() { for _ in $(seq $(($2 * 10))); do kill -0 "$1" 2>/dev/null || { wait "$1" 2>/dev/null; return 0; }; sleep 0.1; done; return 1; }
+
+start_second; hold_fetch 4
+kill -TERM "$SECOND"; sleep 1
+if kill -0 "$SECOND" 2>/dev/null; then ok "a stop waits for the transfer in progress"; else bad "the reflector stopped mid-transfer"; fi
+if (echo > /dev/tcp/127.0.0.1/2223) 2>/dev/null; then bad "a stopping reflector still takes connections"; else ok "a stopping reflector takes no new connections"; fi
+wait "$HELD" || true
+if exits_within "$SECOND" 10; then ok "the reflector stops once the transfer is done"; else bad "the reflector didn't stop after the transfer"; fi
+if grep -q 'refs/heads/main' "$W/held.out"; then ok "the transfer finished unharmed"; else bad "the transfer was cut short"; cat "$W/held.err"; fi
+
+start_second
+ssh -N -i "$W/alice" -o IdentitiesOnly=yes -o UserKnownHostsFile="$W/client_known_hosts" -o BatchMode=yes \
+  -p 2223 git@127.0.0.1 2> "$W/idle.err" & IDLE=$!
+sleep 1
+kill -TERM "$SECOND"
+if exits_within "$SECOND" 5; then ok "an idle connection doesn't hold a stop up"; else bad "an idle connection held the stop up"; fi
+if exits_within "$IDLE" 5 && grep -q "shutting down" "$W/idle.err"; then ok "the idle client is disconnected with a reason"; else bad "the idle client wasn't disconnected"; cat "$W/idle.err"; fi
+
+start_second; hold_fetch 60
+kill -TERM "$SECOND"; sleep 0.5; kill -TERM "$SECOND"
+if exits_within "$SECOND" 5; then ok "a second stop cuts the transfer off"; else bad "the reflector didn't stop on a second signal"; fi
+wait "$HELD" || true
+if grep -q "cut off" "$W/held.err"; then ok "the client is told why"; else bad "the client wasn't told"; cat "$W/held.err"; fi
+
 echo "== audit"
 A=$W/reflector/audit.jsonl
 if grep -q '"decision":"deny"' "$A" && grep -q '"refs":\["refs/heads/agent/x"\]' "$A" && grep -q '"upstream_credential":"fallback"' "$A"; then

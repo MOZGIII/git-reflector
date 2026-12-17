@@ -16,7 +16,41 @@ const INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3
 /// The longest `GIT_PROTOCOL` value passed on upstream.
 const MAX_GIT_PROTOCOL_LEN: usize = 64;
 
-/// Serves clients on `listen` until the listener fails.
+/// How long to wait before accepting again after `accept` fails, such as when the process is
+/// out of file descriptors.
+const ACCEPT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// How the server is told to stop.
+///
+/// Cancelling `drain` stops it gracefully: no new connections and no new commands, while
+/// transfers in progress finish. Cancelling `abort` cuts those transfers off too. Either way
+/// [`run`] returns once every connection is gone.
+#[derive(Debug, Clone, Default)]
+pub struct Shutdown {
+    /// Cancelled to stop taking work and let what is running finish.
+    pub drain: tokio_util::sync::CancellationToken,
+
+    /// Cancelled to stop now, cutting off transfers in progress.
+    pub abort: tokio_util::sync::CancellationToken,
+}
+
+impl Shutdown {
+    /// Whether the server is stopping, gracefully or not.
+    pub fn is_stopping(&self) -> bool {
+        self.drain.is_cancelled() || self.abort.is_cancelled()
+    }
+
+    /// Resolves once the server is to stop, gracefully or not.
+    async fn stopping(&self) {
+        tokio::select! {
+            () = self.drain.cancelled() => {}
+            () = self.abort.cancelled() => {}
+        }
+    }
+}
+
+/// Serves clients on `listen` until `shutdown` says to stop, then waits for every connection
+/// to end.
 ///
 /// The configuration at `config_path` is read again for each connection, so edits apply to new
 /// connections without a restart.
@@ -24,8 +58,8 @@ pub async fn run(
     config_path: std::path::PathBuf,
     host_key: russh::keys::PrivateKey,
     listen: std::net::SocketAddr,
+    shutdown: Shutdown,
 ) -> std::io::Result<()> {
-    use russh::server::Server as _;
     let config = std::sync::Arc::new(russh::server::Config {
         methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]),
         keys: vec![host_key],
@@ -35,33 +69,99 @@ pub async fn run(
         nodelay: true,
         ..Default::default()
     });
+    let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("listening on {listen}");
-    Server { config_path }.run_on_address(config, listen).await
-}
 
-/// Makes a handler for each connection.
-#[derive(Debug, Clone)]
-struct Server {
-    /// The configuration file.
-    config_path: std::path::PathBuf,
-}
-
-impl russh::server::Server for Server {
-    type Handler = Connection;
-
-    fn new_client(&mut self, peer: Option<std::net::SocketAddr>) -> Connection {
-        Connection {
-            config_path: self.config_path.clone(),
-            peer,
+    let sessions = tokio_util::task::TaskTracker::new();
+    let relays = tokio_util::task::TaskTracker::new();
+    // Cancelled once the relays are done, to end the sessions that are left.
+    let disconnect = tokio_util::sync::CancellationToken::new();
+    loop {
+        let (stream, peer) = tokio::select! {
+            () = shutdown.stopping() => break,
+            accepted = listener.accept() => match accepted {
+                Ok(accepted) => accepted,
+                Err(error) => {
+                    tracing::warn!("accepting a connection: {error}");
+                    tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
+                    continue;
+                }
+            },
+        };
+        let connection = Connection {
+            config_path: config_path.clone(),
+            peer: Some(peer),
             config: None,
             identity: None,
             channels: std::collections::HashMap::new(),
             git_protocol: std::collections::HashMap::new(),
-        }
+            shutdown: shutdown.clone(),
+            relays: relays.clone(),
+        };
+        sessions.spawn(serve(
+            std::sync::Arc::clone(&config),
+            stream,
+            connection,
+            disconnect.clone(),
+        ));
     }
+    drop(listener);
 
-    fn handle_session_error(&mut self, error: <Connection as russh::server::Handler>::Error) {
-        tracing::debug!("session ended with an error: {error}");
+    relays.close();
+    if !relays.is_empty() {
+        tracing::info!(
+            "shutting down: waiting for {} transfer(s) to finish",
+            relays.len()
+        );
+    }
+    relays.wait().await;
+    disconnect.cancel();
+    sessions.close();
+    sessions.wait().await;
+    tracing::info!("stopped");
+    Ok(())
+}
+
+/// Runs the SSH session on `stream` until it ends or `disconnect` says to end it.
+async fn serve(
+    config: std::sync::Arc<russh::server::Config>,
+    stream: tokio::net::TcpStream,
+    connection: Connection,
+    disconnect: tokio_util::sync::CancellationToken,
+) {
+    if let Err(error) = stream.set_nodelay(true) {
+        tracing::debug!("setting TCP_NODELAY: {error}");
+    }
+    let peer = connection.peer;
+    let started = tokio::select! {
+        started = russh::server::run_stream(config, stream, connection) => started,
+        // Dropping the half-set-up session closes the stream.
+        () = disconnect.cancelled() => return,
+    };
+    let mut session = match started {
+        Ok(session) => session,
+        Err(error) => {
+            tracing::debug!(?peer, "setting up a session: {error}");
+            return;
+        }
+    };
+    let handle = session.handle();
+    let result = tokio::select! {
+        result = &mut session => result,
+        () = disconnect.cancelled() => {
+            // A client that is gone already can't be told; the session ends either way.
+            let _ = handle
+                .disconnect(
+                    russh::Disconnect::ByApplication,
+                    "the reflector is shutting down".to_owned(),
+                    String::new(),
+                )
+                .await;
+            session.await
+        }
+    };
+    if let Err(error) = result {
+        tracing::debug!(?peer, "session ended with an error: {error}");
     }
 }
 
@@ -84,6 +184,12 @@ struct Connection {
 
     /// The `GIT_PROTOCOL` each channel asked for.
     git_protocol: std::collections::HashMap<russh::ChannelId, String>,
+
+    /// How the server is told to stop.
+    shutdown: Shutdown,
+
+    /// The server's relays, which it waits for before it stops.
+    relays: tokio_util::task::TaskTracker,
 }
 
 impl Connection {
@@ -256,8 +362,9 @@ impl russh::server::Handler for Connection {
             identity,
             command,
             git_protocol: self.git_protocol.remove(&channel),
+            shutdown: self.shutdown.clone(),
         };
-        tokio::spawn(relay::handle(request));
+        self.relays.spawn(relay::handle(request));
         Ok(())
     }
 }

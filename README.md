@@ -37,6 +37,9 @@ git clone ssh://git@gw:2222/github/myorg/backend
   bitbucket.org; other hosts can use a `known_hosts` file.
 - **Live config.** The config is read again for each connection, so keys, rewrites and rules change
   without a restart.
+- **Graceful stop.** On Ctrl-C or SIGTERM the reflector takes no new connections or requests,
+  lets transfers in progress finish (for up to 60 seconds), then disconnects idle clients. A
+  second signal cuts the remaining transfers off, with a message to the client.
 - **Audit log.** One JSON line per request: identity, repository, rule, credential, decision, refs
   pushed, exit status.
 

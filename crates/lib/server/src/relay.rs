@@ -19,7 +19,16 @@ pub struct Request {
 
     /// The `GIT_PROTOCOL` the client asked for.
     pub git_protocol: Option<String>,
+
+    /// How the server is told to stop.
+    pub shutdown: crate::Shutdown,
 }
+
+/// How long the client gets to acknowledge the end of its channel.
+const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Why a request in progress was cut off.
+const ABORTED: &str = "the reflector is shutting down; the request was cut off";
 
 /// What an allowed request does.
 struct Plan {
@@ -45,9 +54,17 @@ pub async fn handle(request: Request) {
         identity,
         command,
         git_protocol,
+        shutdown,
     } = request;
+    if shutdown.is_stopping() {
+        let reason = "the reflector is shutting down".to_owned();
+        refuse(&mut entry, reason.clone());
+        record(&config, &entry);
+        crate::refuse(&client, reason).await;
+        return;
+    }
     match decide(&config, &identity, &command, &mut entry) {
-        Ok(plan) => relay(client, &config, entry, plan, git_protocol).await,
+        Ok(plan) => relay(client, &config, entry, plan, git_protocol, &shutdown.abort).await,
         Err(reason) => {
             refuse(&mut entry, reason.clone());
             record(&config, &entry);
@@ -123,6 +140,7 @@ async fn relay(
     mut entry: git_reflector_audit::Entry,
     plan: Plan,
     git_protocol: Option<String>,
+    abort: &tokio_util::sync::CancellationToken,
 ) {
     let target = git_reflector_upstream::Target {
         address: &plan.repo.address,
@@ -133,8 +151,17 @@ async fn relay(
         known_hosts: config.known_hosts.as_deref(),
         agent: config.agent.as_ref(),
     };
-    let upstream = match git_reflector_upstream::connect(target, &plan.credential.credentials).await
-    {
+    let connecting = git_reflector_upstream::connect(target, &plan.credential.credentials);
+    let connected = tokio::select! {
+        connected = connecting => connected,
+        () = abort.cancelled() => {
+            fail(&mut entry, ABORTED.to_owned());
+            record(config, &entry);
+            crate::refuse(&client, ABORTED.to_owned()).await;
+            return;
+        }
+    };
+    let upstream = match connected {
         Ok(upstream) => upstream,
         Err(error) => {
             tracing::warn!("upstream {}: {error}", plan.repo);
@@ -229,6 +256,15 @@ async fn relay(
     let status = loop {
         tokio::select! {
             status = &mut down => break status,
+            () = abort.cancelled() => {
+                // Nothing more goes either way; a push cut off mid-pack leaves the upstream
+                // without the update.
+                let _ = up_tx.close().await;
+                let message = format!("git-reflector: {ABORTED}\n");
+                let _ = client_tx.extended_data_bytes(1, message.into_bytes()).await;
+                fail(&mut entry, ABORTED.to_owned());
+                break Some(1);
+            }
             result = &mut up, if !up_done => {
                 up_done = true;
                 if let Err(error) = result {
@@ -256,6 +292,11 @@ async fn relay(
     let _ = client_tx.exit_status(status).await;
     let _ = client_tx.eof().await;
     let _ = client_tx.close().await;
+    // The client answers the close once it has everything sent before it. Until then the
+    // session must stay up: a disconnect can overtake what is still on its way.
+    if !up_done {
+        let _ = tokio::time::timeout(CLOSE_GRACE, &mut up).await;
+    }
     upstream.disconnect().await;
     record(config, &entry);
 }

@@ -281,17 +281,56 @@ fn serve(
     let listen = listen.unwrap_or(config.listen);
     let runtime = tokio::runtime::Runtime::new().map_err(CliError::Runtime)?;
     runtime.block_on(async {
-        tokio::select! {
-            result = git_reflector_server::run(config_path, key, listen) => {
-                result.map_err(|error| CliError::Serve { listen, error })
-            }
-            _ = tokio::signal::ctrl_c() => {
-                tracing::info!("shutting down");
-                Ok(())
-            }
-        }
+        let shutdown = git_reflector_server::Shutdown::default();
+        let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
+        let result = git_reflector_server::run(config_path, key, listen, shutdown).await;
+        signals.abort();
+        result.map_err(|error| CliError::Serve { listen, error })
     })?;
     Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// How long transfers in progress get to finish after the first stop signal.
+const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Turns stop signals into `shutdown`: the first one drains the server, and a second one, or
+/// [`SHUTDOWN_GRACE`] later, aborts what is still running.
+async fn stop_on_signals(shutdown: git_reflector_server::Shutdown) {
+    if let Err(error) = stop_signal().await {
+        tracing::warn!("listening for stop signals: {error}");
+        return;
+    }
+    tracing::info!(
+        "stopping: taking no new requests; transfers in progress get {}s to finish, or stop \
+         again to cut them off",
+        SHUTDOWN_GRACE.as_secs()
+    );
+    shutdown.drain.cancel();
+    tokio::select! {
+        _ = stop_signal() => tracing::info!("stopping now"),
+        () = tokio::time::sleep(SHUTDOWN_GRACE) => {
+            tracing::info!("the grace period is over: cutting off transfers in progress");
+        }
+    }
+    shutdown.abort.cancel();
+}
+
+/// Resolves on the next stop signal: Ctrl-C, or on Unix also SIGTERM, which service managers
+/// send.
+async fn stop_signal() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result,
+            _ = terminate.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await
+    }
 }
 
 /// The `init` command: writes the starter configuration to `explicit`, or into the default
