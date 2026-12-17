@@ -1,0 +1,44 @@
+# git-reflector
+
+A git proxy for git over SSH: clients log in with their own keys, and the reflector reaches the
+upstream with credentials only its host holds. `README.md` describes what it does and how it is
+laid out.
+
+## Code style
+
+Rust code follows [`crates/STYLE.md`](crates/STYLE.md), this project's copy of the shared
+[styleguide-rust](https://github.com/MOZGIII/styleguide-rust) guide. Every change must follow it,
+whoever or whatever makes it; reviews cite its rule IDs (`R-NAME-1`, `R-TYPE-2`, …). The lints in
+`Cargo.toml` and `clippy.toml` enforce what a tool can, and the guide covers the rest.
+
+On top of the guide:
+
+- Workspace crates carry the `git-reflector-` prefix (R-NAME-2): `crates/lib/repo` holds
+  `git-reflector-repo`. The binary is `git-reflector`.
+- Data types do no I/O. Types that hold data, such as those in `git-reflector-config`,
+  `-policy`, `-repo` and `-audit`, don't touch the file system, the clock, the environment or the
+  network; the code that uses them does, and passes in what they need.
+- Nothing is specific to VMs. The reflector serves clients, which log in as identities; a client
+  can be another host, a container, a VM or a CI job.
+- Comments, docs and commit messages describe in the indicative mood: "Maps the path", not "Map
+  the path".
+
+## Checks
+
+A change is done when all of these pass, with every warning an error:
+
+```sh
+CARGO_BUILD_WARNINGS=deny cargo clippy --locked --workspace --all-targets
+cargo test --locked --workspace
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --document-private-items --no-deps
+cargo fmt -- --check
+taplo format --check
+cargo sort --check --workspace --grouped
+cargo shear
+typos
+cargo deny check
+```
+
+Changes to the server, the upstream client, the configuration or the command line also need the
+end-to-end test, which runs stock `git` and `ssh` against an OpenSSH upstream in a throwaway
+container: `test/e2e-in-docker.sh` (Docker required).
