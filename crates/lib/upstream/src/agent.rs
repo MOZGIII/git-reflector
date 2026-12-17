@@ -1,7 +1,7 @@
 //! The SSH agent that holds the host's keys.
 
 /// A connection to the SSH agent.
-pub type Agent = russh::keys::agent::client::AgentClient<
+pub type AgentClient = russh::keys::agent::client::AgentClient<
     Box<dyn russh::keys::agent::client::AgentStream + Send + Unpin + 'static>,
 >;
 
@@ -38,7 +38,7 @@ pub enum AgentError {
 /// Connects to the agent at `location`, or to the platform's default agent.
 pub async fn connect(
     location: Option<&git_reflector_config::AgentLocation>,
-) -> Result<Agent, AgentError> {
+) -> Result<AgentClient, AgentError> {
     #[cfg(unix)]
     {
         let path = match location {
@@ -93,7 +93,7 @@ pub async fn connect(
 
 /// The agent's keys that `selector` picks, in the agent's order.
 pub async fn keys(
-    agent: &mut Agent,
+    agent: &mut AgentClient,
     selector: &git_reflector_config::AgentKey,
 ) -> Result<Vec<ssh_key::PublicKey>, AgentError> {
     Ok(list(agent)
@@ -110,7 +110,7 @@ pub async fn keys(
 }
 
 /// The agent's plain public keys and their comments. Certificates are left out.
-async fn list(agent: &mut Agent) -> Result<Vec<(ssh_key::PublicKey, String)>, AgentError> {
+async fn list(agent: &mut AgentClient) -> Result<Vec<(ssh_key::PublicKey, String)>, AgentError> {
     Ok(agent
         .request_identities()
         .await

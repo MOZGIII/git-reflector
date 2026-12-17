@@ -3,7 +3,7 @@
 
 /// A git `insteadOf` rule: URLs that start with `upstream` go to `reflector` instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InsteadOf {
+pub struct InsteadOfRule {
     /// What replaces the matched prefix: a URL of the reflector.
     pub reflector: String,
 
@@ -11,7 +11,7 @@ pub struct InsteadOf {
     pub upstream: String,
 }
 
-impl InsteadOf {
+impl InsteadOfRule {
     /// A shell command that sets the rule in the client's global git configuration. Running it
     /// again changes nothing.
     pub fn command(&self) -> String {
@@ -42,11 +42,11 @@ pub fn instead_of<C>(
     policy: &git_reflector_policy::Policy<C>,
     base: &str,
     https: bool,
-) -> Vec<InsteadOf> {
-    let mut rules: Vec<InsteadOf> = Vec::new();
+) -> Vec<InsteadOfRule> {
+    let mut rules: Vec<InsteadOfRule> = Vec::new();
     let mut add = |upstream: String, reflector: String| {
         if !rules.iter().any(|rule| rule.upstream == upstream) {
-            rules.push(InsteadOf {
+            rules.push(InsteadOfRule {
                 reflector,
                 upstream,
             });
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn commands() {
-        let rule = super::InsteadOf {
+        let rule = super::InsteadOfRule {
             reflector: "ssh://git@gw:2222/github/".to_owned(),
             upstream: "git@github.com:".to_owned(),
         };

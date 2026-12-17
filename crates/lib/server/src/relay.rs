@@ -21,10 +21,10 @@ pub struct Request {
     pub git_protocol: Option<String>,
 
     /// How the server is told to stop.
-    pub shutdown: crate::Shutdown,
+    pub shutdown: crate::ShutdownTokens,
 
     /// Where the audit entry goes.
-    pub audit: crate::audit_log::AuditLog,
+    pub audit: crate::AuditLog,
 }
 
 /// How long the client gets to acknowledge the end of its channel.
@@ -36,7 +36,7 @@ const ABORTED: &str = "the reflector is shutting down; the request was cut off";
 /// What an allowed request does.
 struct Plan {
     /// The git service to run upstream.
-    service: crate::Service,
+    service: crate::GitService,
 
     /// The upstream repository.
     repo: git_reflector_repo::Url,
@@ -139,7 +139,7 @@ fn decide(
 /// Writes `entry` to the log, and to the audit log file if there is one.
 async fn record(
     config: &git_reflector_config::Config,
-    audit: &crate::audit_log::AuditLog,
+    audit: &crate::AuditLog,
     entry: &git_reflector_audit::Entry,
 ) {
     tracing::info!(target: "audit", "{}", entry.to_line());
@@ -153,7 +153,7 @@ async fn record(
 async fn relay(
     client: russh::Channel<russh::server::Msg>,
     config: &git_reflector_config::Config,
-    audit: &crate::audit_log::AuditLog,
+    audit: &crate::AuditLog,
     mut entry: git_reflector_audit::Entry,
     plan: Plan,
     git_protocol: Option<String>,

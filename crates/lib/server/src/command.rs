@@ -2,7 +2,7 @@
 
 /// A git service a client may run over SSH.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Service {
+pub enum GitService {
     /// `git-upload-pack`: fetch and clone.
     UploadPack,
 
@@ -13,7 +13,7 @@ pub enum Service {
     ReceivePack,
 }
 
-impl Service {
+impl GitService {
     /// Every service, for lookups by name.
     const ALL: [Self; 3] = [Self::UploadPack, Self::UploadArchive, Self::ReceivePack];
 
@@ -36,7 +36,7 @@ impl Service {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Command {
     /// The git service.
-    pub service: Service,
+    pub service: GitService,
 
     /// The repository path, unquoted.
     pub path: String,
@@ -70,7 +70,7 @@ impl std::str::FromStr for Command {
         } else {
             (program.to_owned(), arg)
         };
-        let service = Service::ALL
+        let service = GitService::ALL
             .into_iter()
             .find(|service| service.program() == program)
             .ok_or(CommandError::NotGit)?;
@@ -103,17 +103,17 @@ mod tests {
         assert_eq!(
             parse("git-upload-pack '/github/a/b.git'"),
             Ok(super::Command {
-                service: super::Service::UploadPack,
+                service: super::GitService::UploadPack,
                 path: "/github/a/b.git".to_owned(),
             })
         );
         let push = parse("git receive-pack 'x/y'").unwrap();
-        assert_eq!(push.service, super::Service::ReceivePack);
+        assert_eq!(push.service, super::GitService::ReceivePack);
         assert!(push.service.writes());
         assert_eq!(parse("git-upload-pack x/y").unwrap().path, "x/y");
         assert_eq!(
             parse("git-upload-archive '/a'").unwrap().service,
-            super::Service::UploadArchive
+            super::GitService::UploadArchive
         );
     }
 

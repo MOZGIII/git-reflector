@@ -212,7 +212,7 @@ fn locates_files_in_order() {
     }
     assert_eq!(
         super::locate(&dir),
-        Some(super::Located {
+        Some(super::LocatedFile {
             path: dir.join("config.yml"),
             shadowed: vec![dir.join("config.jsonc")],
         })
@@ -223,7 +223,7 @@ fn locates_files_in_order() {
     }
     assert_eq!(
         super::locate(&dir),
-        Some(super::Located {
+        Some(super::LocatedFile {
             path: dir.join("config.toml"),
             shadowed: ["config.yaml", "config.yml", "config.jsonc"]
                 .iter()

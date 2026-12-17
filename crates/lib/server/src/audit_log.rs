@@ -14,11 +14,11 @@ pub struct AuditLog {
 }
 
 /// The writer task; awaiting it waits until every entry sent is written.
-pub type AuditWriter = tokio::task::JoinHandle<()>;
+pub type AuditWriterTask = tokio::task::JoinHandle<()>;
 
 impl AuditLog {
     /// Starts the writer.
-    pub fn start() -> (Self, AuditWriter) {
+    pub fn start() -> (Self, AuditWriterTask) {
         let (sender, receiver) = tokio::sync::mpsc::channel(QUEUE_LEN);
         let writer = tokio::task::spawn_blocking(move || write_all(receiver));
         (Self { sender }, writer)

@@ -41,10 +41,8 @@ pub enum HostKeyError {
     },
 }
 
-/// A shared slot for why a host key was turned down, which russh's handler can't return.
-pub type Rejection = std::sync::Arc<RejectionSlot>;
-
-/// The slot behind [`Rejection`].
+/// Why a host key was turned down, shared between the russh handler, which can't return it,
+/// and the code that waits for the connection.
 #[derive(Debug, Default)]
 pub struct RejectionSlot(std::sync::Mutex<Option<HostKeyError>>);
 
@@ -77,13 +75,13 @@ pub struct HostKeyCheck {
     known_hosts: Option<std::path::PathBuf>,
 
     /// Where to record why a key was turned down.
-    rejection: Rejection,
+    rejection: std::sync::Arc<RejectionSlot>,
 }
 
 impl HostKeyCheck {
     /// A check for `target`'s host, and the slot it records rejections in.
-    pub fn new(target: &crate::Target<'_>) -> (Self, Rejection) {
-        let rejection = Rejection::default();
+    pub fn new(target: &crate::Target<'_>) -> (Self, std::sync::Arc<RejectionSlot>) {
+        let rejection = std::sync::Arc::<RejectionSlot>::default();
         let check = Self {
             host: target.address.host.connect_name().to_owned(),
             port: target.address.port.get(),

@@ -4,6 +4,8 @@
 mod client;
 mod service;
 
+use self::service::Service;
+
 /// The command line.
 #[derive(Debug, clap::Parser)]
 #[command(
@@ -375,7 +377,7 @@ fn serve(
     let limits = config.limits;
     let runtime = tokio::runtime::Runtime::new().map_err(CliError::Runtime)?;
     runtime.block_on(async {
-        let shutdown = git_reflector_server::Shutdown::default();
+        let shutdown = git_reflector_server::ShutdownTokens::default();
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
         let result = git_reflector_server::run(config_path, key, listen, limits, shutdown).await;
         signals.abort();
@@ -389,7 +391,7 @@ const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Turns stop signals into `shutdown`: the first one drains the server, and a second one, or
 /// [`SHUTDOWN_GRACE`] later, aborts what is still running.
-async fn stop_on_signals(shutdown: git_reflector_server::Shutdown) {
+async fn stop_on_signals(shutdown: git_reflector_server::ShutdownTokens) {
     if let Err(error) = stop_signal().await {
         tracing::warn!("listening for stop signals: {error}");
         return;
@@ -693,10 +695,7 @@ fn service(
 /// What the service runs: this binary with `config_path`, both as absolute paths. With
 /// `pass_agent`, the current SSH agent socket goes along, unless the configuration names an
 /// agent of its own.
-fn service_for(
-    config_path: &std::path::Path,
-    pass_agent: bool,
-) -> Result<service::Service, CliError> {
+fn service_for(config_path: &std::path::Path, pass_agent: bool) -> Result<Service, CliError> {
     let config = git_reflector_config_loader::load(config_path)?;
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
@@ -728,7 +727,7 @@ fn service_for(
     } else {
         None
     };
-    Ok(service::Service {
+    Ok(Service {
         exe,
         config: config_path,
         agent_socket,

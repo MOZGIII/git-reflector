@@ -3,8 +3,10 @@
 mod agent;
 mod host_key;
 
-pub use self::agent::{Agent, AgentError, agent_keys};
+pub use self::agent::{AgentClient, AgentError, agent_keys};
 pub use self::host_key::HostKeyError;
+
+use self::host_key::HostKeyCheck;
 
 /// How long to wait for an upstream host to accept the connection and finish the key exchange.
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
@@ -32,7 +34,7 @@ pub struct Target<'a> {
 /// A logged-in connection to an upstream host.
 pub struct Connection {
     /// The russh client.
-    handle: russh::client::Handle<host_key::HostKeyCheck>,
+    handle: russh::client::Handle<HostKeyCheck>,
 
     /// The index, in the chain [`connect`] got, of the credential that logged in.
     pub credential_index: usize,
@@ -142,7 +144,7 @@ pub async fn connect(
         inactivity_timeout: Some(INACTIVITY_TIMEOUT),
         ..Default::default()
     });
-    let (check, rejection) = host_key::HostKeyCheck::new(&target);
+    let (check, rejection) = HostKeyCheck::new(&target);
     let connecting = russh::client::connect(config, (host, port), check);
     let mut handle = match tokio::time::timeout(CONNECT_TIMEOUT, connecting).await {
         Err(_) => return Err(ConnectError::Timeout(target_name)),
@@ -188,7 +190,7 @@ pub async fn connect(
 
 /// Logs in to the host `target` names with `credential`.
 async fn login(
-    handle: &mut russh::client::Handle<host_key::HostKeyCheck>,
+    handle: &mut russh::client::Handle<HostKeyCheck>,
     target: Target<'_>,
     credential: &git_reflector_config::Credential,
 ) -> Result<(), LoginError> {

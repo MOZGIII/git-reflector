@@ -6,7 +6,10 @@ mod command;
 mod relay;
 mod slots;
 
-pub use self::command::{Command, CommandError, Service};
+use self::audit_log::AuditLog;
+use self::slots::{IdentitySlot, IdentitySlots};
+
+pub use self::command::{Command, CommandError, GitService};
 
 /// How long a client gets between a failed login attempt and the next.
 const AUTH_REJECTION_TIME: std::time::Duration = std::time::Duration::from_millis(500);
@@ -27,7 +30,7 @@ const ACCEPT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis
 /// transfers in progress finish. Cancelling `abort` cuts those transfers off too. Either way
 /// [`run`] returns once every connection is gone.
 #[derive(Debug, Clone, Default)]
-pub struct Shutdown {
+pub struct ShutdownTokens {
     /// Cancelled to stop taking work and let what is running finish.
     pub drain: tokio_util::sync::CancellationToken,
 
@@ -35,7 +38,7 @@ pub struct Shutdown {
     pub abort: tokio_util::sync::CancellationToken,
 }
 
-impl Shutdown {
+impl ShutdownTokens {
     /// Whether the server is stopping, gracefully or not.
     pub fn is_stopping(&self) -> bool {
         self.drain.is_cancelled() || self.abort.is_cancelled()
@@ -60,7 +63,7 @@ pub async fn run(
     host_key: russh::keys::PrivateKey,
     listen: std::net::SocketAddr,
     limits: git_reflector_config::Limits,
-    shutdown: Shutdown,
+    shutdown: ShutdownTokens,
 ) -> std::io::Result<()> {
     let config = std::sync::Arc::new(russh::server::Config {
         methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]),
@@ -74,9 +77,9 @@ pub async fn run(
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("listening on {listen}");
 
-    let (audit, audit_writer) = audit_log::AuditLog::start();
+    let (audit, audit_writer) = AuditLog::start();
     let connections = std::sync::Arc::new(tokio::sync::Semaphore::new(limits.connections.get()));
-    let identity_slots = slots::IdentitySlots::new(limits.connections_per_identity);
+    let identity_slots = IdentitySlots::new(limits.connections_per_identity);
     let sessions = tokio_util::task::TaskTracker::new();
     let relays = tokio_util::task::TaskTracker::new();
     // Cancelled once the relays are done, to end the sessions that are left.
@@ -236,19 +239,19 @@ struct Connection {
     git_protocol: std::collections::HashMap<russh::ChannelId, String>,
 
     /// How the server is told to stop.
-    shutdown: Shutdown,
+    shutdown: ShutdownTokens,
 
     /// The server's relays, which it waits for before it stops.
     relays: tokio_util::task::TaskTracker,
 
     /// Where audit entries go.
-    audit: audit_log::AuditLog,
+    audit: AuditLog,
 
     /// The server's count of connections per identity.
-    identity_slots: slots::IdentitySlots,
+    identity_slots: IdentitySlots,
 
     /// This connection's place in its identity's count, once it has logged in.
-    identity_slot: Option<slots::IdentitySlot>,
+    identity_slot: Option<IdentitySlot>,
 
     /// Told once the client has logged in.
     logged_in: Option<tokio::sync::oneshot::Sender<()>>,

@@ -97,7 +97,7 @@ fn jsonc_options() -> jsonc_parser::ParseOptions {
 
 /// The configuration file found in a directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Located {
+pub struct LocatedFile {
     /// The file to use: the first of [`FILE_NAMES`] that exists.
     pub path: std::path::PathBuf,
 
@@ -112,13 +112,13 @@ pub fn default_dir() -> Option<std::path::PathBuf> {
 }
 
 /// Finds the configuration file in `dir`, trying [`FILE_NAMES`] in order.
-pub fn locate(dir: &std::path::Path) -> Option<Located> {
+pub fn locate(dir: &std::path::Path) -> Option<LocatedFile> {
     let mut found = FILE_NAMES
         .iter()
         .map(|name| dir.join(name))
         .filter(|path| path.is_file());
     let path = found.next()?;
-    Some(Located {
+    Some(LocatedFile {
         path,
         shadowed: found.collect(),
     })
