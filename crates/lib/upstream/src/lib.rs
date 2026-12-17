@@ -1,0 +1,230 @@
+//! Connections to upstream git hosts, logged in with credentials only the reflector's host holds.
+
+mod agent;
+mod host_key;
+
+pub use self::agent::{Agent, AgentError, agent_keys};
+pub use self::host_key::HostKeyError;
+
+/// How long to wait for an upstream host to accept the connection and finish the key exchange.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// How long an upstream connection may stay idle before it is dropped.
+const INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// What to connect to, and how to tell it is the right host.
+#[derive(Debug, Clone, Copy)]
+pub struct Target<'a> {
+    /// Where the repository lives.
+    pub address: &'a git_reflector_repo::Address,
+
+    /// The host keys pinned for the host. If there are any, the host must present one of them,
+    /// and `known_hosts` isn't consulted.
+    pub pinned_keys: &'a [ssh_key::public::KeyData],
+
+    /// A `known_hosts` file for hosts without pinned keys.
+    pub known_hosts: Option<&'a std::path::Path>,
+
+    /// The SSH agent, if not the platform's default.
+    pub agent: Option<&'a git_reflector_config::AgentLocation>,
+}
+
+/// A logged-in connection to an upstream host.
+pub struct Connection {
+    /// The russh client.
+    handle: russh::client::Handle<host_key::HostKeyCheck>,
+}
+
+/// Why connecting to an upstream host failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectError {
+    /// The host didn't finish the key exchange in time.
+    #[error("timed out connecting to {0}")]
+    Timeout(String),
+
+    /// The connection failed before the host key was checked, or for a reason other than it.
+    #[error("connecting to {target}: {error}")]
+    Connect {
+        /// `host:port`.
+        target: String,
+
+        /// What failed.
+        error: Box<russh::Error>,
+    },
+
+    /// The host presented a key the reflector doesn't trust.
+    #[error(transparent)]
+    HostKey(#[from] HostKeyError),
+
+    /// The login failed.
+    #[error(transparent)]
+    Login(#[from] LoginError),
+}
+
+/// Why logging in to an upstream host failed.
+#[derive(Debug, thiserror::Error)]
+pub enum LoginError {
+    /// The key file couldn't be read or decrypted.
+    #[error("loading key file {}: {error}", path.display())]
+    KeyFile {
+        /// The key file.
+        path: std::path::PathBuf,
+
+        /// What failed.
+        error: Box<russh::keys::Error>,
+    },
+
+    /// The passphrase variable couldn't be read.
+    #[error(transparent)]
+    Passphrase(#[from] envfury::Error<envfury::ValueError<std::convert::Infallible>>),
+
+    /// The SSH agent couldn't be used.
+    #[error(transparent)]
+    Agent(#[from] AgentError),
+
+    /// No key in the agent fits the credential.
+    #[error("no matching key in the SSH agent")]
+    NoAgentKey,
+
+    /// The agent refused to sign the login.
+    #[error("the SSH agent refused to sign: {0}")]
+    AgentSign(Box<russh::AgentAuthError>),
+
+    /// The host turned down every key offered.
+    #[error("{host} rejected {what}")]
+    Rejected {
+        /// The host.
+        host: String,
+
+        /// What was offered.
+        what: String,
+    },
+
+    /// The SSH session failed during the login.
+    #[error("logging in: {0}")]
+    Session(Box<russh::Error>),
+}
+
+/// Connects to the host `target` names, checks its host key, and logs in with `credential`.
+pub async fn connect(
+    target: Target<'_>,
+    credential: &git_reflector_config::Credential,
+) -> Result<Connection, ConnectError> {
+    let address = target.address;
+    let host = address.host.connect_name();
+    let port = address.port.get();
+    let target_name = format!("{}:{port}", address.host);
+
+    let config = std::sync::Arc::new(russh::client::Config {
+        inactivity_timeout: Some(INACTIVITY_TIMEOUT),
+        ..Default::default()
+    });
+    let (check, rejection) = host_key::HostKeyCheck::new(&target);
+    let connecting = russh::client::connect(config, (host, port), check);
+    let mut handle = match tokio::time::timeout(CONNECT_TIMEOUT, connecting).await {
+        Err(_) => return Err(ConnectError::Timeout(target_name)),
+        Ok(Ok(handle)) => handle,
+        Ok(Err(error)) => {
+            return Err(match rejection.take() {
+                Some(rejection) => ConnectError::HostKey(rejection),
+                None => ConnectError::Connect {
+                    target: target_name,
+                    error: Box::new(error),
+                },
+            });
+        }
+    };
+
+    login(&mut handle, target, credential).await?;
+    Ok(Connection { handle })
+}
+
+/// Logs in to the host `target` names with `credential`.
+async fn login(
+    handle: &mut russh::client::Handle<host_key::HostKeyCheck>,
+    target: Target<'_>,
+    credential: &git_reflector_config::Credential,
+) -> Result<(), LoginError> {
+    let session = |error| LoginError::Session(Box::new(error));
+    let address = target.address;
+    let user = address.user.as_str();
+    let hash = handle
+        .best_supported_rsa_hash()
+        .await
+        .map_err(session)?
+        .flatten();
+    match credential {
+        git_reflector_config::Credential::KeyFile(key_file) => {
+            let passphrase = match &key_file.passphrase_env {
+                Some(name) => envfury::maybe::<String>(name.clone())?,
+                None => None,
+            };
+            let key = russh::keys::load_secret_key(&key_file.path, passphrase.as_deref()).map_err(
+                |error| LoginError::KeyFile {
+                    path: key_file.path.clone(),
+                    error: Box::new(error),
+                },
+            )?;
+            let key = russh::keys::PrivateKeyWithHashAlg::new(std::sync::Arc::new(key), hash);
+            let result = handle
+                .authenticate_publickey(user, key)
+                .await
+                .map_err(session)?;
+            if result.success() {
+                Ok(())
+            } else {
+                Err(LoginError::Rejected {
+                    host: address.host.to_string(),
+                    what: format!("key file {}", key_file.path.display()),
+                })
+            }
+        }
+        git_reflector_config::Credential::Agent(selector) => {
+            let mut agent = agent::connect(target.agent).await?;
+            let keys = agent::keys(&mut agent, selector).await?;
+            if keys.is_empty() {
+                return Err(LoginError::NoAgentKey);
+            }
+            for key in keys {
+                let result = handle
+                    .authenticate_publickey_with(user, key, hash, &mut agent)
+                    .await
+                    .map_err(|error| LoginError::AgentSign(Box::new(error)))?;
+                if result.success() {
+                    return Ok(());
+                }
+            }
+            Err(LoginError::Rejected {
+                host: address.host.to_string(),
+                what: "the SSH agent key(s)".to_owned(),
+            })
+        }
+    }
+}
+
+impl Connection {
+    /// Opens a session and runs `command` in it, with `GIT_PROTOCOL` set if `git_protocol` is
+    /// given.
+    pub async fn exec(
+        &self,
+        command: &str,
+        git_protocol: Option<&str>,
+    ) -> Result<russh::Channel<russh::client::Msg>, russh::Error> {
+        let channel = self.handle.channel_open_session().await?;
+        if let Some(protocol) = git_protocol {
+            // A server that refuses the variable falls back to protocol v0, which is fine.
+            channel.set_env(false, "GIT_PROTOCOL", protocol).await?;
+        }
+        channel.exec(true, command).await?;
+        Ok(channel)
+    }
+
+    /// Closes the connection.
+    pub async fn disconnect(self) {
+        // The connection is going away either way; a failure to say so politely doesn't matter.
+        let _ = self
+            .handle
+            .disconnect(russh::Disconnect::ByApplication, "", "en")
+            .await;
+    }
+}

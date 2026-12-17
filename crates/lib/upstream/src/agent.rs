@@ -1,0 +1,132 @@
+//! The SSH agent that holds the host's keys.
+
+/// A connection to the SSH agent.
+pub type Agent = russh::keys::agent::client::AgentClient<
+    Box<dyn russh::keys::agent::client::AgentStream + Send + Unpin + 'static>,
+>;
+
+/// Why the SSH agent couldn't be used.
+#[derive(Debug, thiserror::Error)]
+pub enum AgentError {
+    /// No agent is configured, and `SSH_AUTH_SOCK` isn't set.
+    #[error("no SSH agent: SSH_AUTH_SOCK is not set and `agent` is not configured")]
+    NoAgent,
+
+    /// `SSH_AUTH_SOCK` couldn't be read.
+    #[error(transparent)]
+    Env(#[from] envfury::Error<envfury::ValueError<std::convert::Infallible>>),
+
+    /// The configured kind of agent doesn't exist on this platform.
+    #[error("{0} is not available on this platform")]
+    Unsupported(&'static str),
+
+    /// The agent couldn't be reached.
+    #[error("connecting to the SSH agent at {location}: {error}")]
+    Connect {
+        /// Where the agent was looked for.
+        location: String,
+
+        /// What failed.
+        error: Box<russh::keys::Error>,
+    },
+
+    /// The agent didn't list its keys.
+    #[error("listing the SSH agent's keys: {0}")]
+    List(Box<russh::keys::Error>),
+}
+
+/// Connects to the agent at `location`, or to the platform's default agent.
+pub async fn connect(
+    location: Option<&git_reflector_config::AgentLocation>,
+) -> Result<Agent, AgentError> {
+    #[cfg(unix)]
+    {
+        let path = match location {
+            Some(git_reflector_config::AgentLocation::Path(path)) => path.clone(),
+            Some(git_reflector_config::AgentLocation::Pageant) => {
+                return Err(AgentError::Unsupported("Pageant"));
+            }
+            None => {
+                envfury::maybe::<std::path::PathBuf>("SSH_AUTH_SOCK")?.ok_or(AgentError::NoAgent)?
+            }
+        };
+        let client = russh::keys::agent::client::AgentClient::connect_uds(&path)
+            .await
+            .map_err(|error| AgentError::Connect {
+                location: path.display().to_string(),
+                error: Box::new(error),
+            })?;
+        Ok(client.dynamic())
+    }
+    #[cfg(windows)]
+    {
+        /// The pipe Windows' own OpenSSH agent listens on.
+        const OPENSSH_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+        let path = match location {
+            Some(git_reflector_config::AgentLocation::Pageant) => {
+                let client = russh::keys::agent::client::AgentClient::connect_pageant()
+                    .await
+                    .map_err(|error| AgentError::Connect {
+                        location: "Pageant".to_owned(),
+                        error: Box::new(error),
+                    })?;
+                return Ok(client.dynamic());
+            }
+            Some(git_reflector_config::AgentLocation::Path(path)) => path.clone(),
+            None => envfury::maybe::<std::path::PathBuf>("SSH_AUTH_SOCK")?
+                .unwrap_or_else(|| OPENSSH_PIPE.into()),
+        };
+        let client = russh::keys::agent::client::AgentClient::connect_named_pipe(&path)
+            .await
+            .map_err(|error| AgentError::Connect {
+                location: path.display().to_string(),
+                error: Box::new(error),
+            })?;
+        Ok(client.dynamic())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = location;
+        Err(AgentError::Unsupported("an SSH agent"))
+    }
+}
+
+/// The agent's keys that `selector` picks, in the agent's order.
+pub async fn keys(
+    agent: &mut Agent,
+    selector: &git_reflector_config::AgentKey,
+) -> Result<Vec<ssh_key::PublicKey>, AgentError> {
+    Ok(list(agent)
+        .await?
+        .into_iter()
+        .map(|(key, _)| key)
+        .filter(|key| match selector {
+            git_reflector_config::AgentKey::Any => true,
+            git_reflector_config::AgentKey::Fingerprint(fingerprint) => {
+                key.fingerprint(ssh_key::HashAlg::Sha256) == *fingerprint
+            }
+        })
+        .collect())
+}
+
+/// The agent's plain public keys and their comments. Certificates are left out.
+async fn list(agent: &mut Agent) -> Result<Vec<(ssh_key::PublicKey, String)>, AgentError> {
+    Ok(agent
+        .request_identities()
+        .await
+        .map_err(|error| AgentError::List(Box::new(error)))?
+        .into_iter()
+        .filter_map(|identity| match identity {
+            russh::keys::agent::AgentIdentity::PublicKey { key, comment } => Some((key, comment)),
+            russh::keys::agent::AgentIdentity::Certificate { .. } => None,
+        })
+        .collect())
+}
+
+/// The public keys in the agent at `location`, or in the platform's default agent, with their
+/// comments.
+pub async fn agent_keys(
+    location: Option<&git_reflector_config::AgentLocation>,
+) -> Result<Vec<(ssh_key::PublicKey, String)>, AgentError> {
+    list(&mut connect(location).await?).await
+}

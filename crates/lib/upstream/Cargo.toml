@@ -1,0 +1,18 @@
+[package]
+name = "git-reflector-upstream"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+git-reflector-config = { workspace = true }
+git-reflector-repo = { workspace = true }
+
+envfury = { workspace = true }
+russh = { workspace = true }
+ssh-key = { workspace = true, features = ["sha2"] }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+
+[lints]
+workspace = true
