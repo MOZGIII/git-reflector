@@ -9,8 +9,9 @@
              upstream repositories, using credentials only this host holds"
 )]
 struct Cli {
-    /// The configuration file [default: git-reflector/config.toml in the OS configuration
-    /// directory].
+    /// The configuration file, in the format its extension names: .json or .jsonc for JSONC, .toml,
+    /// .yaml or .yml [default: the first of config.json, config.toml, config.yaml, config.yml and
+    /// config.jsonc in git-reflector in the OS configuration directory].
     #[arg(long, short, env = "GIT_REFLECTOR_CONFIG", global = true)]
     config: Option<std::path::PathBuf>,
 
@@ -82,6 +83,28 @@ enum CliError {
     /// No configuration file was named, and the platform has no configuration directory.
     #[error("no configuration directory on this platform; pass --config")]
     NoConfigPath,
+
+    /// No configuration file was named, and the configuration directory has none.
+    #[error(
+        "no configuration in {} (looked for {}); run `git-reflector init`, or pass --config",
+        dir.display(),
+        git_reflector_config_loader::FILE_NAMES.join(", ")
+    )]
+    NoConfig {
+        /// The configuration directory.
+        dir: std::path::PathBuf,
+    },
+
+    /// `init` was asked to write the starter configuration, which is TOML, under another
+    /// format's extension.
+    #[error(
+        "the starter configuration is TOML; name the file *.toml, or write {} by hand",
+        path.display()
+    )]
+    StarterNotToml {
+        /// The file `init` was asked to write.
+        path: std::path::PathBuf,
+    },
 
     /// The configuration couldn't be loaded.
     #[error(transparent)]
@@ -158,29 +181,45 @@ fn main() -> std::process::ExitCode {
 
 /// Runs the command `cli` names.
 fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
-    let config_path = match cli.config {
-        Some(path) => path,
-        None => git_reflector_config_loader::default_path().ok_or(CliError::NoConfigPath)?,
-    };
+    let config = cli.config;
     match cli.command.unwrap_or(Subcommand::Serve { listen: None }) {
-        Subcommand::Serve { listen } => serve(config_path, listen),
-        Subcommand::Init => init(&config_path),
-        Subcommand::Validate => validate(&config_path),
+        Subcommand::Init => init(config),
+        Subcommand::Serve { listen } => serve(find_config(config)?, listen),
+        Subcommand::Validate => validate(&find_config(config)?),
         Subcommand::Check {
             identity,
             path,
             operation,
             refname,
         } => check(
-            &config_path,
+            &find_config(config)?,
             &identity,
             &path,
             operation,
             refname.as_deref(),
         ),
-        Subcommand::HostKey { name } => host_key(&config_path, &name),
-        Subcommand::AgentKeys => agent_keys(&config_path),
+        Subcommand::HostKey { name } => host_key(&find_config(config)?, &name),
+        // The agent's keys are worth listing without a configuration, too.
+        Subcommand::AgentKeys => agent_keys(find_config(config).ok().as_deref()),
     }
+}
+
+/// The configuration file: `explicit` if given, else the first that exists in the default
+/// directory.
+fn find_config(explicit: Option<std::path::PathBuf>) -> Result<std::path::PathBuf, CliError> {
+    if let Some(path) = explicit {
+        return Ok(path);
+    }
+    let dir = git_reflector_config_loader::default_dir().ok_or(CliError::NoConfigPath)?;
+    let located = git_reflector_config_loader::locate(&dir).ok_or(CliError::NoConfig { dir })?;
+    for shadowed in &located.shadowed {
+        tracing::warn!(
+            "ignoring {}: {} comes first",
+            shadowed.display(),
+            located.path.display()
+        );
+    }
+    Ok(located.path)
 }
 
 /// The `serve` command.
@@ -209,11 +248,29 @@ fn serve(
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// The `init` command.
-fn init(config_path: &std::path::Path) -> Result<std::process::ExitCode, CliError> {
+/// The `init` command: writes the starter configuration to `explicit`, or into the default
+/// directory unless it has a configuration already.
+fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, CliError> {
+    let config_path = match explicit {
+        Some(path) => path,
+        None => {
+            let dir = git_reflector_config_loader::default_dir().ok_or(CliError::NoConfigPath)?;
+            git_reflector_config_loader::locate(&dir).map_or_else(
+                || dir.join(git_reflector_config_loader::STARTER_FILE_NAME),
+                |located| located.path,
+            )
+        }
+    };
+    let config_path = config_path.as_path();
     if config_path.exists() {
         println!("config already exists: {}", config_path.display());
     } else {
+        let format = git_reflector_config_loader::Format::from_path(config_path);
+        if format != Some(git_reflector_config_loader::Format::Toml) {
+            return Err(CliError::StarterNotToml {
+                path: config_path.to_owned(),
+            });
+        }
         let io = |error| CliError::Io {
             path: config_path.to_owned(),
             error,
@@ -340,10 +397,10 @@ fn host_key(config_path: &std::path::Path, name: &str) -> Result<std::process::E
 }
 
 /// The `agent-keys` command.
-fn agent_keys(config_path: &std::path::Path) -> Result<std::process::ExitCode, CliError> {
+fn agent_keys(config_path: Option<&std::path::Path>) -> Result<std::process::ExitCode, CliError> {
     // The configuration may name the agent; without one, the default agent will do.
-    let agent = git_reflector_config_loader::load(config_path)
-        .ok()
+    let agent = config_path
+        .and_then(|path| git_reflector_config_loader::load(path).ok())
         .and_then(|config| config.agent);
     let runtime = tokio::runtime::Runtime::new().map_err(CliError::Runtime)?;
     let keys = runtime.block_on(git_reflector_upstream::agent_keys(agent.as_ref()))?;

@@ -50,9 +50,14 @@ git-reflector check vm-claude /github/myorg/backend write --ref refs/heads/main
 git-reflector serve                 # or just `git-reflector`
 ```
 
-The config lives in the OS config directory (`~/.config/git-reflector/` on Linux,
-`~/Library/Application Support/git-reflector/` on macOS, `%APPDATA%\git-reflector\` on Windows).
-`-c FILE` or `GIT_REFLECTOR_CONFIG` points elsewhere.
+The config can be JSONC (JSON with comments and trailing commas, in a `.json` or `.jsonc` file),
+TOML (`.toml`) or YAML (`.yaml` or `.yml`); the file's extension says which. It lives in the OS config
+directory (`~/.config/git-reflector/` on Linux, `~/Library/Application Support/git-reflector/` on
+macOS, `%APPDATA%\git-reflector\` on Windows), where the first of `config.json`, `config.toml`,
+`config.yaml`, `config.yml` and `config.jsonc` is used, with a warning about any later ones.
+`-c FILE` or `GIT_REFLECTOR_CONFIG` names a file instead. `init` writes a TOML starter config.
+
+For example, in TOML:
 
 ```toml
 listen = "10.0.2.2:2222"

@@ -8,6 +8,8 @@ publish = false
 git-reflector-config = { workspace = true }
 
 dirs = { workspace = true }
+jsonc-parser = { workspace = true, features = ["serde"] }
+serde-saphyr = { workspace = true, features = ["deserialize"] }
 thiserror = { workspace = true }
 toml = { workspace = true }
 

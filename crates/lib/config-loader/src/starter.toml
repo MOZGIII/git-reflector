@@ -1,5 +1,8 @@
 # git-reflector configuration
 #
+# This file is TOML. The same configuration can also be written as config.json,
+# config.jsonc, config.yaml or config.yml.
+#
 # Identities connect with their own SSH key. Keys only identify who is calling:
 # they are never added to GitHub or GitLab. A request is handled in four steps:
 #   1. key            -> identity                                          [identities]

@@ -1,12 +1,130 @@
 //! Loading the reflector's configuration: finding the file, parsing it into
-//! [`git_reflector_config::file::Config`], and checking it.
+//! [`git_reflector_config::file::Config`] in the format its extension names, and checking it.
 
-/// A configuration to start from.
+/// A configuration to start from, in TOML.
 pub const STARTER: &str = include_str!("starter.toml");
+
+/// The name [`STARTER`] goes under in a configuration directory.
+pub const STARTER_FILE_NAME: &str = "config.toml";
+
+/// The file names looked for in a configuration directory, in the order they are tried.
+pub const FILE_NAMES: [&str; 5] = [
+    "config.json",
+    "config.toml",
+    "config.yaml",
+    "config.yml",
+    "config.jsonc",
+];
+
+/// A configuration file format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// JSON with comments and trailing commas: `.json` or `.jsonc`. Plain JSON is JSONC too.
+    Jsonc,
+
+    /// TOML: `.toml`.
+    Toml,
+
+    /// YAML: `.yaml` or `.yml`.
+    Yaml,
+}
+
+/// Why a configuration file isn't of the configuration's shape.
+#[derive(Debug, thiserror::Error)]
+pub enum ParseError {
+    /// It isn't JSONC of the configuration's shape.
+    #[error(transparent)]
+    Jsonc(jsonc_parser::errors::ParseError),
+
+    /// It isn't TOML of the configuration's shape.
+    #[error(transparent)]
+    Toml(Box<toml::de::Error>),
+
+    /// It isn't YAML of the configuration's shape.
+    #[error(transparent)]
+    Yaml(Box<serde_saphyr::Error>),
+}
+
+impl Format {
+    /// The format a file's extension names, if any.
+    pub fn from_path(path: &std::path::Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        match extension.as_str() {
+            "json" | "jsonc" => Some(Self::Jsonc),
+            "toml" => Some(Self::Toml),
+            "yaml" | "yml" => Some(Self::Yaml),
+            _ => None,
+        }
+    }
+
+    /// Parses `text` in this format.
+    pub fn parse(self, text: &str) -> Result<git_reflector_config::file::Config, ParseError> {
+        match self {
+            Self::Jsonc => {
+                // JSONC as editors know it: JSON plus comments and trailing commas, and none of
+                // JSON5's other extensions.
+                let options = jsonc_parser::ParseOptions {
+                    allow_comments: true,
+                    allow_trailing_commas: true,
+                    allow_loose_object_property_names: false,
+                    allow_missing_commas: false,
+                    allow_single_quoted_strings: false,
+                    allow_hexadecimal_numbers: false,
+                    allow_unary_plus_numbers: false,
+                    allow_bare_decimal_point_numbers: false,
+                    allow_non_finite_numbers: false,
+                    allow_extended_string_escapes: false,
+                };
+                jsonc_parser::parse_to_serde_value(text, &options).map_err(ParseError::Jsonc)
+            }
+            Self::Toml => toml::from_str(text).map_err(|e| ParseError::Toml(Box::new(e))),
+            Self::Yaml => serde_saphyr::from_str(text).map_err(|e| ParseError::Yaml(Box::new(e))),
+        }
+    }
+}
+
+/// The configuration file found in a directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Located {
+    /// The file to use: the first of [`FILE_NAMES`] that exists.
+    pub path: std::path::PathBuf,
+
+    /// Files of later names that exist too, and are ignored.
+    pub shadowed: Vec<std::path::PathBuf>,
+}
+
+/// The directory the configuration is in unless told otherwise: `git-reflector` in the
+/// platform's configuration directory.
+pub fn default_dir() -> Option<std::path::PathBuf> {
+    dirs::config_dir().map(|dir| dir.join("git-reflector"))
+}
+
+/// Finds the configuration file in `dir`, trying [`FILE_NAMES`] in order.
+pub fn locate(dir: &std::path::Path) -> Option<Located> {
+    let mut found = FILE_NAMES
+        .iter()
+        .map(|name| dir.join(name))
+        .filter(|path| path.is_file());
+    let path = found.next()?;
+    Some(Located {
+        path,
+        shadowed: found.collect(),
+    })
+}
 
 /// Why the configuration couldn't be loaded.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
+    /// The file's extension names no format.
+    #[error(
+        "{}: unknown configuration format; name the file *.json, *.jsonc, *.toml, *.yaml or *.yml",
+        path.display()
+    )]
+    UnknownFormat {
+        /// The file.
+        path: std::path::PathBuf,
+    },
+
     /// The file couldn't be read.
     #[error("reading {}: {error}", path.display())]
     Read {
@@ -17,14 +135,14 @@ pub enum LoadError {
         error: std::io::Error,
     },
 
-    /// The file isn't TOML of the configuration's shape.
+    /// The file isn't of the configuration's shape.
     #[error("{}: {error}", path.display())]
     Parse {
         /// The file.
         path: std::path::PathBuf,
 
         /// What is wrong with it.
-        error: Box<toml::de::Error>,
+        error: ParseError,
     },
 
     /// The configuration in the file is invalid.
@@ -38,22 +156,19 @@ pub enum LoadError {
     },
 }
 
-/// Where the configuration file is unless told otherwise: `git-reflector/config.toml` in the
-/// platform's configuration directory.
-pub fn default_path() -> Option<std::path::PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("git-reflector").join("config.toml"))
-}
-
-/// Reads and checks the configuration file at `path`. Relative paths in it are relative to its
-/// directory.
+/// Reads the configuration file at `path` in the format its extension names, and checks it.
+/// Relative paths in it are relative to its directory.
 pub fn load(path: &std::path::Path) -> Result<git_reflector_config::Config, LoadError> {
+    let format = Format::from_path(path).ok_or_else(|| LoadError::UnknownFormat {
+        path: path.to_owned(),
+    })?;
     let text = std::fs::read_to_string(path).map_err(|error| LoadError::Read {
         path: path.to_owned(),
         error,
     })?;
-    let file = toml::from_str(&text).map_err(|error| LoadError::Parse {
+    let file = format.parse(&text).map_err(|error| LoadError::Parse {
         path: path.to_owned(),
-        error: Box::new(error),
+        error,
     })?;
     let base = path.parent().unwrap_or_else(|| std::path::Path::new(""));
     git_reflector_config::Config::check(file, base).map_err(|error| LoadError::Check {
@@ -63,15 +178,4 @@ pub fn load(path: &std::path::Path) -> Result<git_reflector_config::Config, Load
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn starter_config() {
-        let file = toml::from_str(super::STARTER).unwrap();
-        let config =
-            git_reflector_config::Config::check(file, std::path::Path::new("/etc/x")).unwrap();
-        assert_eq!(config.warnings(), []);
-        assert_eq!(config.host_keys.len(), 3);
-        assert_eq!(config.policy.hosts.len(), 3);
-        assert_eq!(config.policy.rewrites.len(), 2);
-    }
-}
+mod tests;
