@@ -17,7 +17,9 @@ struct Cli {
     #[arg(long, short, env = "GIT_REFLECTOR_CONFIG", global = true)]
     config: Option<std::path::PathBuf>,
 
-    /// More logging: -v for debug, -vv for trace. GIT_REFLECTOR_LOG overrides it.
+    /// More logging: -v for debug, -vv for trace and the SSH library's packet-level debug output,
+    /// -vvv for its traces too.
+    /// GIT_REFLECTOR_LOG, a tracing filter such as "debug,russh=trace", overrides it.
     #[arg(long, short, action = clap::ArgAction::Count, global = true)]
     verbose: u8,
 
@@ -192,13 +194,8 @@ enum CliError {
 
 fn main() -> std::process::ExitCode {
     let cli = <Cli as clap::Parser>::parse();
-    let level = match cli.verbose {
-        0 => "info",
-        1 => "debug",
-        _ => "trace",
-    };
     let filter = tracing_subscriber::EnvFilter::try_from_env("GIT_REFLECTOR_LOG")
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(format!("{level},russh=warn")));
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(log_filter(cli.verbose)));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
@@ -209,6 +206,19 @@ fn main() -> std::process::ExitCode {
             eprintln!("git-reflector: {error}");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+/// The log filter for `-v` given `verbose` times.
+///
+/// The SSH library stays a step behind the rest: its debug output is one line per packet, which
+/// would bury everything else at `-v`.
+fn log_filter(verbose: u8) -> &'static str {
+    match verbose {
+        0 => "info",
+        1 => "debug,russh=info",
+        2 => "trace,russh=debug",
+        _ => "trace",
     }
 }
 
