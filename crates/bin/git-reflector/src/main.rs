@@ -1,12 +1,12 @@
-//! An SSH gateway that gives identities (VMs, agents, CI jobs) policy-controlled git access to
-//! upstream repositories, using credentials that only the host holds.
+//! A git proxy for git over SSH: gives identities (VMs, agents, CI jobs) policy-controlled access
+//! to upstream repositories, using credentials that only the host holds.
 
 /// The command line.
 #[derive(Debug, clap::Parser)]
 #[command(
     version,
-    about = "An SSH gateway that gives identities policy-controlled git access to upstream \
-             repositories, using credentials only this host holds"
+    about = "A git proxy for git over SSH: gives identities policy-controlled access to \
+             upstream repositories, using credentials only this host holds"
 )]
 struct Cli {
     /// The configuration file [default: git-reflector/config.toml in the OS configuration

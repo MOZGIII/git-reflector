@@ -1,8 +1,13 @@
 # git-reflector
 
-An SSH gateway that gives **identities** (VMs, coding agents, CI jobs, …) git access to exactly the
-repositories you allow. Upstream it uses **credentials only the host holds**: keys in your SSH agent,
-or key files. Identity keys are never added to GitHub or GitLab; they work only against the reflector.
+A **git proxy** for git over SSH. It gives **identities** (VMs, coding agents, CI jobs, …) git
+access to exactly the repositories you allow. Upstream it uses **credentials only the host holds**:
+keys in your SSH agent, or key files. Identity keys are never added to GitHub or GitLab; they work
+only against the reflector.
+
+Unlike an SSH jump host or port forward, the reflector is the endpoint clients log in to. It runs
+only the git services (fetch, clone, archive, push), checks each request against its policy, and
+relays the git protocol to the upstream over a connection of its own.
 
 ```
 identity (VM)                       git-reflector (host)                          upstream
