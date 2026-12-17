@@ -1,14 +1,14 @@
-//! Who may reach which upstream repository, and how: identities, mounts and access rules.
+//! Who may reach which upstream repository, and how: identities, rewrites and access rules.
 
 mod access;
 mod identity;
-mod mount;
+mod rewrite;
 
 pub use self::access::{
     AccessRule, Permission, PushRules, RefChange, RefFilter, RefUpdateError, WriteGrant,
 };
 pub use self::identity::{IdentityName, ParseIdentityNameError};
-pub use self::mount::{Mount, ResolveError};
+pub use self::rewrite::{ResolveError, Rewrite};
 
 /// The whole policy, generic over what an access rule names as its upstream credential.
 #[derive(Debug, Clone)]
@@ -20,8 +20,8 @@ pub struct Policy<C> {
     pub hosts:
         std::collections::HashMap<git_reflector_repo::Host, git_reflector_repo::MatchOptions>,
 
-    /// The mounts, in order: the first that fits a request path maps it.
-    pub mounts: Vec<Mount>,
+    /// The rewrites, in order: the first that fits a request path maps it.
+    pub rewrites: Vec<Rewrite>,
 
     /// The access rules, in order: the first that names the identity and matches the
     /// repository decides.
@@ -83,7 +83,7 @@ impl<C> Policy<C> {
 
     /// Maps a path a client asked for to the upstream repository it names.
     pub fn resolve(&self, request: &str) -> Result<git_reflector_repo::Url, ResolveError> {
-        crate::mount::resolve(&self.mounts, request)
+        crate::rewrite::resolve(&self.rewrites, request)
     }
 
     /// The rule that decides access for `identity` to `repo`, and its index.
@@ -96,9 +96,7 @@ impl<C> Policy<C> {
         self.access
             .iter()
             .enumerate()
-            .find(|(_, rule)| {
-                rule.identities.contains(identity) && rule.repo.matches(repo, options)
-            })
+            .find(|(_, rule)| rule.identities.contains(identity) && rule.url.matches(repo, options))
             .ok_or_else(|| NoRuleError {
                 identity: identity.clone(),
                 repo: repo.clone(),
@@ -173,20 +171,20 @@ mod tests {
                 },
             )]
             .into(),
-            mounts: vec![
-                crate::Mount::Prefix {
+            rewrites: vec![
+                crate::Rewrite::Prefix {
                     path: Some("github".parse().unwrap()),
-                    repo: "git@github.com:*".parse().unwrap(),
+                    url: "git@github.com:*".parse().unwrap(),
                 },
-                crate::Mount::Exact {
+                crate::Rewrite::Exact {
                     path: "backend".parse().unwrap(),
-                    repo: url("git@github.com:myorg/backend.git"),
+                    url: url("git@github.com:myorg/backend.git"),
                 },
             ],
             access: vec![
                 crate::AccessRule {
                     identities: vec![id("vm1")],
-                    repo: "git@github.com:myorg/backend".parse().unwrap(),
+                    url: "git@github.com:myorg/backend".parse().unwrap(),
                     permission: crate::Permission::Write(crate::PushRules {
                         refs: crate::RefFilter::Matching(mitsein::vec1::Vec1::from_one(
                             "refs/heads/agent/*".to_owned(),
@@ -197,7 +195,7 @@ mod tests {
                 },
                 crate::AccessRule {
                     identities: vec![id("vm1"), id("vm2")],
-                    repo: "git@github.com:myorg/*".parse().unwrap(),
+                    url: "git@github.com:myorg/*".parse().unwrap(),
                     permission: crate::Permission::Read,
                     upstream_credential: "deploy",
                 },

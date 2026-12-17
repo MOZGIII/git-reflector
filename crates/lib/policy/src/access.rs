@@ -6,8 +6,8 @@ pub struct AccessRule<C> {
     /// The identities the rule is for.
     pub identities: Vec<crate::IdentityName>,
 
-    /// The repositories the rule is for.
-    pub repo: git_reflector_repo::Pattern,
+    /// A pattern over the URLs of the repositories the rule is for.
+    pub url: git_reflector_repo::Pattern,
 
     /// What the identities may do there.
     pub permission: Permission,

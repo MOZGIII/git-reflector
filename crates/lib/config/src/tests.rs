@@ -43,26 +43,26 @@ leading_slash = "ignored"
 host = "git.example"
 keys = ["{K1}"]
 
-[[mounts]]
+[[rewrites]]
 path = "/github/*"
-repo = "git@github.com:*"
+url = "git@github.com:*"
 
-[[mounts]]
+[[rewrites]]
 path = "/backend.git"
-repo = "git@github.com:myorg/backend.git"
+url = "git@github.com:myorg/backend.git"
 
-[[mounts]]
+[[rewrites]]
 path = "*"
-repo = "ssh://git@git.example:2222/srv/*"
+url = "ssh://git@git.example:2222/srv/*"
 
-[[repository]]
+[[repositories]]
 identities = ["vm1"]
 url = "git@github.com:myorg/backend"
 allow = "rw"
 upstream_credential = "me"
 push_refs = ["refs/heads/agent/*"]
 
-[[repository]]
+[[repositories]]
 identities = ["vm1", "vm2"]
 url = "git@github.com:myorg/*"
 allow = "ro"
@@ -90,7 +90,7 @@ fn full_config() {
     assert_eq!(c.agent, Some(crate::AgentLocation::Pageant));
     assert_eq!(c.identities.len(), 3);
     assert_eq!(c.credentials.len(), 3);
-    assert_eq!(c.policy.mounts.len(), 3);
+    assert_eq!(c.policy.rewrites.len(), 3);
     assert_eq!(c.policy.access.len(), 2);
 
     let github: git_reflector_repo::Host = "github.com".parse().unwrap();
@@ -161,7 +161,7 @@ fn starter_config() {
     assert_eq!(c.warnings(), []);
     assert_eq!(c.host_keys.len(), 3);
     assert_eq!(c.policy.hosts.len(), 3);
-    assert_eq!(c.policy.mounts.len(), 2);
+    assert_eq!(c.policy.rewrites.len(), 2);
 }
 
 #[test]
@@ -177,7 +177,7 @@ fn rejects_bad_configs() {
     let rule = |extra: &str| {
         format!(
             "[identities]\na = [\"{K1}\"]\n[upstream_credentials]\nc = [{{ agent = \"*\" }}]\n\
-             [[repository]]\nidentities = [\"a\"]\nurl = \"git@h.example:x/y\"\n\
+             [[repositories]]\nidentities = [\"a\"]\nurl = \"git@h.example:x/y\"\n\
              upstream_credential = \"c\"\n{extra}"
         )
     };
@@ -203,11 +203,11 @@ fn rejects_bad_configs() {
         "[[hosts]]\nhost = \"h\"\n[[hosts]]\nhost = \"H\"".to_owned(),
         "[[hosts]]\nhost = \"h\"\ncase = \"upper\"".to_owned(),
         "[[hosts]]\nhost = \"h\"\nkeys = [\"nope\"]".to_owned(),
-        // Mounts.
-        "[[mounts]]\npath = \"/g/*\"\nrepo = \"git@github.com:org\"".to_owned(),
-        "[[mounts]]\npath = \"/g\"\nrepo = \"git@github.com:*\"".to_owned(),
-        "[[mounts]]\npath = \"/../*\"\nrepo = \"git@github.com:*\"".to_owned(),
-        "[[mounts]]\npath = \"/g\"\nrepo = \"git@github.com:a/../b\"".to_owned(),
+        // Rewrites.
+        "[[rewrites]]\npath = \"/g/*\"\nurl = \"git@github.com:org\"".to_owned(),
+        "[[rewrites]]\npath = \"/g\"\nurl = \"git@github.com:*\"".to_owned(),
+        "[[rewrites]]\npath = \"/../*\"\nurl = \"git@github.com:*\"".to_owned(),
+        "[[rewrites]]\npath = \"/g\"\nurl = \"git@github.com:a/../b\"".to_owned(),
         // Access rules.
         rule("allow = \"ro\"\npush_refs = [\"refs/heads/*\"]"),
         rule("allow = \"ro\"\nallow_delete = false"),
@@ -238,11 +238,11 @@ fn credential_errors_name_the_entry() {
 
 #[test]
 fn error_messages_name_the_entry() {
-    let text = "[[mounts]]\npath = \"/a\"\nrepo = \"git@h:x\"\n\
-                [[mounts]]\npath = \"/g/*\"\nrepo = \"git@github.com:org\"";
+    let text = "[[rewrites]]\npath = \"/a\"\nurl = \"git@h:x\"\n\
+                [[rewrites]]\npath = \"/g/*\"\nurl = \"git@github.com:org\"";
     let error = crate::Config::parse(text, base()).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "mounts[1]: path ends in `*`, so repo must too, as in `git@github.com:*`"
+        "rewrites[1]: path ends in `*`, so url must too, as in `git@github.com:*`"
     );
 }

@@ -20,9 +20,9 @@ pub struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
 
-    /// The upstream repository the request path maps to.
+    /// The URL of the upstream repository the request path maps to.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub repo: Option<String>,
+    pub url: Option<String>,
 
     /// The index of the `[[repository]]` entry that decided.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,7 +75,7 @@ impl Entry {
             identity,
             command,
             service: None,
-            repo: None,
+            url: None,
             repository_rule: None,
             upstream_credential: None,
             decision: Decision::Error,
@@ -118,7 +118,7 @@ mod tests {
         );
         entry.ts = 1;
         entry.service = Some("git-receive-pack".to_owned());
-        entry.repo = Some("git@github.com:a/b".to_owned());
+        entry.url = Some("git@github.com:a/b".to_owned());
         entry.repository_rule = Some(0);
         entry.upstream_credential = Some("me".to_owned());
         entry.decision = super::Decision::Deny;
@@ -127,7 +127,7 @@ mod tests {
         entry.exit_status = Some(1);
         assert_eq!(
             entry.to_line(),
-            r#"{"ts":1,"peer":"127.0.0.1:5000","identity":"vm1","command":"git-receive-pack '/github/a/b.git'","service":"git-receive-pack","repo":"git@github.com:a/b","repository_rule":0,"upstream_credential":"me","decision":"deny","reason":"pushing to refs/heads/main is not allowed","refs":["refs/heads/main"],"exit_status":1}"#
+            r#"{"ts":1,"peer":"127.0.0.1:5000","identity":"vm1","command":"git-receive-pack '/github/a/b.git'","service":"git-receive-pack","url":"git@github.com:a/b","repository_rule":0,"upstream_credential":"me","decision":"deny","reason":"pushing to refs/heads/main is not allowed","refs":["refs/heads/main"],"exit_status":1}"#
         );
     }
 

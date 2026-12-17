@@ -33,13 +33,13 @@ pub struct RawConfig {
     #[serde(default)]
     pub hosts: Vec<RawHost>,
 
-    /// Mounts, in order.
+    /// Rewrites from request paths to upstream URLs, in order.
     #[serde(default)]
-    pub mounts: Vec<RawMount>,
+    pub rewrites: Vec<RawRewrite>,
 
-    /// `[[repository]]` entries: access rules, in order.
+    /// Repositories and who may use them how: access rules, in order.
     #[serde(default)]
-    pub repository: Vec<RawRepository>,
+    pub repositories: Vec<RawRepository>,
 }
 
 /// The `listen` address when the file names none.
@@ -110,18 +110,18 @@ pub enum RawLeadingSlash {
     Ignored,
 }
 
-/// A mount.
+/// A rewrite from request paths to upstream URLs.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RawMount {
+pub struct RawRewrite {
     /// The request path: `/name`, `/prefix/*`, or `/*`.
     pub path: String,
 
     /// A repository URL, or for a wildcard path a URL whose path is `*` or ends in `/*`.
-    pub repo: String,
+    pub url: String,
 }
 
-/// A `[[repository]]` entry: an access rule.
+/// An entry of `repositories`: an access rule.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RawRepository {

@@ -77,45 +77,45 @@ wrong-agent = [{ agent = "$FP_OTHER" }]
 any-agent   = [{ agent = "*" }]
 fallback    = [{ agent = "$FP_OTHER" }, { key_file = "$W/deploy" }]
 
-[[mounts]]
+[[rewrites]]
 path = "/up/*"
-repo = "ssh://up@127.0.0.1:2201/srv/git/*"
+url = "ssh://up@127.0.0.1:2201/srv/git/*"
 
-[[mounts]]
+[[rewrites]]
 path = "/backend"
-repo = "ssh://up@127.0.0.1:2201/srv/git/myorg/backend.git"
+url = "ssh://up@127.0.0.1:2201/srv/git/myorg/backend.git"
 
-[[mounts]]
+[[rewrites]]
 path = "/github/*"
-repo = "git@github.com:*"
+url = "git@github.com:*"
 
-[[repository]]
+[[repositories]]
 identities = ["vm1"]
 url = "ssh://up@127.0.0.1:2201/srv/git/myorg/backend"
 allow = "rw"
 push_refs = ["refs/heads/agent/*"]
 upstream_credential = "host-agent"
 
-[[repository]]
+[[repositories]]
 identities = ["vm1"]
 url = "ssh://up@127.0.0.1:2201/srv/git/myorg/*"
 allow = "ro"
 upstream_credential = "any-agent"
 
-[[repository]]
+[[repositories]]
 identities = ["vm2"]
 url = "ssh://up@127.0.0.1:2201/srv/git/myorg/docs"
 allow = "rw"
 allow_delete = true
 upstream_credential = "fallback"
 
-[[repository]]
+[[repositories]]
 identities = ["vm2"]
 url = "ssh://up@127.0.0.1:2201/srv/git/otherorg/secret"
 allow = "ro"
 upstream_credential = "wrong-agent"
 
-[[repository]]
+[[repositories]]
 identities = ["vm2"]
 url = "git@github.com:torvalds/linux"
 allow = "ro"
@@ -138,12 +138,12 @@ echo "== read"
 expect_ok   "vm1 clones (agent key by fingerprint)"            vm vm1 clone -q $GW/up/myorg/backend.git "$W/c1"
 expect_ok   "vm1 clones with protocol v2 (any agent key)"      vm vm1 -c protocol.version=2 clone -q $GW/up/myorg/docs "$W/c2"
 expect_ok   "vm1 clones with protocol v0"                      vm vm1 -c protocol.version=0 clone -q $GW/up/myorg/docs "$W/c2b"
-expect_ok   "vm1 fetches through a single-repo mount"          vm vm1 ls-remote $GW/backend
+expect_ok   "vm1 fetches through a single-repo rewrite"        vm vm1 ls-remote $GW/backend
 expect_ok   "vm1 shallow clone"                                vm vm1 clone -q --depth 1 $GW/up/myorg/backend "$W/c1s"
 expect_deny "vm1 cannot read a repo without access"   "no access rule allows vm1"  vm vm1 ls-remote $GW/up/otherorg/secret
 expect_deny "vm2 cannot read vm1's repo"              "no access rule allows vm2"  vm vm2 ls-remote $GW/up/myorg/backend
 expect_deny "paths are case-sensitive on a plain host" "no access rule allows vm1"  vm vm1 ls-remote $GW/up/MyOrg/backend
-expect_deny "unmounted path is refused"               "not a known repository path" vm vm1 ls-remote $GW/elsewhere/a/b
+expect_deny "path without a rewrite is refused"       "not a known repository path" vm vm1 ls-remote $GW/elsewhere/a/b
 expect_deny "unknown key is refused by SSH"           "Permission denied"          vm rogue ls-remote $GW/up/myorg/backend
 expect_deny "wrong agent key is rejected upstream"    "rejected the SSH agent key" vm vm2 ls-remote $GW/up/otherorg/secret
 echo "[127.0.0.1]:2201 $(cut -d' ' -f1,2 "$W/vm1.pub")" > "$W/reflector/known_hosts"   # wrong key for the upstream

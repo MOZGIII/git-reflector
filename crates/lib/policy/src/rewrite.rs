@@ -1,25 +1,25 @@
-//! Mounts: how the paths clients ask for map to upstream repositories.
+//! Rewrites: how the paths clients ask for map to upstream repositories.
 
 /// A mapping from request paths to upstream repositories.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Mount {
+pub enum Rewrite {
     /// One request path names one repository.
     Exact {
         /// The request path.
         path: git_reflector_repo::Path,
 
         /// The repository it names.
-        repo: git_reflector_repo::Url,
+        url: git_reflector_repo::Url,
     },
 
     /// A request path that starts with `path` and goes on names the repository at the rest of
-    /// it under `repo`.
+    /// it under `url`.
     Prefix {
         /// The segments the request path starts with; none to take every request path.
         path: Option<git_reflector_repo::Path>,
 
         /// Where the rest of the request path goes.
-        repo: git_reflector_repo::UrlPrefix,
+        url: git_reflector_repo::UrlPrefix,
     },
 }
 
@@ -36,16 +36,19 @@ pub enum ResolveError {
         source: git_reflector_repo::ParsePathError,
     },
 
-    /// No mount takes the request path.
+    /// No rewrite takes the request path.
     #[error("{0:?} is not a known repository path")]
-    NoMount(String),
+    NoRewrite(String),
 }
 
-/// Maps `request` through the first of `mounts` that takes it.
+/// Maps `request` through the first of `rewrites` that takes it.
 ///
 /// A request path may start with `/` or `~/`, and may end with `/` or `.git`, as git remotes
 /// spell them.
-pub fn resolve(mounts: &[Mount], request: &str) -> Result<git_reflector_repo::Url, ResolveError> {
+pub fn resolve(
+    rewrites: &[Rewrite],
+    request: &str,
+) -> Result<git_reflector_repo::Url, ResolveError> {
     let trimmed = request
         .strip_prefix('/')
         .or_else(|| request.strip_prefix("~/"))
@@ -58,18 +61,18 @@ pub fn resolve(mounts: &[Mount], request: &str) -> Result<git_reflector_repo::Ur
             }
         })?;
     let segments: Vec<&str> = path.segments().collect();
-    mounts
+    rewrites
         .iter()
-        .find_map(|mount| match mount {
-            Mount::Exact {
-                path: mount_path,
-                repo,
-            } => (*mount_path == path).then(|| repo.clone()),
-            Mount::Prefix {
-                path: mount_path,
-                repo,
+        .find_map(|rewrite| match rewrite {
+            Rewrite::Exact {
+                path: rewrite_path,
+                url,
+            } => (*rewrite_path == path).then(|| url.clone()),
+            Rewrite::Prefix {
+                path: rewrite_path,
+                url,
             } => {
-                let prefix: Vec<&str> = mount_path
+                let prefix: Vec<&str> = rewrite_path
                     .as_ref()
                     .map(|p| p.segments().collect())
                     .unwrap_or_default();
@@ -77,39 +80,39 @@ pub fn resolve(mounts: &[Mount], request: &str) -> Result<git_reflector_repo::Ur
                 // `rest` is a run of segments `path` already checked, so it parses whenever it
                 // isn't empty.
                 let rest: git_reflector_repo::Path = rest.join("/").parse().ok()?;
-                Some(repo.join(&rest, git_suffix))
+                Some(url.join(&rest, git_suffix))
             }
         })
-        .ok_or_else(|| ResolveError::NoMount(request.to_owned()))
+        .ok_or_else(|| ResolveError::NoRewrite(request.to_owned()))
 }
 
 #[cfg(test)]
 mod tests {
-    /// The mounts the tests resolve through.
-    fn mounts() -> Vec<crate::Mount> {
+    /// The rewrites the tests resolve through.
+    fn rewrites() -> Vec<crate::Rewrite> {
         vec![
-            crate::Mount::Prefix {
+            crate::Rewrite::Prefix {
                 path: Some("github".parse().unwrap()),
-                repo: "git@github.com:*".parse().unwrap(),
+                url: "git@github.com:*".parse().unwrap(),
             },
-            crate::Mount::Prefix {
+            crate::Rewrite::Prefix {
                 path: Some("lab".parse().unwrap()),
-                repo: "ssh://git@gitlab.example:2222/*".parse().unwrap(),
+                url: "ssh://git@gitlab.example:2222/*".parse().unwrap(),
             },
-            crate::Mount::Exact {
+            crate::Rewrite::Exact {
                 path: "backend".parse().unwrap(),
-                repo: "git@github.com:myorg/backend.git".parse().unwrap(),
+                url: "git@github.com:myorg/backend.git".parse().unwrap(),
             },
         ]
     }
 
     /// Resolves `request`, which the test expects to resolve.
     fn resolve(request: &str) -> git_reflector_repo::Url {
-        super::resolve(&mounts(), request).unwrap()
+        super::resolve(&rewrites(), request).unwrap()
     }
 
     #[test]
-    fn prefix_mounts() {
+    fn prefix_rewrites() {
         let u = resolve("/github/myorg/backend.git");
         assert_eq!(u.to_string(), "git@github.com:myorg/backend");
         assert_eq!(u.upstream_path(), "myorg/backend.git");
@@ -128,17 +131,17 @@ mod tests {
     }
 
     #[test]
-    fn exact_mounts() {
-        // The mount's own spelling goes upstream, whatever the client wrote.
+    fn exact_rewrites() {
+        // The rewrite's own spelling goes upstream, whatever the client wrote.
         assert_eq!(resolve("/backend").upstream_path(), "myorg/backend.git");
         assert_eq!(resolve("/backend.git").upstream_path(), "myorg/backend.git");
     }
 
     #[test]
-    fn catch_all_mount() {
-        let all = [crate::Mount::Prefix {
+    fn catch_all_rewrite() {
+        let all = [crate::Rewrite::Prefix {
             path: None,
-            repo: "git@git.example:/srv/git/*".parse().unwrap(),
+            url: "git@git.example:/srv/git/*".parse().unwrap(),
         }];
         let u = super::resolve(&all, "/a/b.git").unwrap();
         assert_eq!(u.upstream_path(), "/srv/git/a/b.git");
@@ -157,7 +160,7 @@ mod tests {
             "/backend/x",
             "",
         ] {
-            assert!(super::resolve(&mounts(), request).is_err(), "{request}");
+            assert!(super::resolve(&rewrites(), request).is_err(), "{request}");
         }
     }
 }

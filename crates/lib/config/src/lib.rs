@@ -139,18 +139,18 @@ pub enum ParseError {
         error: HostError,
     },
 
-    /// A mount is invalid.
-    #[error("mounts[{index}]: {error}")]
-    Mount {
-        /// The mount's index.
+    /// A rewrite is invalid.
+    #[error("rewrites[{index}]: {error}")]
+    Rewrite {
+        /// The rewrite's index.
         index: usize,
 
         /// What is wrong with it.
-        error: MountError,
+        error: RewriteError,
     },
 
-    /// A `[[repository]]` entry is invalid.
-    #[error("repository[{index}]: {error}")]
+    /// An entry of `repositories` is invalid.
+    #[error("repositories[{index}]: {error}")]
     Access {
         /// The rule's index.
         index: usize,
@@ -176,27 +176,27 @@ pub enum HostError {
     Key(ssh_key::Error),
 }
 
-/// What is wrong with a mount.
+/// What is wrong with a rewrite.
 #[derive(Debug, thiserror::Error)]
-pub enum MountError {
+pub enum RewriteError {
     /// The request path is invalid.
     #[error("path: {0}")]
     Path(git_reflector_repo::ParsePathError),
 
-    /// The path is a wildcard, and the repository isn't.
-    #[error("path ends in `*`, so repo must too, as in `git@github.com:*`")]
-    RepoNotWildcard,
+    /// The path is a wildcard, and the URL isn't.
+    #[error("path ends in `*`, so url must too, as in `git@github.com:*`")]
+    UrlNotWildcard,
 
-    /// The repository is a wildcard, and the path isn't.
-    #[error("repo ends in `*`, so path must too, as in `/github/*`")]
+    /// The URL is a wildcard, and the path isn't.
+    #[error("url ends in `*`, so path must too, as in `/github/*`")]
     PathNotWildcard,
 
-    /// The repository URL is invalid.
-    #[error("repo: {0}")]
+    /// The URL is invalid.
+    #[error("url: {0}")]
     Url(git_reflector_repo::ParseUrlError),
 
-    /// The repository URL prefix is invalid.
-    #[error("repo: {0}")]
+    /// The URL prefix is invalid.
+    #[error("url: {0}")]
     Prefix(git_reflector_repo::ParseUrlPrefixError),
 }
 
@@ -232,7 +232,7 @@ pub enum AccessError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Warning {
     /// There are identities, but no rule lets them do anything.
-    #[error("no [[repository]] entries: every request will be refused")]
+    #[error("no [[repositories]] entries: every request will be refused")]
     NoAccessRules,
 
     /// An identity has no keys, so nobody can connect as it.
@@ -240,11 +240,11 @@ pub enum Warning {
     IdentityWithoutKeys(git_reflector_policy::IdentityName),
 
     /// No access rule names an identity.
-    #[error("identity {0} is in no [[repository]] entry")]
+    #[error("identity {0} is in no [[repositories]] entry")]
     UnusedIdentity(git_reflector_policy::IdentityName),
 
     /// No access rule names a credential.
-    #[error("upstream_credentials.{0} is used by no [[repository]] entry")]
+    #[error("upstream_credentials.{0} is used by no [[repositories]] entry")]
     UnusedCredential(CredentialName),
 
     /// A credential's key file doesn't exist.
@@ -353,17 +353,17 @@ impl Config {
             }
         }
 
-        let mounts = raw
-            .mounts
+        let rewrites = raw
+            .rewrites
             .into_iter()
             .enumerate()
             .map(|(index, raw)| {
-                parse_mount(raw).map_err(|error| ParseError::Mount { index, error })
+                parse_rewrite(raw).map_err(|error| ParseError::Rewrite { index, error })
             })
             .collect::<Result<_, _>>()?;
 
         let access = raw
-            .repository
+            .repositories
             .into_iter()
             .enumerate()
             .map(|(index, raw)| {
@@ -387,7 +387,7 @@ impl Config {
             policy: git_reflector_policy::Policy {
                 identities: keys,
                 hosts,
-                mounts,
+                rewrites,
                 access,
             },
         })
@@ -465,32 +465,32 @@ fn parse_host(
     Ok((host, options, keys))
 }
 
-/// Checks a mount.
-fn parse_mount(raw: raw::RawMount) -> Result<git_reflector_policy::Mount, MountError> {
+/// Checks a rewrite.
+fn parse_rewrite(raw: raw::RawRewrite) -> Result<git_reflector_policy::Rewrite, RewriteError> {
     let path = raw.path.strip_prefix('/').unwrap_or(&raw.path);
     let wildcard = if path == "*" {
         Some(None)
     } else {
         path.strip_suffix("/*")
-            .map(|prefix| prefix.parse().map(Some).map_err(MountError::Path))
+            .map(|prefix| prefix.parse().map(Some).map_err(RewriteError::Path))
             .transpose()?
     };
     match wildcard {
         Some(path) => {
-            let repo = raw.repo.parse().map_err(|error| match error {
-                git_reflector_repo::ParseUrlPrefixError::NoWildcard => MountError::RepoNotWildcard,
-                error => MountError::Prefix(error),
+            let url = raw.url.parse().map_err(|error| match error {
+                git_reflector_repo::ParseUrlPrefixError::NoWildcard => RewriteError::UrlNotWildcard,
+                error => RewriteError::Prefix(error),
             })?;
-            Ok(git_reflector_policy::Mount::Prefix { path, repo })
+            Ok(git_reflector_policy::Rewrite::Prefix { path, url })
         }
         None => {
-            if raw.repo.ends_with('*') {
-                return Err(MountError::PathNotWildcard);
+            if raw.url.ends_with('*') {
+                return Err(RewriteError::PathNotWildcard);
             }
-            let (path, _) =
-                git_reflector_repo::Path::parse_with_git_suffix(path).map_err(MountError::Path)?;
-            let repo = raw.repo.parse().map_err(MountError::Url)?;
-            Ok(git_reflector_policy::Mount::Exact { path, repo })
+            let (path, _) = git_reflector_repo::Path::parse_with_git_suffix(path)
+                .map_err(RewriteError::Path)?;
+            let url = raw.url.parse().map_err(RewriteError::Url)?;
+            Ok(git_reflector_policy::Rewrite::Exact { path, url })
         }
     }
 }
@@ -520,7 +520,7 @@ fn parse_access(
         .find(|(name, _)| name.as_str() == raw.upstream_credential)
         .map(|(_, credential)| std::sync::Arc::clone(credential))
         .ok_or_else(|| AccessError::UnknownCredential(raw.upstream_credential.clone()))?;
-    let repo = raw.url.parse().map_err(AccessError::Pattern)?;
+    let url = raw.url.parse().map_err(AccessError::Pattern)?;
     let permission = match raw.allow {
         raw::RawAllow::Ro => {
             if raw.push_refs.is_some() || raw.allow_delete.is_some() {
@@ -543,7 +543,7 @@ fn parse_access(
     };
     Ok(git_reflector_policy::AccessRule {
         identities: rule_identities,
-        repo,
+        url,
         permission,
         upstream_credential: credential,
     })

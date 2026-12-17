@@ -79,7 +79,7 @@ fn decide(
         .policy
         .resolve(&command.path)
         .map_err(|e| e.to_string())?;
-    entry.repo = Some(repo.to_string());
+    entry.url = Some(repo.to_string());
     let (index, credential, push) = if command.service.writes() {
         let grant = config
             .policy

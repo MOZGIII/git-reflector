@@ -9,8 +9,8 @@ identity (VM)                       git-reflector (host)                        
 ─────────────                       ────────────────────                          ────────
 git clone ssh://git@gw:2222/github/myorg/backend
   └─ own key ──────────────────────▶ 1. key → identity            [identities]
-                                     2. path → upstream repo      [[mounts]]
-                                     3. identity × repo → allowed? which credential?   [[repository]]
+                                     2. path → upstream repo      [[rewrites]]
+                                     3. identity × repo → allowed? which credential?   [[repositories]]
                                      4. on push: check refs (push_refs, allow_delete)
                                      5. connect with credential ──▶ git@github.com:myorg/backend
                                         (agent key / key file)      host key checked per [[hosts]]
@@ -29,7 +29,7 @@ git clone ssh://git@gw:2222/github/myorg/backend
 - **Upstream hosts are configured, not built in.** Each `[[hosts]]` entry pins a host's SSH keys and
   says how it treats paths. The starter config has entries for github.com, gitlab.com and
   bitbucket.org; other hosts can use a `known_hosts` file.
-- **Live config.** The config is read again for each connection, so keys, mounts and rules change
+- **Live config.** The config is read again for each connection, so keys, rewrites and rules change
   without a restart.
 - **Audit log.** One JSON line per request: identity, repository, rule, credential, decision, refs
   pushed, exit status.
@@ -39,7 +39,7 @@ git clone ssh://git@gw:2222/github/myorg/backend
 ```bash
 git-reflector init                  # writes a starter config and generates the reflector's host key
 git-reflector agent-keys            # fingerprints of the keys in your SSH agent
-$EDITOR ~/.config/git-reflector/config.toml   # add identities, credentials, mounts and access rules
+$EDITOR ~/.config/git-reflector/config.toml   # add identities, credentials, rewrites and repositories
 git-reflector validate
 git-reflector check vm-claude /github/myorg/backend write --ref refs/heads/main
 git-reflector serve                 # or just `git-reflector`
@@ -69,18 +69,18 @@ case = "insensitive"      # paths match regardless of case
 leading_slash = "ignored" # `host:path` and `host:/path` are the same repository
 keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"]
 
-[[mounts]]
+[[rewrites]]
 path = "/github/*"
-repo = "git@github.com:*"
+url = "git@github.com:*"
 
-[[repository]]
+[[repositories]]
 identities = ["vm-claude"]
 url = "git@github.com:myorg/backend"
 allow = "rw"
 push_refs = ["refs/heads/agent/*"]
 upstream_credential = "me"
 
-[[repository]]
+[[repositories]]
 identities = ["vm-claude", "ci-runner"]
 url = "git@github.com:someone/their-lib"
 allow = "ro"
@@ -114,7 +114,7 @@ keys is checked against the `known_hosts` file, if one is configured, and refuse
 |---|---|
 | `crates/bin/git-reflector` | The command line: `serve`, `init`, `validate`, `check`, `host-key`, `agent-keys`. |
 | `crates/lib/repo` | Repository URLs (`user@host:path`, `ssh://…`), URL prefixes, patterns, globs. |
-| `crates/lib/policy` | Identities, mounts, access rules, push rules. |
+| `crates/lib/policy` | Identities, rewrites, access rules, push rules. |
 | `crates/lib/config` | The TOML file: parsing, checks, warnings, the starter config. |
 | `crates/lib/push` | Push inspection: holds a push back until every ref update is allowed. |
 | `crates/lib/upstream` | The SSH client to upstreams: host key checks, agent and key-file logins. |
