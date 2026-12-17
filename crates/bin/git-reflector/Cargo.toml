@@ -16,6 +16,7 @@ dirs = { workspace = true }
 envfury = { workspace = true }
 rand = { workspace = true, features = ["thread_rng"] }
 ssh-key = { workspace = true, features = ["ed25519", "rand_core", "sha2"] }
+strum = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time"] }
 tracing = { workspace = true }

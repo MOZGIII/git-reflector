@@ -124,7 +124,7 @@ fn decide(
     entry: &mut git_reflector_audit::Entry,
 ) -> Result<Plan, RefusalError> {
     let command: crate::Command = command.parse()?;
-    entry.service = Some(command.service.program().to_owned());
+    entry.service = Some(command.service.to_string());
     let repo = config.policy.resolve(&command.path)?;
     entry.url = Some(repo.to_string());
     let (index, credential, push) = if command.service.writes() {
@@ -194,7 +194,7 @@ async fn relay(
             return;
         }
     };
-    let command = format!("{} '{}'", plan.service.program(), plan.repo.upstream_path());
+    let command = format!("{} '{}'", plan.service, plan.repo.upstream_path());
     let channel = match upstream.exec(&command, git_protocol.as_deref()).await {
         Ok(channel) => channel,
         Err(error) => {

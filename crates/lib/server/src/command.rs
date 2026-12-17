@@ -1,31 +1,22 @@
 //! The commands clients may run: the git services, and nothing else.
 
-/// A git service a client may run over SSH.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A git service a client may run over SSH, named as the program git runs on the server side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::Display)]
 pub enum GitService {
     /// `git-upload-pack`: fetch and clone.
+    #[strum(serialize = "git-upload-pack")]
     UploadPack,
 
     /// `git-upload-archive`: `git archive --remote`.
+    #[strum(serialize = "git-upload-archive")]
     UploadArchive,
 
     /// `git-receive-pack`: push.
+    #[strum(serialize = "git-receive-pack")]
     ReceivePack,
 }
 
 impl GitService {
-    /// Every service, for lookups by name.
-    const ALL: [Self; 3] = [Self::UploadPack, Self::UploadArchive, Self::ReceivePack];
-
-    /// The program name git runs on the server side.
-    pub fn program(self) -> &'static str {
-        match self {
-            Self::UploadPack => "git-upload-pack",
-            Self::UploadArchive => "git-upload-archive",
-            Self::ReceivePack => "git-receive-pack",
-        }
-    }
-
     /// Whether the service changes the repository.
     pub fn writes(self) -> bool {
         self == Self::ReceivePack
@@ -70,10 +61,7 @@ impl std::str::FromStr for Command {
         } else {
             (program.to_owned(), arg)
         };
-        let service = GitService::ALL
-            .into_iter()
-            .find(|service| service.program() == program)
-            .ok_or(CommandError::NotGit)?;
+        let service: GitService = program.parse().map_err(|_| CommandError::NotGit)?;
         let arg = arg.trim();
         let path = arg
             .strip_prefix('\'')

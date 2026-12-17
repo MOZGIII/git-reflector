@@ -137,7 +137,8 @@ enum ServiceCommand {
 }
 
 /// What a checked request does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, strum::Display)]
+#[strum(serialize_all = "lowercase")]
 enum Operation {
     /// Fetch or clone.
     Read,
@@ -746,10 +747,6 @@ fn check(
         };
         Ok::<_, Denial>((repo, index, rule))
     })();
-    let operation = match operation {
-        Operation::Read => "read",
-        Operation::Write => "write",
-    };
     match decision {
         Ok((repo, index, rule)) => {
             println!("ALLOW {identity} {operation} {repo}");

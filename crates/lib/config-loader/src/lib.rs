@@ -17,7 +17,8 @@ pub const FILE_NAMES: [&str; 5] = [
 ];
 
 /// A configuration file format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+#[strum(serialize_all = "UPPERCASE")]
 pub enum Format {
     /// JSON with comments and trailing commas: `.json` or `.jsonc`. Plain JSON is JSONC too.
     Jsonc,
@@ -43,16 +44,6 @@ pub enum ParseError {
     /// It isn't YAML of the configuration's shape.
     #[error(transparent)]
     Yaml(Box<serde_saphyr::Error>),
-}
-
-impl std::fmt::Display for Format {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Jsonc => "JSONC",
-            Self::Toml => "TOML",
-            Self::Yaml => "YAML",
-        })
-    }
 }
 
 impl Format {
