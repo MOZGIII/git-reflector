@@ -187,6 +187,14 @@ mod tests {
         assert_eq!(u.address.host.connect_name(), "2001:db8::1");
         assert_eq!(u.address.port.get(), 2222);
         assert_eq!(url("git@[::1]:x").address.host.as_str(), "[::1]");
+        assert_eq!(
+            "GitHub.com".parse::<crate::Host>().unwrap().as_str(),
+            "github.com"
+        );
+        assert!("[::1]".parse::<crate::Host>().is_ok());
+        for bad in ["", "a..b", "-a", "a/b", "[nope]", "a:22"] {
+            assert!(bad.parse::<crate::Host>().is_err(), "{bad}");
+        }
     }
 
     #[test]

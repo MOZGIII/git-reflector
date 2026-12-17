@@ -7,7 +7,9 @@ mod pattern;
 mod prefix;
 mod url;
 
-pub use self::address::{Address, DEFAULT_PORT, Host, ParseAddressError, Root, User};
+pub use self::address::{
+    Address, DEFAULT_PORT, Host, ParseAddressError, ParseHostError, Root, User,
+};
 pub use self::pattern::{
     MatchOptions, ParsePatternError, PathPattern, Pattern, RootMatching, SegmentGlob,
 };

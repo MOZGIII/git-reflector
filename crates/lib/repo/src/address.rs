@@ -67,6 +67,19 @@ impl Host {
     }
 }
 
+/// A string that is neither a DNS name nor an IP address.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid host {0:?}")]
+pub struct ParseHostError(pub String);
+
+impl std::str::FromStr for Host {
+    type Err = ParseHostError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s).ok_or_else(|| ParseHostError(s.to_owned()))
+    }
+}
+
 impl std::fmt::Display for Host {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
