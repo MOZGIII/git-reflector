@@ -103,17 +103,15 @@ pub async fn run(
         let (logged_in, login) = tokio::sync::oneshot::channel();
         let connection = Connection {
             config_path: config_path.clone(),
-            peer: Some(peer),
+            peer,
             config: None,
-            identity: None,
             channels: std::collections::HashMap::new(),
             git_protocol: std::collections::HashMap::new(),
             shutdown: shutdown.clone(),
             relays: relays.clone(),
             audit: audit.clone(),
             identity_slots: identity_slots.clone(),
-            identity_slot: None,
-            logged_in: Some(logged_in),
+            login: Login::Pending(logged_in),
         };
         let deadline = tokio::time::Instant::now() + limits.login_timeout.get();
         let config = std::sync::Arc::clone(&config);
@@ -164,14 +162,14 @@ async fn serve(
         // Dropping the half-set-up session closes the stream.
         () = disconnect.cancelled() => return,
         () = tokio::time::sleep_until(deadline) => {
-            tracing::info!(?peer, "the SSH handshake timed out");
+            tracing::info!(%peer, "the SSH handshake timed out");
             return;
         }
     };
     let mut session = match started {
         Ok(session) => session,
         Err(error) => {
-            tracing::debug!(?peer, "setting up a session: {error}");
+            tracing::debug!(%peer, "setting up a session: {error}");
             return;
         }
     };
@@ -196,7 +194,7 @@ async fn serve(
             Err((&mut session).await)
         }
         () = tokio::time::sleep_until(deadline) => {
-            tracing::info!(?peer, "the login timed out");
+            tracing::info!(%peer, "the login timed out");
             end("the login timed out").await;
             Err((&mut session).await)
         }
@@ -214,7 +212,7 @@ async fn serve(
         },
     };
     if let Err(error) = result {
-        tracing::debug!(?peer, "session ended with an error: {error}");
+        tracing::debug!(%peer, "session ended with an error: {error}");
     }
 }
 
@@ -224,13 +222,10 @@ struct Connection {
     config_path: std::path::PathBuf,
 
     /// The client's address.
-    peer: Option<std::net::SocketAddr>,
+    peer: std::net::SocketAddr,
 
-    /// The configuration as read for this connection's login, used for all its requests.
+    /// The configuration as read for this connection's first login attempt.
     config: Option<std::sync::Arc<git_reflector_config::Config>>,
-
-    /// The identity the client logged in as.
-    identity: Option<git_reflector_policy::IdentityName>,
 
     /// Session channels opened but not yet given a command.
     channels: std::collections::HashMap<russh::ChannelId, russh::Channel<russh::server::Msg>>,
@@ -250,11 +245,27 @@ struct Connection {
     /// The server's count of connections per identity.
     identity_slots: IdentitySlots,
 
-    /// This connection's place in its identity's count, once it has logged in.
-    identity_slot: Option<IdentitySlot>,
+    /// Whether the client has logged in.
+    login: Login,
+}
 
-    /// Told once the client has logged in.
-    logged_in: Option<tokio::sync::oneshot::Sender<()>>,
+/// Whether a client has logged in.
+enum Login {
+    /// Not yet; the sender is told when it does.
+    Pending(tokio::sync::oneshot::Sender<()>),
+
+    /// It has.
+    LoggedIn {
+        /// The identity it logged in as.
+        identity: git_reflector_policy::IdentityName,
+
+        /// Its place in the identity's count of connections, held for as long as the connection
+        /// lasts: dropping it gives the place back.
+        _slot: IdentitySlot,
+
+        /// The configuration it logged in under, used for all its requests.
+        config: std::sync::Arc<git_reflector_config::Config>,
+    },
 }
 
 impl Connection {
@@ -315,28 +326,32 @@ impl russh::server::Handler for Connection {
         user: &str,
         key: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<russh::server::Auth, Self::Error> {
-        match self.identify(key.public_key) {
-            Some(identity) => {
+        let identity = self.identify(key.public_key);
+        match (identity, self.config.clone()) {
+            (Some(identity), Some(config)) => {
                 let Some(slot) = self.identity_slots.take(&identity) else {
                     tracing::info!(
-                        peer = ?self.peer,
+                        peer = %self.peer,
                         %identity,
                         "refused: the identity has as many connections open as it may"
                     );
                     return Ok(russh::server::Auth::reject());
                 };
-                tracing::debug!(peer = ?self.peer, %identity, "logged in");
-                self.identity = Some(identity);
-                self.identity_slot = Some(slot);
-                if let Some(logged_in) = self.logged_in.take() {
+                tracing::debug!(peer = %self.peer, %identity, "logged in");
+                let logged_in = Login::LoggedIn {
+                    identity,
+                    _slot: slot,
+                    config,
+                };
+                if let Login::Pending(notify) = std::mem::replace(&mut self.login, logged_in) {
                     // The session's task waits for this; if it's gone, so is the session.
-                    let _ = logged_in.send(());
+                    let _ = notify.send(());
                 }
                 Ok(russh::server::Auth::Accept)
             }
-            None => {
+            _ => {
                 let fingerprint = key.public_key.fingerprint(russh::keys::HashAlg::Sha256);
-                tracing::info!(peer = ?self.peer, user, %fingerprint, "unknown key refused");
+                tracing::info!(peer = %self.peer, user, %fingerprint, "unknown key refused");
                 Ok(russh::server::Auth::reject())
             }
         }
@@ -402,7 +417,10 @@ impl russh::server::Handler for Connection {
         session: &mut russh::server::Session,
     ) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
-        let identity = self.identity.clone();
+        let identity = match &self.login {
+            Login::LoggedIn { identity, .. } => Some(identity.clone()),
+            Login::Pending(_) => None,
+        };
         if let Some(channel) = self.channels.remove(&channel) {
             tokio::spawn(async move {
                 let who = identity.map_or_else(String::new, |i| format!(" {i}"));
@@ -424,16 +442,20 @@ impl russh::server::Handler for Connection {
             return session.channel_failure(channel);
         };
         session.channel_success(channel)?;
-        let (Some(config), Some(identity)) = (self.config.clone(), self.identity.clone()) else {
+        let Login::LoggedIn {
+            identity, config, ..
+        } = &self.login
+        else {
             return Ok(());
         };
+        let (identity, config) = (identity.clone(), std::sync::Arc::clone(config));
         let command = String::from_utf8_lossy(data).into_owned();
         let request = relay::Request {
             client,
             config,
             entry: git_reflector_audit::Entry::new(
                 std::time::SystemTime::now(),
-                self.peer.map(|peer| peer.to_string()),
+                self.peer.to_string(),
                 identity.to_string(),
                 command.clone(),
             ),

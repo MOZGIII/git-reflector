@@ -139,7 +139,7 @@ mod tests {
     fn entry(command: &str) -> git_reflector_audit::Entry {
         git_reflector_audit::Entry::new(
             std::time::UNIX_EPOCH,
-            None,
+            "127.0.0.1:5000".to_owned(),
             "alice".to_owned(),
             command.to_owned(),
         )

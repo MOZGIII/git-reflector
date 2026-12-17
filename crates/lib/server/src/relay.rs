@@ -90,8 +90,7 @@ pub async fn handle(request: Request) {
 
 /// Marks `entry` as refused for `reason`.
 fn refuse(entry: &mut git_reflector_audit::Entry, reason: String) {
-    entry.decision = git_reflector_audit::Decision::Deny;
-    entry.reason = Some(reason);
+    entry.outcome = git_reflector_audit::Outcome::Deny { reason };
     entry.exit_status = Some(1);
 }
 
@@ -135,8 +134,11 @@ fn decide(
         let grant = config.policy.authorize_read(identity, &repo)?;
         (grant.index, &grant.rule.upstream_credential, None)
     };
-    entry.repository_rule = Some(index);
-    entry.upstream_credential = Some(credential.name.to_string());
+    entry.rule = Some(git_reflector_audit::AppliedRule {
+        repository_rule: index,
+        upstream_credential: credential.name.to_string(),
+        upstream_credential_index: None,
+    });
     Ok(Plan {
         service: command.service,
         repo,
@@ -205,8 +207,10 @@ async fn relay(
             return;
         }
     };
-    entry.upstream_credential_index = Some(upstream.credential_index);
-    entry.decision = git_reflector_audit::Decision::Allow;
+    if let Some(rule) = &mut entry.rule {
+        rule.upstream_credential_index = Some(upstream.credential_index);
+    }
+    entry.outcome = git_reflector_audit::Outcome::Allow;
 
     let (mut up_rx, up_tx) = channel.split();
     let (mut client_rx, client_tx) = client.split();
@@ -307,9 +311,11 @@ async fn relay(
         .lock()
         .map(|mut refs| std::mem::take(&mut *refs))
         .unwrap_or_default();
-    let status = status.unwrap_or(match entry.decision {
-        git_reflector_audit::Decision::Allow => 0,
-        git_reflector_audit::Decision::Deny | git_reflector_audit::Decision::Error => 1,
+    let status = status.unwrap_or(match entry.outcome {
+        git_reflector_audit::Outcome::Allow => 0,
+        git_reflector_audit::Outcome::Pending
+        | git_reflector_audit::Outcome::Deny { .. }
+        | git_reflector_audit::Outcome::Error { .. } => 1,
     });
     entry.exit_status = Some(status);
     // The client may have gone; the record below is what matters then.
@@ -327,7 +333,6 @@ async fn relay(
 
 /// Marks `entry` as failed for `reason`.
 fn fail(entry: &mut git_reflector_audit::Entry, reason: String) {
-    entry.decision = git_reflector_audit::Decision::Error;
-    entry.reason = Some(reason);
+    entry.outcome = git_reflector_audit::Outcome::Error { reason };
     entry.exit_status = Some(1);
 }

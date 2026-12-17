@@ -553,13 +553,13 @@ fn parse_access(
         .ok_or_else(|| AccessError::UnknownCredential(raw.upstream_credential.clone()))?;
     let url = raw.url.parse().map_err(AccessError::Pattern)?;
     let permission = match raw.allow {
-        file::Allow::Ro => {
+        file::Permission::Ro => {
             if raw.push_refs.is_some() || raw.allow_delete.is_some() {
                 return Err(AccessError::PushRulesNeedWrite);
             }
             git_reflector_policy::Permission::Read
         }
-        file::Allow::Rw => {
+        file::Permission::Rw => {
             let refs = match raw.push_refs {
                 None => git_reflector_policy::RefFilter::Any,
                 Some(globs) => git_reflector_policy::RefFilter::Matching(

@@ -77,14 +77,26 @@ fn parse(text: &str) -> crate::Config {
     try_parse(text).unwrap()
 }
 
-/// Parses `text` as TOML and checks it, with either step's error as text.
-fn try_parse(text: &str) -> Result<crate::Config, String> {
-    let file = toml::from_str(text).map_err(|e: toml::de::Error| e.to_string())?;
+/// Why test text didn't make a configuration.
+#[derive(Debug, thiserror::Error)]
+enum TryParseError {
+    /// It isn't TOML of the configuration's shape.
+    #[error(transparent)]
+    Toml(#[from] toml::de::Error),
+
+    /// The configuration is invalid.
+    #[error(transparent)]
+    Check(#[from] crate::CheckError),
+}
+
+/// Parses `text` as TOML and checks it.
+fn try_parse(text: &str) -> Result<crate::Config, TryParseError> {
+    let file = toml::from_str(text)?;
     let paths = crate::Paths {
         dir: base(),
         home: Some(std::path::Path::new("/home/user")),
     };
-    crate::Config::check(file, paths).map_err(|e| e.to_string())
+    Ok(crate::Config::check(file, paths)?)
 }
 
 /// Parses `s`, which the test expects to be valid.

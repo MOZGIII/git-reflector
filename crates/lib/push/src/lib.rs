@@ -15,17 +15,36 @@ const MAX_COMMAND_BYTES: usize = 4 << 20;
 /// the upstream.
 #[derive(Debug, Default)]
 pub struct Inspector {
-    /// Bytes held back: the command list so far.
-    held: Vec<u8>,
-
-    /// How far into `held` the commands are read.
-    read: usize,
-
-    /// Whether the command list is complete and allowed, so everything passes from now on.
-    passed: bool,
+    /// Where the inspection stands.
+    state: State,
 
     /// The refs the push updates, as far as the commands are read.
     refs: Vec<String>,
+}
+
+/// Where an inspection stands.
+#[derive(Debug)]
+enum State {
+    /// The command list isn't complete yet.
+    Reading {
+        /// Bytes held back: the command list so far.
+        held: Vec<u8>,
+
+        /// How far into `held` the commands are read.
+        read: usize,
+    },
+
+    /// The command list is complete and allowed, so everything passes from now on.
+    Passing,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self::Reading {
+            held: Vec::new(),
+            read: 0,
+        }
+    }
 }
 
 /// Why a push is refused.
@@ -65,15 +84,15 @@ impl Inspector {
         data: &[u8],
         rules: &git_reflector_policy::PushRules,
     ) -> Result<Vec<u8>, InspectError> {
-        if self.passed {
+        let State::Reading { held, read } = &mut self.state else {
             return Ok(data.to_vec());
-        }
-        self.held.extend_from_slice(data);
-        if self.held.len() > MAX_COMMAND_BYTES {
+        };
+        held.extend_from_slice(data);
+        if held.len() > MAX_COMMAND_BYTES {
             return Err(InspectError::TooLarge);
         }
         loop {
-            let rest = &self.held[self.read..];
+            let rest = &held[*read..];
             let Some(header) = rest.get(..4) else {
                 return Ok(Vec::new());
             };
@@ -84,8 +103,9 @@ impl Inspector {
                 .ok_or(InspectError::Header)?;
             match len {
                 0 => {
-                    self.passed = true;
-                    return Ok(std::mem::take(&mut self.held));
+                    let held = std::mem::take(held);
+                    self.state = State::Passing;
+                    return Ok(held);
                 }
                 1..=3 => return Err(InspectError::SpecialPacket),
                 _ => {}
@@ -96,7 +116,7 @@ impl Inspector {
             let line = payload.split(|&b| b == 0).next().unwrap_or_default();
             let line = line.strip_suffix(b"\n").unwrap_or(line);
             let line = std::str::from_utf8(line).map_err(|_| InspectError::Command)?;
-            self.read += len;
+            *read += len;
             if line.starts_with("shallow ") {
                 continue;
             }
@@ -112,7 +132,10 @@ impl Inspector {
     /// The bytes still held back when the client stops sending: a command list it never
     /// finished, which the upstream may as well see and reject.
     pub fn finish(self) -> Vec<u8> {
-        if self.passed { Vec::new() } else { self.held }
+        match self.state {
+            State::Reading { held, .. } => held,
+            State::Passing => Vec::new(),
+        }
     }
 
     /// The refs the push updates, as far as its commands are read.

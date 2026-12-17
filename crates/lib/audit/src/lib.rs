@@ -7,8 +7,7 @@ pub struct Entry {
     pub ts: u64,
 
     /// The client's address.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub peer: Option<String>,
+    pub peer: String,
 
     /// The identity the client authenticated as.
     pub identity: String,
@@ -24,24 +23,13 @@ pub struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
 
-    /// The index, among the configuration's `repositories`, of the access rule that decided.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub repository_rule: Option<usize>,
+    /// The access rule that decided, if one did.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<AppliedRule>,
 
-    /// The name of the upstream credential the rule names.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub upstream_credential: Option<String>,
-
-    /// The index, in that credential chain, of the credential that logged in upstream.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub upstream_credential_index: Option<usize>,
-
-    /// The outcome.
-    pub decision: Decision,
-
-    /// Why the request was denied or failed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
+    /// The outcome, and why for a request that didn't go through.
+    #[serde(flatten)]
+    pub outcome: Outcome,
 
     /// The refs a push updated, or tried to.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -52,29 +40,49 @@ pub struct Entry {
     pub exit_status: Option<u32>,
 }
 
-/// The outcome of a request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Decision {
+/// The access rule that decided a request.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct AppliedRule {
+    /// The rule's index among the configuration's `repositories`.
+    pub repository_rule: usize,
+
+    /// The name of the upstream credential chain the rule names.
+    pub upstream_credential: String,
+
+    /// The index, in that chain, of the credential that logged in upstream, once one has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_credential_index: Option<usize>,
+}
+
+/// The outcome of a request, written as its `decision` and, unless it went through, a
+/// `reason`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "decision", rename_all = "lowercase")]
+pub enum Outcome {
+    /// Not decided yet. An entry recorded like this is for a request the reflector didn't
+    /// finish handling.
+    Pending,
+
     /// The policy allowed it, and it went upstream.
     Allow,
 
     /// The policy refused it.
-    Deny,
+    Deny {
+        /// Why.
+        reason: String,
+    },
 
     /// The policy allowed it, but it failed on the way: the upstream was unreachable, refused
     /// the login, or similar.
-    Error,
+    Error {
+        /// What failed.
+        reason: String,
+    },
 }
 
 impl Entry {
     /// An entry for `command` from `identity`, stamped `at`, to fill in as the request goes on.
-    pub fn new(
-        at: std::time::SystemTime,
-        peer: Option<String>,
-        identity: String,
-        command: String,
-    ) -> Self {
+    pub fn new(at: std::time::SystemTime, peer: String, identity: String, command: String) -> Self {
         let ts = at
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -85,11 +93,8 @@ impl Entry {
             command,
             service: None,
             url: None,
-            repository_rule: None,
-            upstream_credential: None,
-            upstream_credential_index: None,
-            decision: Decision::Error,
-            reason: None,
+            rule: None,
+            outcome: Outcome::Pending,
             refs: Vec::new(),
             exit_status: None,
         }
@@ -108,17 +113,20 @@ mod tests {
     fn line_format() {
         let mut entry = super::Entry::new(
             std::time::UNIX_EPOCH + std::time::Duration::from_secs(1),
-            Some("127.0.0.1:5000".to_owned()),
+            "127.0.0.1:5000".to_owned(),
             "alice".to_owned(),
             "git-receive-pack '/github/a/b.git'".to_owned(),
         );
         entry.service = Some("git-receive-pack".to_owned());
         entry.url = Some("git@github.com:a/b".to_owned());
-        entry.repository_rule = Some(0);
-        entry.upstream_credential = Some("me".to_owned());
-        entry.upstream_credential_index = Some(1);
-        entry.decision = super::Decision::Deny;
-        entry.reason = Some("pushing to refs/heads/main is not allowed".to_owned());
+        entry.rule = Some(super::AppliedRule {
+            repository_rule: 0,
+            upstream_credential: "me".to_owned(),
+            upstream_credential_index: Some(1),
+        });
+        entry.outcome = super::Outcome::Deny {
+            reason: "pushing to refs/heads/main is not allowed".to_owned(),
+        };
         entry.refs = vec!["refs/heads/main".to_owned()];
         entry.exit_status = Some(1);
         assert_eq!(
@@ -131,13 +139,13 @@ mod tests {
     fn leaves_out_empty_fields() {
         let entry = super::Entry::new(
             std::time::UNIX_EPOCH + std::time::Duration::from_secs(1),
-            None,
+            "127.0.0.1:5000".to_owned(),
             "alice".to_owned(),
             "ls".to_owned(),
         );
         assert_eq!(
             entry.to_line(),
-            r#"{"ts":1,"identity":"alice","command":"ls","decision":"error"}"#
+            r#"{"ts":1,"peer":"127.0.0.1:5000","identity":"alice","command":"ls","decision":"pending"}"#
         );
     }
 }

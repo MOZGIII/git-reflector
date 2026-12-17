@@ -148,7 +148,7 @@ pub struct Repository {
     pub url: String,
 
     /// Read-only or read-write.
-    pub allow: Allow,
+    pub allow: Permission,
 
     /// The name of the upstream credential list.
     pub upstream_credential: String,
@@ -163,7 +163,7 @@ pub struct Repository {
 /// What an access rule allows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Allow {
+pub enum Permission {
     /// Fetching only.
     Ro,
 
