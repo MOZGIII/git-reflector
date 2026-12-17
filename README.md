@@ -1,0 +1,136 @@
+# git-reflector
+
+An SSH gateway that gives **identities** (VMs, coding agents, CI jobs, …) git access to exactly the
+repositories you allow. Upstream it uses **credentials only the host holds**: keys in your SSH agent,
+or key files. Identity keys are never added to GitHub or GitLab; they work only against the reflector.
+
+```
+identity (VM)                       git-reflector (host)                          upstream
+─────────────                       ────────────────────                          ────────
+git clone ssh://git@gw:2222/github/myorg/backend
+  └─ own key ──────────────────────▶ 1. key → identity            [identities]
+                                     2. path → upstream repo      [[mounts]]
+                                     3. identity × repo → allowed? which credential?   [[access]]
+                                     4. on push: check refs (push_refs, allow_delete)
+                                     5. connect with credential ──▶ git@github.com:myorg/backend
+                                        (agent key / key file)      host key checked per [[hosts]]
+```
+
+- **Unmodified tooling.** To a client the reflector is an ordinary git-over-SSH host: `git`, shell
+  aliases, libgit2- and Go-based clients, SSH built into agent apps. Nothing is installed or patched on
+  the identity side; its remotes point at the reflector.
+- **One self-contained binary**, with its own SSH server and client: no dependency on the system
+  `sshd` or `ssh`, or on `~/.ssh/config`.
+- **Host credentials stay on the host.** The SSH agent (`SSH_AUTH_SOCK`; on Windows the OpenSSH agent
+  pipe or Pageant) only signs the upstream login, and is never exposed to identities.
+- **Policy:** read-only or read-write per repository, ref patterns a push may change, no ref
+  deletion unless allowed. The first matching rule wins, and nothing is allowed unless a rule allows
+  it. A push with one refused ref update is refused whole.
+- **Upstream hosts are configured, not built in.** Each `[[hosts]]` entry pins a host's SSH keys and
+  says how it treats paths. The starter config has entries for github.com, gitlab.com and
+  bitbucket.org; other hosts can use a `known_hosts` file.
+- **Live config.** The config is read again for each connection, so keys, mounts and rules change
+  without a restart.
+- **Audit log.** One JSON line per request: identity, repository, rule, credential, decision, refs
+  pushed, exit status.
+
+## Quick start
+
+```bash
+git-reflector init                  # writes a starter config and generates the reflector's host key
+git-reflector agent-keys            # fingerprints of the keys in your SSH agent
+$EDITOR ~/.config/git-reflector/config.toml   # add identities, credentials, mounts and access rules
+git-reflector validate
+git-reflector check vm-claude /github/myorg/backend write --ref refs/heads/main
+git-reflector serve                 # or just `git-reflector`
+```
+
+The config lives in the OS config directory (`~/.config/git-reflector/` on Linux,
+`~/Library/Application Support/git-reflector/` on macOS, `%APPDATA%\git-reflector\` on Windows).
+`-c FILE` or `GIT_REFLECTOR_CONFIG` points elsewhere.
+
+```toml
+listen = "10.0.2.2:2222"
+audit_log = "audit.jsonl"
+
+[identities]
+vm-claude = ["ssh-ed25519 AAAA… vm-claude"]
+ci-runner = ["ssh-ed25519 AAAA… ci"]
+
+[upstream_credentials]
+me         = { agent = "SHA256:…" }                 # one key from the SSH agent
+any-agent  = { agent = "*" }                        # any key in the agent
+lib-deploy = { key_file = "~/.ssh/deploy_their_lib" }
+
+[[hosts]]
+host = "github.com"
+case = "insensitive"      # paths match regardless of case
+root = "equivalent"       # `host:path` and `host:/path` are the same repository
+keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"]
+
+[[mounts]]
+path = "/github/*"
+repo = "git@github.com:*"
+
+[[access]]
+identities = ["vm-claude"]
+repo = "git@github.com:myorg/backend"
+allow = "rw"
+push_refs = ["refs/heads/agent/*"]
+upstream_credential = "me"
+
+[[access]]
+identities = ["vm-claude", "ci-runner"]
+repo = "git@github.com:someone/their-lib"
+allow = "ro"
+upstream_credential = "lib-deploy"
+```
+
+Repository patterns: `*` and `?` match within one path segment, and a final `**` matches any depth
+(for GitLab subgroups). `push_refs` globs match across `/`.
+
+Paths match exactly, case and root included, unless a `[[hosts]]` entry says otherwise. Set
+`case = "insensitive"` for every host that ignores case: with exact matching, a client that spells a
+path in another case slips past the rules written for that path and may hit a broader one.
+
+A host with `keys` must present one of them, and `known_hosts` doesn't count for it. A host without
+keys is checked against the `known_hosts` file, if one is configured, and refused otherwise.
+
+## On each identity (VM)
+
+1. Give it its own key pair, and put the public key under `[identities]`.
+2. Trust the reflector: `git-reflector host-key "[10.0.2.2]:2222" >> ~/.ssh/known_hosts` (run it on
+   the host, then copy the line over).
+3. Use remotes that point at the reflector: `ssh://git@10.0.2.2:2222/github/myorg/backend.git`.
+
+## Layout
+
+| Crate | Role |
+|---|---|
+| `crates/bin/git-reflector` | The command line: `serve`, `init`, `validate`, `check`, `host-key`, `agent-keys`. |
+| `crates/lib/repo` | Repository URLs (`user@host:path`, `ssh://…`), URL prefixes, patterns, globs. |
+| `crates/lib/policy` | Identities, mounts, access rules, push rules. |
+| `crates/lib/config` | The TOML file: parsing, checks, warnings, the starter config. |
+| `crates/lib/push` | Push inspection: holds a push back until every ref update is allowed. |
+| `crates/lib/upstream` | The SSH client to upstreams: host key checks, agent and key-file logins. |
+| `crates/lib/server` | The SSH server for identities, and the relay to the upstream. |
+| `crates/lib/audit` | Audit log entries. |
+
+## Test
+
+`cargo test` runs the unit tests. `test/e2e.sh [binary]` runs the whole path: stock `git` and `ssh` →
+reflector → an OpenSSH upstream, logged in through a real `ssh-agent`. It covers clone, fetch,
+protocol v0 and v2, shallow clones, pushes, ref rules, deletions, key-file credentials, a wrong agent
+key, known_hosts and pinned host keys, case-sensitive paths, no shell, exec, forwarding or sftp, path
+and quote injection, live config reload and the audit log. It needs root and adds a user `up`, so
+`test/e2e-in-docker.sh [binary]` runs it in a throwaway Debian container.
+
+## Scope and limits
+
+- SSH only; HTTPS remotes are out of scope for now.
+- Force-push protection is left to the upstream (branch protection). The reflector never sees the
+  object graph.
+- Signed pushes (`git push --signed`) are refused on repositories with ref rules.
+- Upstream host certificates aren't supported, only plain host keys.
+- If the agent asks for confirmation on every use (1Password, `ssh-add -c`, hardware keys), every
+  fetch and push through the reflector prompts.
