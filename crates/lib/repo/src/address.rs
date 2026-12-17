@@ -1,0 +1,202 @@
+//! The part of a repository URL that names the SSH endpoint: user, host, port, and where the
+//! path starts from.
+
+/// The port SSH uses when a URL names none.
+pub const DEFAULT_PORT: std::num::NonZeroU16 = std::num::NonZeroU16::new(22).unwrap();
+
+/// A user name to log in as on an upstream host.
+///
+/// Letters, digits, `.`, `_` and `-`, not starting with `-`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct User(String);
+
+impl User {
+    /// Checks `s` and wraps it.
+    fn parse(s: &str) -> Option<Self> {
+        let first = s.chars().next()?;
+        let valid = first != '-'
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        valid.then(|| Self(s.to_owned()))
+    }
+
+    /// The user name.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for User {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// An upstream host: a DNS name, an IPv4 address, or an IPv6 address in brackets.
+///
+/// Kept in lower case.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Host(String);
+
+impl Host {
+    /// Checks `s` and wraps it in lower case.
+    fn parse(s: &str) -> Option<Self> {
+        let valid = match s.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            Some(inner) => inner.parse::<std::net::Ipv6Addr>().is_ok(),
+            None => s.split('.').all(|label| {
+                label.chars().next().is_some_and(|c| c != '-')
+                    && label
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            }),
+        };
+        valid.then(|| Self(s.to_ascii_lowercase()))
+    }
+
+    /// The host as it appears in a URL, IPv6 brackets included.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The host name or address to connect to, without IPv6 brackets.
+    pub fn connect_name(&self) -> &str {
+        self.0
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or(&self.0)
+    }
+}
+
+impl std::fmt::Display for Host {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Where a repository path starts from on the upstream host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Root {
+    /// The upstream user's login directory: `host:path`, `host:~/path` or
+    /// `ssh://host/~/path`.
+    Home,
+
+    /// The root of the upstream file system: `host:/path` or `ssh://host/path`.
+    Absolute,
+}
+
+/// Why a string isn't a repository URL or pattern.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ParseAddressError {
+    /// The user part, up to `@`, is missing.
+    #[error("expected user@host:path or ssh://user@host[:port]/path")]
+    Syntax,
+
+    /// The user name has characters a user name can't have.
+    #[error("invalid user name {0:?}")]
+    User(String),
+
+    /// The host is neither a DNS name nor an IP address.
+    #[error("invalid host {0:?}")]
+    Host(String),
+
+    /// The port isn't a number from 1 to 65535.
+    #[error("invalid port {0:?}")]
+    Port(String),
+}
+
+/// A URL split into its address and the path that follows it.
+#[derive(Debug)]
+pub struct Parts<'a> {
+    /// The user to log in as.
+    pub user: User,
+
+    /// The host to connect to.
+    pub host: Host,
+
+    /// The port to connect to.
+    pub port: std::num::NonZeroU16,
+
+    /// Where `path` starts from.
+    pub root: Root,
+
+    /// The rest of the URL, with the `/` or `~/` that gave `root` taken off.
+    pub path: &'a str,
+}
+
+/// Splits a URL in either git remote form into its address and its path.
+pub fn split(s: &str) -> Result<Parts<'_>, ParseAddressError> {
+    let (user, host, port, root, path) = if let Some(rest) = s.strip_prefix("ssh://") {
+        let (authority, path) = rest.split_once('/').ok_or(ParseAddressError::Syntax)?;
+        let (user, host_port) = authority.split_once('@').ok_or(ParseAddressError::Syntax)?;
+        let (host, port) = split_host(host_port);
+        let port = match port {
+            "" => DEFAULT_PORT,
+            port => port
+                .strip_prefix(':')
+                .and_then(|p| p.parse().ok())
+                .ok_or_else(|| ParseAddressError::Port(port.to_owned()))?,
+        };
+        let (root, path) = match path.strip_prefix("~/") {
+            Some(path) => (Root::Home, path),
+            None => (Root::Absolute, path),
+        };
+        (user, host, port, root, path)
+    } else {
+        let (user, rest) = s.split_once('@').ok_or(ParseAddressError::Syntax)?;
+        let (host, rest) = split_host(rest);
+        let path = rest.strip_prefix(':').ok_or(ParseAddressError::Syntax)?;
+        let (root, path) = match path.strip_prefix('/') {
+            Some(path) => (Root::Absolute, path),
+            None => (Root::Home, path.strip_prefix("~/").unwrap_or(path)),
+        };
+        (user, host, DEFAULT_PORT, root, path)
+    };
+    let user = User::parse(user).ok_or_else(|| ParseAddressError::User(user.to_owned()))?;
+    let host = Host::parse(host).ok_or_else(|| ParseAddressError::Host(host.to_owned()))?;
+    Ok(Parts {
+        user,
+        host,
+        port,
+        root,
+        path,
+    })
+}
+
+/// Splits `s` after its host: a bracketed IPv6 address, or everything up to the first `:`.
+fn split_host(s: &str) -> (&str, &str) {
+    let end = if s.starts_with('[') {
+        s.find(']').map_or(s.len(), |i| i + 1)
+    } else {
+        s.find(':').unwrap_or(s.len())
+    };
+    s.split_at(end)
+}
+
+/// Writes the address part of a URL, up to where the path starts, in the shortest git remote
+/// form that keeps `port` and `root`.
+pub fn fmt_prefix(
+    f: &mut std::fmt::Formatter<'_>,
+    user: &User,
+    host: &Host,
+    port: std::num::NonZeroU16,
+    root: Root,
+) -> std::fmt::Result {
+    match (port == DEFAULT_PORT, root) {
+        (true, Root::Home) => write!(f, "{user}@{host}:"),
+        (true, Root::Absolute) => write!(f, "{user}@{host}:/"),
+        (false, Root::Home) => write!(f, "ssh://{user}@{host}:{port}/~/"),
+        (false, Root::Absolute) => write!(f, "ssh://{user}@{host}:{port}/"),
+    }
+}
+
+/// Whether `seg` is a safe path segment: it starts with a letter, a digit or `_`, and has only
+/// letters, digits, `.`, `_` and `-`.
+///
+/// That rules out `.`, `..`, hidden names, and anything an upstream could read as an option.
+pub fn valid_segment(seg: &str) -> bool {
+    let mut chars = seg.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}

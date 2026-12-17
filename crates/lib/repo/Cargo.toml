@@ -1,0 +1,12 @@
+[package]
+name = "git-reflector-repo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+mitsein = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
