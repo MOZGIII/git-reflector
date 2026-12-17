@@ -5,6 +5,18 @@ edition = "2024"
 publish = false
 
 [dependencies]
+git-reflector-config = { workspace = true }
+git-reflector-policy = { workspace = true }
+git-reflector-server = { workspace = true }
+git-reflector-upstream = { workspace = true }
+
+clap = { workspace = true, features = ["derive", "env"] }
+rand = { workspace = true, features = ["thread_rng"] }
+ssh-key = { workspace = true, features = ["ed25519", "rand_core", "sha2"] }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "signal", "macros"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 
 [lints]
 workspace = true
