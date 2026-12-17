@@ -9,6 +9,7 @@ git-reflector-repo = { path = "crates/lib/repo" }
 dirs = "7"
 mitsein = "0.10"
 serde = "1"
+serde_json = "1"
 ssh-key = { version = "0.7", default-features = false, features = ["ecdsa", "std"] }
 thiserror = "2"
 toml = "1"
