@@ -89,7 +89,7 @@ impl Connection {
     /// The configuration for this connection, read now if it hasn't been yet.
     fn config(&mut self) -> Option<std::sync::Arc<git_reflector_config::Config>> {
         if self.config.is_none() {
-            match git_reflector_config::Config::load(&self.config_path) {
+            match git_reflector_config_loader::load(&self.config_path) {
                 Ok(config) => self.config = Some(std::sync::Arc::new(config)),
                 Err(error) => tracing::error!("refusing a connection: {error}"),
             }

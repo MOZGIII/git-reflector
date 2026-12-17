@@ -85,7 +85,7 @@ enum CliError {
 
     /// The configuration couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] Box<git_reflector_config::LoadError>),
+    Config(#[from] git_reflector_config_loader::LoadError),
 
     /// A file couldn't be read or written.
     #[error("{}: {error}", path.display())]
@@ -160,7 +160,7 @@ fn main() -> std::process::ExitCode {
 fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
     let config_path = match cli.config {
         Some(path) => path,
-        None => git_reflector_config::default_path().ok_or(CliError::NoConfigPath)?,
+        None => git_reflector_config_loader::default_path().ok_or(CliError::NoConfigPath)?,
     };
     match cli.command.unwrap_or(Subcommand::Serve { listen: None }) {
         Subcommand::Serve { listen } => serve(config_path, listen),
@@ -188,7 +188,7 @@ fn serve(
     config_path: std::path::PathBuf,
     listen: Option<std::net::SocketAddr>,
 ) -> Result<std::process::ExitCode, CliError> {
-    let config = git_reflector_config::Config::load(&config_path).map_err(Box::new)?;
+    let config = git_reflector_config_loader::load(&config_path)?;
     for warning in config.warnings() {
         tracing::warn!("{warning}");
     }
@@ -221,10 +221,10 @@ fn init(config_path: &std::path::Path) -> Result<std::process::ExitCode, CliErro
         if let Some(dir) = config_path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
-        std::fs::write(config_path, git_reflector_config::STARTER).map_err(io)?;
+        std::fs::write(config_path, git_reflector_config_loader::STARTER).map_err(io)?;
         println!("wrote a starter config: {}", config_path.display());
     }
-    let config = git_reflector_config::Config::load(config_path).map_err(Box::new)?;
+    let config = git_reflector_config_loader::load(config_path)?;
     let key = load_or_create_host_key(&config.host_key)?;
     println!(
         "host key: {} ({})",
@@ -236,7 +236,7 @@ fn init(config_path: &std::path::Path) -> Result<std::process::ExitCode, CliErro
 
 /// The `validate` command.
 fn validate(config_path: &std::path::Path) -> Result<std::process::ExitCode, CliError> {
-    let config = git_reflector_config::Config::load(config_path).map_err(Box::new)?;
+    let config = git_reflector_config_loader::load(config_path)?;
     println!(
         "ok: {} identities, {} upstream credentials, {} hosts, {} rewrites, {} repository rules",
         config.identities.len(),
@@ -259,7 +259,7 @@ fn check(
     operation: Operation,
     refname: Option<&str>,
 ) -> Result<std::process::ExitCode, CliError> {
-    let config = git_reflector_config::Config::load(config_path).map_err(Box::new)?;
+    let config = git_reflector_config_loader::load(config_path)?;
     let identity: git_reflector_policy::IdentityName = identity.parse()?;
     if !config.identities.contains(&identity) {
         return Err(CliError::UnknownIdentity(identity));
@@ -324,7 +324,7 @@ fn check(
 
 /// The `host-key` command.
 fn host_key(config_path: &std::path::Path, name: &str) -> Result<std::process::ExitCode, CliError> {
-    let config = git_reflector_config::Config::load(config_path).map_err(Box::new)?;
+    let config = git_reflector_config_loader::load(config_path)?;
     let key = load_or_create_host_key(&config.host_key)?;
     let public = key
         .public_key()
@@ -342,7 +342,7 @@ fn host_key(config_path: &std::path::Path, name: &str) -> Result<std::process::E
 /// The `agent-keys` command.
 fn agent_keys(config_path: &std::path::Path) -> Result<std::process::ExitCode, CliError> {
     // The configuration may name the agent; without one, the default agent will do.
-    let agent = git_reflector_config::Config::load(config_path)
+    let agent = git_reflector_config_loader::load(config_path)
         .ok()
         .and_then(|config| config.agent);
     let runtime = tokio::runtime::Runtime::new().map_err(CliError::Runtime)?;

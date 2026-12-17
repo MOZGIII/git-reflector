@@ -103,7 +103,7 @@ pub enum CredentialError {
 
 /// Checks a credential entry, resolving a key file path against `base`.
 pub fn parse(
-    raw: crate::raw::RawCredential,
+    raw: crate::file::Credential,
     base: &std::path::Path,
 ) -> Result<Credential, CredentialError> {
     match (raw.agent, raw.key_file) {

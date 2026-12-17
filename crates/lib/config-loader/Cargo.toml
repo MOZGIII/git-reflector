@@ -1,0 +1,15 @@
+[package]
+name = "git-reflector-config-loader"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+git-reflector-config = { workspace = true }
+
+dirs = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
+
+[lints]
+workspace = true

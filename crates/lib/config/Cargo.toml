@@ -13,6 +13,8 @@ mitsein = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 ssh-key = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
 toml = { workspace = true }
 
 [lints]

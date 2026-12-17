@@ -1,9 +1,10 @@
-//! The configuration file as written, before any checks beyond its TOML shape.
+//! The configuration as written: what a configuration file holds, in whatever format, before
+//! [`crate::Config::check`] checks it.
 
 /// The whole file.
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RawConfig {
+pub struct Config {
     /// The address the SSH server listens on.
     #[serde(default = "default_listen")]
     pub listen: std::net::SocketAddr,
@@ -27,19 +28,19 @@ pub struct RawConfig {
 
     /// Named lists of upstream credentials, each tried in order.
     #[serde(default)]
-    pub upstream_credentials: std::collections::BTreeMap<String, Vec<RawCredential>>,
+    pub upstream_credentials: std::collections::BTreeMap<String, Vec<Credential>>,
 
     /// Upstream hosts, by host name or address as repository URLs spell it.
     #[serde(default)]
-    pub hosts: std::collections::BTreeMap<String, RawHost>,
+    pub hosts: std::collections::BTreeMap<String, Host>,
 
     /// Rewrites from request paths to upstream URLs, in order.
     #[serde(default)]
-    pub rewrites: Vec<RawRewrite>,
+    pub rewrites: Vec<Rewrite>,
 
     /// Repositories and who may use them how: access rules, in order.
     #[serde(default)]
-    pub repositories: Vec<RawRepository>,
+    pub repositories: Vec<Repository>,
 }
 
 /// The `listen` address when the file names none.
@@ -53,9 +54,9 @@ fn default_host_key() -> String {
 }
 
 /// An upstream credential: `agent`, or `key_file` with an optional `passphrase_env`.
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RawCredential {
+pub struct Credential {
     /// `*` for any key in the agent, or the `SHA256:` fingerprint of one key.
     pub agent: Option<String>,
 
@@ -67,16 +68,16 @@ pub struct RawCredential {
 }
 
 /// What the reflector knows about one upstream host.
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RawHost {
+pub struct Host {
     /// Whether the host treats repository paths case-insensitively.
     #[serde(default)]
-    pub case: RawCase,
+    pub case: Case,
 
     /// Whether `host:path` and `host:/path` are different repositories there.
     #[serde(default)]
-    pub leading_slash: RawLeadingSlash,
+    pub leading_slash: LeadingSlash,
 
     /// The host's SSH host keys, in OpenSSH form.
     #[serde(default)]
@@ -84,9 +85,9 @@ pub struct RawHost {
 }
 
 /// How a host treats the case of repository paths.
-#[derive(Debug, Default, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum RawCase {
+pub enum Case {
     /// Case matters.
     #[default]
     Sensitive,
@@ -96,9 +97,9 @@ pub enum RawCase {
 }
 
 /// Whether a leading `/` changes which repository a path names on a host.
-#[derive(Debug, Default, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum RawLeadingSlash {
+pub enum LeadingSlash {
     /// It does: `host:path` and `host:/path` are different repositories.
     #[default]
     Significant,
@@ -108,9 +109,9 @@ pub enum RawLeadingSlash {
 }
 
 /// A rewrite from request paths to upstream URLs.
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RawRewrite {
+pub struct Rewrite {
     /// The request path: `/name`, `/prefix/*`, or `/*`.
     pub path: String,
 
@@ -119,9 +120,9 @@ pub struct RawRewrite {
 }
 
 /// An entry of `repositories`: an access rule.
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RawRepository {
+pub struct Repository {
     /// The identities the rule is for.
     pub identities: Vec<String>,
 
@@ -129,7 +130,7 @@ pub struct RawRepository {
     pub url: String,
 
     /// Read-only or read-write.
-    pub allow: RawAllow,
+    pub allow: Allow,
 
     /// The name of the upstream credential list.
     pub upstream_credential: String,
@@ -142,9 +143,9 @@ pub struct RawRepository {
 }
 
 /// What an access rule allows.
-#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum RawAllow {
+pub enum Allow {
     /// Fetching only.
     Ro,
 

@@ -1,15 +1,14 @@
-//! The reflector's configuration file: reading it, checking it, and turning it into a policy.
+//! The reflector's configuration: the data model a configuration file holds, and the checks
+//! that turn it into a policy. Reading files, in whichever format, is
+//! `git-reflector-config-loader`'s job.
 
 mod credential;
-mod raw;
+pub mod file;
 
 pub use self::credential::{
     AgentKey, Credential, CredentialChain, CredentialError, CredentialName, KeyFile,
     ParseCredentialNameError,
 };
-
-/// A configuration to start from.
-pub const STARTER: &str = include_str!("starter.toml");
 
 /// A checked configuration.
 #[derive(Debug)]
@@ -53,37 +52,9 @@ pub enum AgentLocation {
     Pageant,
 }
 
-/// Why the configuration file couldn't be loaded.
-#[derive(Debug, thiserror::Error)]
-pub enum LoadError {
-    /// The file couldn't be read.
-    #[error("reading {}: {error}", path.display())]
-    Read {
-        /// The file.
-        path: std::path::PathBuf,
-
-        /// Why.
-        error: std::io::Error,
-    },
-
-    /// The file is invalid.
-    #[error("{}: {error}", path.display())]
-    Parse {
-        /// The file.
-        path: std::path::PathBuf,
-
-        /// What is wrong with it.
-        error: ParseError,
-    },
-}
-
 /// What is wrong with a configuration.
 #[derive(Debug, thiserror::Error)]
-pub enum ParseError {
-    /// It isn't TOML of the expected shape.
-    #[error(transparent)]
-    Toml(#[from] toml::de::Error),
-
+pub enum CheckError {
     /// An identity has an invalid name.
     #[error("identities: {0}")]
     IdentityName(#[from] git_reflector_policy::ParseIdentityNameError),
@@ -261,12 +232,6 @@ pub enum Warning {
     },
 }
 
-/// Where the configuration file is unless told otherwise: `git-reflector/config.toml` in the
-/// platform's configuration directory.
-pub fn default_path() -> Option<std::path::PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("git-reflector").join("config.toml"))
-}
-
 /// Expands a leading `~/` to the home directory, and resolves a relative path against `base`.
 fn resolve_path(base: &std::path::Path, path: &str) -> std::path::PathBuf {
     let expanded = match (path.strip_prefix("~/"), dirs::home_dir()) {
@@ -277,37 +242,21 @@ fn resolve_path(base: &std::path::Path, path: &str) -> std::path::PathBuf {
 }
 
 impl Config {
-    /// Reads and checks the configuration file at `path`. Relative paths in it are relative to
-    /// its directory.
-    pub fn load(path: &std::path::Path) -> Result<Self, LoadError> {
-        let text = std::fs::read_to_string(path).map_err(|error| LoadError::Read {
-            path: path.to_owned(),
-            error,
-        })?;
-        let base = path.parent().unwrap_or_else(|| std::path::Path::new(""));
-        Self::parse(&text, base).map_err(|error| LoadError::Parse {
-            path: path.to_owned(),
-            error,
-        })
-    }
-
-    /// Checks a configuration. Relative paths in it are relative to `base`.
-    pub fn parse(text: &str, base: &std::path::Path) -> Result<Self, ParseError> {
-        let raw: raw::RawConfig = toml::from_str(text)?;
-
+    /// Checks a configuration as written. Relative paths in it are relative to `base`.
+    pub fn check(raw: file::Config, base: &std::path::Path) -> Result<Self, CheckError> {
         let mut identities = std::collections::BTreeSet::new();
         let mut keys = std::collections::HashMap::new();
         for (name, lines) in raw.identities {
             let identity: git_reflector_policy::IdentityName = name.parse()?;
             for line in lines {
                 let key = ssh_key::PublicKey::from_openssh(line.trim()).map_err(|error| {
-                    ParseError::Key {
+                    CheckError::Key {
                         identity: identity.clone(),
                         error,
                     }
                 })?;
                 if let Some(first) = keys.insert(key.key_data().clone(), identity.clone()) {
-                    return Err(ParseError::DuplicateKey {
+                    return Err(CheckError::DuplicateKey {
                         first,
                         second: identity,
                     });
@@ -323,7 +272,7 @@ impl Config {
                 .into_iter()
                 .enumerate()
                 .map(|(index, raw)| {
-                    credential::parse(raw, base).map_err(|error| ParseError::Credential {
+                    credential::parse(raw, base).map_err(|error| CheckError::Credential {
                         name: name.clone(),
                         index,
                         error,
@@ -331,7 +280,7 @@ impl Config {
                 })
                 .collect::<Result<Vec<_>, _>>()?
                 .try_into()
-                .map_err(|_| ParseError::EmptyCredentials(name.clone()))?;
+                .map_err(|_| CheckError::EmptyCredentials(name.clone()))?;
             let chain = std::sync::Arc::new(CredentialChain {
                 name: name.clone(),
                 credentials: chain,
@@ -343,13 +292,13 @@ impl Config {
         let mut host_keys = std::collections::HashMap::new();
         for (name, raw) in raw.hosts {
             let (host, options, keys) =
-                parse_host(&name, raw).map_err(|error| ParseError::Host {
+                parse_host(&name, raw).map_err(|error| CheckError::Host {
                     host: name.clone(),
                     error,
                 })?;
             if hosts.insert(host.clone(), options).is_some() {
                 let error = HostError::Duplicate(host);
-                return Err(ParseError::Host { host: name, error });
+                return Err(CheckError::Host { host: name, error });
             }
             if !keys.is_empty() {
                 host_keys.insert(host, keys);
@@ -361,7 +310,7 @@ impl Config {
             .into_iter()
             .enumerate()
             .map(|(index, raw)| {
-                parse_rewrite(raw).map_err(|error| ParseError::Rewrite { index, error })
+                parse_rewrite(raw).map_err(|error| CheckError::Rewrite { index, error })
             })
             .collect::<Result<_, _>>()?;
 
@@ -371,7 +320,7 @@ impl Config {
             .enumerate()
             .map(|(index, raw)| {
                 parse_access(raw, &identities, &credentials)
-                    .map_err(|error| ParseError::Access { index, error })
+                    .map_err(|error| CheckError::Access { index, error })
             })
             .collect::<Result<_, _>>()?;
 
@@ -437,7 +386,7 @@ impl Config {
 /// Checks the entry for the host `name`.
 fn parse_host(
     name: &str,
-    raw: raw::RawHost,
+    raw: file::Host,
 ) -> Result<
     (
         git_reflector_repo::Host,
@@ -449,12 +398,12 @@ fn parse_host(
     let host = name.parse()?;
     let options = git_reflector_repo::MatchOptions {
         case: match raw.case {
-            raw::RawCase::Sensitive => git_reflector_repo::glob::Case::Sensitive,
-            raw::RawCase::Insensitive => git_reflector_repo::glob::Case::Insensitive,
+            file::Case::Sensitive => git_reflector_repo::glob::Case::Sensitive,
+            file::Case::Insensitive => git_reflector_repo::glob::Case::Insensitive,
         },
         leading_slash: match raw.leading_slash {
-            raw::RawLeadingSlash::Significant => git_reflector_repo::LeadingSlash::Significant,
-            raw::RawLeadingSlash::Ignored => git_reflector_repo::LeadingSlash::Ignored,
+            file::LeadingSlash::Significant => git_reflector_repo::LeadingSlash::Significant,
+            file::LeadingSlash::Ignored => git_reflector_repo::LeadingSlash::Ignored,
         },
     };
     let keys = raw
@@ -470,7 +419,7 @@ fn parse_host(
 }
 
 /// Checks a rewrite.
-fn parse_rewrite(raw: raw::RawRewrite) -> Result<git_reflector_policy::Rewrite, RewriteError> {
+fn parse_rewrite(raw: file::Rewrite) -> Result<git_reflector_policy::Rewrite, RewriteError> {
     let path = raw.path.strip_prefix('/').unwrap_or(&raw.path);
     let wildcard = if path == "*" {
         Some(None)
@@ -501,7 +450,7 @@ fn parse_rewrite(raw: raw::RawRewrite) -> Result<git_reflector_policy::Rewrite, 
 
 /// Checks an access rule against the identities and credentials the configuration defines.
 fn parse_access(
-    raw: raw::RawRepository,
+    raw: file::Repository,
     identities: &std::collections::BTreeSet<git_reflector_policy::IdentityName>,
     credentials: &std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
 ) -> Result<git_reflector_policy::AccessRule<std::sync::Arc<CredentialChain>>, AccessError> {
@@ -526,13 +475,13 @@ fn parse_access(
         .ok_or_else(|| AccessError::UnknownCredential(raw.upstream_credential.clone()))?;
     let url = raw.url.parse().map_err(AccessError::Pattern)?;
     let permission = match raw.allow {
-        raw::RawAllow::Ro => {
+        file::Allow::Ro => {
             if raw.push_refs.is_some() || raw.allow_delete.is_some() {
                 return Err(AccessError::PushRulesNeedWrite);
             }
             git_reflector_policy::Permission::Read
         }
-        raw::RawAllow::Rw => {
+        file::Allow::Rw => {
             let refs = match raw.push_refs {
                 None => git_reflector_policy::RefFilter::Any,
                 Some(globs) => git_reflector_policy::RefFilter::Matching(

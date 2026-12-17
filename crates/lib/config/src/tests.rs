@@ -71,7 +71,13 @@ upstream_credential = "dep"
 
 /// Parses `text`, which the test expects to be valid.
 fn parse(text: &str) -> crate::Config {
-    crate::Config::parse(text, base()).unwrap()
+    try_parse(text).unwrap()
+}
+
+/// Parses `text` as TOML and checks it, with either step's error as text.
+fn try_parse(text: &str) -> Result<crate::Config, String> {
+    let file = toml::from_str(text).map_err(|e: toml::de::Error| e.to_string())?;
+    crate::Config::check(file, base()).map_err(|e| e.to_string())
 }
 
 /// Parses `s`, which the test expects to be valid.
@@ -154,15 +160,6 @@ fn warnings() {
 }
 
 #[test]
-fn starter_config() {
-    let c = parse(crate::STARTER);
-    assert_eq!(c.warnings(), []);
-    assert_eq!(c.host_keys.len(), 3);
-    assert_eq!(c.policy.hosts.len(), 3);
-    assert_eq!(c.policy.rewrites.len(), 2);
-}
-
-#[test]
 fn home_paths() {
     let c = parse("known_hosts = \"~/.ssh/known_hosts\"");
     if let Some(home) = dirs::home_dir() {
@@ -179,7 +176,7 @@ fn rejects_bad_configs() {
              upstream_credential = \"c\"\n{extra}"
         )
     };
-    assert!(crate::Config::parse(&rule("allow = \"ro\""), base()).is_ok());
+    assert!(try_parse(&rule("allow = \"ro\"")).is_ok());
     let bad = [
         // Shape.
         "default_credential = \"x\"".to_owned(),
@@ -219,33 +216,32 @@ fn rejects_bad_configs() {
         rule("allow = \"ro\"").replace("git@h.example:x/y", "git@h.example:x/**/y"),
     ];
     for text in bad {
-        assert!(crate::Config::parse(&text, base()).is_err(), "{text}");
+        assert!(try_parse(&text).is_err(), "{text}");
     }
 }
 
 #[test]
 fn credential_errors_name_the_entry() {
     let text = "[upstream_credentials]\nx = [{ agent = \"*\" }, { agent = \"nope\" }]";
-    let error = crate::Config::parse(text, base()).unwrap_err();
+    let error = try_parse(text).unwrap_err();
     assert_eq!(
         error.to_string(),
         "upstream_credentials.x[1]: `agent` must be \"*\" or a \"SHA256:...\" fingerprint, not \"nope\""
     );
-    let error = crate::Config::parse("[upstream_credentials]\nx = []", base()).unwrap_err();
+    let error = try_parse("[upstream_credentials]\nx = []").unwrap_err();
     assert_eq!(error.to_string(), "upstream_credentials.x is empty");
 }
 
 #[test]
 fn host_errors_name_the_entry() {
-    let error =
-        crate::Config::parse("[hosts.\"git.example\"]\nkeys = [\"nope\"]", base()).unwrap_err();
+    let error = try_parse("[hosts.\"git.example\"]\nkeys = [\"nope\"]").unwrap_err();
     assert!(
         error
             .to_string()
             .starts_with("hosts.\"git.example\": invalid host key: "),
         "{error}"
     );
-    let error = crate::Config::parse("[hosts.h]\n[hosts.H]", base()).unwrap_err();
+    let error = try_parse("[hosts.h]\n[hosts.H]").unwrap_err();
     assert_eq!(
         error.to_string(),
         "hosts.\"h\": h has another entry, spelled in another case"
@@ -256,7 +252,7 @@ fn host_errors_name_the_entry() {
 fn error_messages_name_the_entry() {
     let text = "[[rewrites]]\npath = \"/a\"\nurl = \"git@h:x\"\n\
                 [[rewrites]]\npath = \"/g/*\"\nurl = \"git@github.com:org\"";
-    let error = crate::Config::parse(text, base()).unwrap_err();
+    let error = try_parse(text).unwrap_err();
     assert_eq!(
         error.to_string(),
         "rewrites[1]: path ends in `*`, so url must too, as in `git@github.com:*`"

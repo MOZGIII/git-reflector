@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-git-reflector-config = { workspace = true }
+git-reflector-config-loader = { workspace = true }
 git-reflector-policy = { workspace = true }
 git-reflector-server = { workspace = true }
 git-reflector-upstream = { workspace = true }

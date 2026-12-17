@@ -748,7 +748,7 @@ name = "git-reflector"
 version = "0.1.0"
 dependencies = [
  "clap",
- "git-reflector-config",
+ "git-reflector-config-loader",
  "git-reflector-policy",
  "git-reflector-server",
  "git-reflector-upstream",
@@ -778,6 +778,16 @@ dependencies = [
  "mitsein",
  "serde",
  "ssh-key",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "git-reflector-config-loader"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "git-reflector-config",
  "thiserror",
  "toml",
 ]
@@ -814,6 +824,7 @@ version = "0.1.0"
 dependencies = [
  "git-reflector-audit",
  "git-reflector-config",
+ "git-reflector-config-loader",
  "git-reflector-policy",
  "git-reflector-push",
  "git-reflector-repo",
