@@ -37,7 +37,7 @@ idle = [{{ agent = "*" }}]
 [[hosts]]
 host = "GitHub.com"
 case = "insensitive"
-root = "equivalent"
+leading_slash = "ignored"
 
 [[hosts]]
 host = "git.example"

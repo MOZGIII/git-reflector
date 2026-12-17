@@ -77,9 +77,9 @@ pub struct RawHost {
     #[serde(default)]
     pub case: RawCase,
 
-    /// Whether `host:path` and `host:/path` are the same repository there.
+    /// Whether `host:path` and `host:/path` are different repositories there.
     #[serde(default)]
-    pub root: RawRoot,
+    pub leading_slash: RawLeadingSlash,
 
     /// The host's SSH host keys, in OpenSSH form.
     #[serde(default)]
@@ -98,16 +98,16 @@ pub enum RawCase {
     Insensitive,
 }
 
-/// Whether a host tells home-relative paths from absolute ones.
+/// Whether a leading `/` changes which repository a path names on a host.
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum RawRoot {
-    /// They are different repositories.
+pub enum RawLeadingSlash {
+    /// It does: `host:path` and `host:/path` are different repositories.
     #[default]
-    Distinct,
+    Significant,
 
-    /// They are the same repository.
-    Equivalent,
+    /// It doesn't: they are the same repository.
+    Ignored,
 }
 
 /// A mount.

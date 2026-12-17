@@ -169,7 +169,7 @@ mod tests {
                 url("git@github.com:x").address.host,
                 git_reflector_repo::MatchOptions {
                     case: git_reflector_repo::glob::Case::Insensitive,
-                    root: git_reflector_repo::RootMatching::Equivalent,
+                    leading_slash: git_reflector_repo::LeadingSlash::Ignored,
                 },
             )]
             .into(),

@@ -448,9 +448,9 @@ fn parse_host(
             raw::RawCase::Sensitive => git_reflector_repo::glob::Case::Sensitive,
             raw::RawCase::Insensitive => git_reflector_repo::glob::Case::Insensitive,
         },
-        root: match raw.root {
-            raw::RawRoot::Distinct => git_reflector_repo::RootMatching::Distinct,
-            raw::RawRoot::Equivalent => git_reflector_repo::RootMatching::Equivalent,
+        leading_slash: match raw.leading_slash {
+            raw::RawLeadingSlash::Significant => git_reflector_repo::LeadingSlash::Significant,
+            raw::RawLeadingSlash::Ignored => git_reflector_repo::LeadingSlash::Ignored,
         },
     };
     let keys = raw

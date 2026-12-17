@@ -66,7 +66,7 @@ me-or-file = [{ agent = "SHA256:…" }, { key_file = "~/.ssh/id_ed25519" }]   # 
 [[hosts]]
 host = "github.com"
 case = "insensitive"      # paths match regardless of case
-root = "equivalent"       # `host:path` and `host:/path` are the same repository
+leading_slash = "ignored" # `host:path` and `host:/path` are the same repository
 keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"]
 
 [[mounts]]
@@ -94,7 +94,7 @@ works. Hosts limit the attempts per connection (GitHub gives up after about six 
 Repository patterns: `*` and `?` match within one path segment, and a final `**` matches any depth
 (for GitLab subgroups). `push_refs` globs match across `/`.
 
-Paths match exactly, case and root included, unless a `[[hosts]]` entry says otherwise. Set
+Paths match exactly, case and leading `/` included, unless a `[[hosts]]` entry says otherwise. Set
 `case = "insensitive"` for every host that ignores case: with exact matching, a client that spells a
 path in another case slips past the rules written for that path and may hit a broader one.
 

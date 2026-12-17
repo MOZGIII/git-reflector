@@ -6,7 +6,8 @@
 /// further segments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pattern {
-    /// The address the URL must have. Its root counts only if [`MatchOptions::root`] says so.
+    /// The address the URL must have. Its root counts only if [`MatchOptions::leading_slash`]
+    /// says so.
     pub address: crate::Address,
 
     /// What the URL's path must look like.
@@ -23,20 +24,23 @@ pub struct MatchOptions {
     /// Whether paths match regardless of case.
     pub case: crate::glob::Case,
 
-    /// Whether the root a path starts from matters.
-    pub root: RootMatching,
+    /// Whether a leading `/` changes which repository a path names.
+    pub leading_slash: LeadingSlash,
 }
 
-/// Whether a path relative to the login directory and the same path under `/` are one
-/// repository.
+/// Whether a leading `/` changes which repository a path names: whether `host:path` (relative
+/// to the login directory, also spelled `host:~/path` or `ssh://host/~/path`) and `host:/path`
+/// (absolute, also spelled `ssh://host/path`) are different repositories.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum RootMatching {
-    /// They are different repositories, as on a plain git server.
+pub enum LeadingSlash {
+    /// The slash makes the path absolute, so the two are different repositories, as on a
+    /// plain git server.
     #[default]
-    Distinct,
+    Significant,
 
-    /// They are the same repository, as on most forges.
-    Equivalent,
+    /// The slash makes no difference, as on most forges: `git@github.com:org/repo` and
+    /// `ssh://git@github.com/org/repo` are the same repository.
+    Ignored,
 }
 
 /// A pattern over repository paths.
@@ -125,9 +129,9 @@ impl Pattern {
     /// Whether `url` matches this pattern on a host that treats paths as `options` say.
     pub fn matches(&self, url: &crate::Url, options: MatchOptions) -> bool {
         let (ours, theirs) = (&self.address, &url.address);
-        let root_fits = match options.root {
-            RootMatching::Distinct => ours.root == theirs.root,
-            RootMatching::Equivalent => true,
+        let root_fits = match options.leading_slash {
+            LeadingSlash::Significant => ours.root == theirs.root,
+            LeadingSlash::Ignored => true,
         };
         if ours.user != theirs.user
             || ours.host != theirs.host
@@ -237,7 +241,7 @@ mod tests {
         assert!(!p.matches(&absolute, any_case));
 
         let any_root = crate::MatchOptions {
-            root: crate::RootMatching::Equivalent,
+            leading_slash: crate::LeadingSlash::Ignored,
             ..Default::default()
         };
         assert!(p.matches(&absolute, any_root));

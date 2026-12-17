@@ -11,7 +11,7 @@ pub use self::address::{
     Address, DEFAULT_PORT, Host, ParseAddressError, ParseHostError, Root, User,
 };
 pub use self::pattern::{
-    MatchOptions, ParsePatternError, PathPattern, Pattern, RootMatching, SegmentGlob,
+    LeadingSlash, MatchOptions, ParsePatternError, PathPattern, Pattern, SegmentGlob,
 };
 pub use self::prefix::{ParseUrlPrefixError, UrlPrefix};
 pub use self::url::{ParsePathError, ParseUrlError, Path, Url};
