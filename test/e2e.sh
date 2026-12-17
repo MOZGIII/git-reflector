@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# End-to-end test: stock git + OpenSSH clients -> git-reflector -> an OpenSSH "upstream"
+# (sshd on 127.0.0.1:2201, user "up" with git-shell), authenticated through a real ssh-agent.
+# Needs root, openssh-server and git; adds a user "up", so run it in a throwaway container or VM.
+#   usage: test/e2e.sh [path/to/git-reflector]
+# test/e2e-in-docker.sh runs it in a throwaway Debian container.
+set -euo pipefail
+unset GIT_CONFIG_COUNT   # ignore URL rewrites some environments inject
+
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+BIN=${1:-$HERE/target/debug/git-reflector}
+W=$(mktemp -d /tmp/git-reflector-e2e.XXXX); chmod 755 "$W"
+PASS=0; FAIL=0
+ok()  { echo "  ok   $*"; PASS=$((PASS+1)); }
+bad() { echo "  FAIL $*"; FAIL=$((FAIL+1)); }
+expect_ok()   { local d=$1; shift; if out=$("$@" 2>&1); then ok "$d"; else bad "$d"; sed 's/^/       /' <<<"$out"; fi; }
+expect_deny() { local d=$1 pat=$2; shift 2; if out=$("$@" 2>&1); then bad "$d (unexpectedly succeeded)"; elif grep -q -- "$pat" <<<"$out"; then ok "$d"; else bad "$d (wrong error)"; sed 's/^/       /' <<<"$out"; fi; }
+
+PIDS=()
+cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done; [ -f "$W/up.pid" ] && kill "$(cat "$W/up.pid")" 2>/dev/null; true; }
+trap cleanup EXIT
+
+# ---------------------------------------------------------------- fake upstream
+mkdir -p /run/sshd
+id up >/dev/null 2>&1 || useradd -m -s /usr/bin/git-shell up
+passwd -d up >/dev/null
+ssh-keygen -q -t ed25519 -N '' -f "$W/up_hostkey"
+ssh-keygen -q -t ed25519 -N '' -f "$W/host_key_in_agent" -C "host-key-in-agent"
+ssh-keygen -q -t ed25519 -N '' -f "$W/other_agent_key"   -C "other-agent-key"
+ssh-keygen -q -t ed25519 -N '' -f "$W/deploy"            -C "deploy-key"
+install -d -o up -m 700 /home/up/.ssh
+{ cat "$W/host_key_in_agent.pub"; echo "restrict $(cat "$W/deploy.pub")"; } > /home/up/.ssh/authorized_keys
+chown up /home/up/.ssh/authorized_keys
+
+rm -rf /srv/git; seed=$W/seed
+git init -q -b main "$seed"; git -C "$seed" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init
+for r in myorg/backend myorg/docs otherorg/secret; do
+  git init -q --bare -b main "/srv/git/$r.git"
+  git -C "$seed" -c push.negotiate=false push -q "/srv/git/$r.git" main
+done
+chown -R up /srv/git
+cat > "$W/up_sshd" <<EOF
+Port 2201
+ListenAddress 127.0.0.1
+HostKey $W/up_hostkey
+PidFile $W/up.pid
+AllowUsers up
+PasswordAuthentication no
+AcceptEnv GIT_PROTOCOL
+LogLevel ERROR
+EOF
+/usr/sbin/sshd -f "$W/up_sshd"
+
+# ---------------------------------------------------------------- the host's ssh-agent
+eval "$(ssh-agent -s -a "$W/agent.sock")" >/dev/null; PIDS+=("$SSH_AGENT_PID")
+ssh-add -q "$W/other_agent_key" "$W/host_key_in_agent"
+FP=$(ssh-keygen -lf "$W/host_key_in_agent.pub" | awk '{print $2}')
+FP_OTHER=$(ssh-keygen -lf "$W/other_agent_key.pub" | awk '{print $2}')
+
+# ---------------------------------------------------------------- reflector
+for n in vm1 vm2 rogue; do ssh-keygen -q -t ed25519 -N '' -f "$W/$n" -C "$n"; done
+mkdir -p "$W/reflector"
+echo "[127.0.0.1]:2201 $(cut -d' ' -f1,2 "$W/up_hostkey.pub")" > "$W/reflector/known_hosts"
+cat > "$W/reflector/config.toml" <<EOF
+listen = "127.0.0.1:2222"
+audit_log = "audit.jsonl"
+known_hosts = "known_hosts"
+agent = "$W/agent.sock"
+
+[identities]
+vm1 = ["$(cat "$W/vm1.pub")"]
+vm2 = ["$(cat "$W/vm2.pub")"]
+
+[upstream_credentials]
+host-agent  = { agent = "$FP" }
+wrong-agent = { agent = "$FP_OTHER" }
+any-agent   = { agent = "*" }
+deploy      = { key_file = "$W/deploy" }
+
+[[mounts]]
+path = "/up/*"
+repo = "ssh://up@127.0.0.1:2201/srv/git/*"
+
+[[mounts]]
+path = "/backend"
+repo = "ssh://up@127.0.0.1:2201/srv/git/myorg/backend.git"
+
+[[mounts]]
+path = "/github/*"
+repo = "git@github.com:*"
+
+[[access]]
+identities = ["vm1"]
+repo = "ssh://up@127.0.0.1:2201/srv/git/myorg/backend"
+allow = "rw"
+push_refs = ["refs/heads/agent/*"]
+upstream_credential = "host-agent"
+
+[[access]]
+identities = ["vm1"]
+repo = "ssh://up@127.0.0.1:2201/srv/git/myorg/*"
+allow = "ro"
+upstream_credential = "any-agent"
+
+[[access]]
+identities = ["vm2"]
+repo = "ssh://up@127.0.0.1:2201/srv/git/myorg/docs"
+allow = "rw"
+allow_delete = true
+upstream_credential = "deploy"
+
+[[access]]
+identities = ["vm2"]
+repo = "ssh://up@127.0.0.1:2201/srv/git/otherorg/secret"
+allow = "ro"
+upstream_credential = "wrong-agent"
+
+[[access]]
+identities = ["vm2"]
+repo = "git@github.com:torvalds/linux"
+allow = "ro"
+upstream_credential = "host-agent"
+EOF
+"$BIN" -c "$W/reflector/config.toml" validate
+env -u SSH_AUTH_SOCK "$BIN" -c "$W/reflector/config.toml" serve > "$W/reflector.log" 2>&1 & PIDS+=("$!")
+for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/2222) 2>/dev/null && break; sleep 0.1; done
+"$BIN" -c "$W/reflector/config.toml" host-key "[127.0.0.1]:2222" > "$W/vm_known_hosts"
+
+# ---------------------------------------------------------------- the "VM" side: stock git + ssh
+GW=ssh://git@127.0.0.1:2222
+vm() { local n=$1; shift
+  HOME=$W/home-$n SSH_AUTH_SOCK= GIT_SSH_COMMAND="ssh -i $W/$n -o IdentitiesOnly=yes -o UserKnownHostsFile=$W/vm_known_hosts -o BatchMode=yes" \
+  git -c user.name=agent -c user.email=agent@vm -c commit.gpgsign=false -c init.defaultBranch=main "$@"; }
+vssh() { local n=$1; shift; ssh -i "$W/$n" -o IdentitiesOnly=yes -o UserKnownHostsFile="$W/vm_known_hosts" -o BatchMode=yes -p 2222 git@127.0.0.1 "$@"; }
+mkdir -p "$W"/home-{vm1,vm2,rogue}
+
+echo "== read"
+expect_ok   "vm1 clones (agent key by fingerprint)"            vm vm1 clone -q $GW/up/myorg/backend.git "$W/c1"
+expect_ok   "vm1 clones with protocol v2 (any agent key)"      vm vm1 -c protocol.version=2 clone -q $GW/up/myorg/docs "$W/c2"
+expect_ok   "vm1 clones with protocol v0"                      vm vm1 -c protocol.version=0 clone -q $GW/up/myorg/docs "$W/c2b"
+expect_ok   "vm1 fetches through a single-repo mount"          vm vm1 ls-remote $GW/backend
+expect_ok   "vm1 shallow clone"                                vm vm1 clone -q --depth 1 $GW/up/myorg/backend "$W/c1s"
+expect_deny "vm1 cannot read a repo without access"   "no access rule allows vm1"  vm vm1 ls-remote $GW/up/otherorg/secret
+expect_deny "vm2 cannot read vm1's repo"              "no access rule allows vm2"  vm vm2 ls-remote $GW/up/myorg/backend
+expect_deny "paths are case-sensitive on a plain host" "no access rule allows vm1"  vm vm1 ls-remote $GW/up/MyOrg/backend
+expect_deny "unmounted path is refused"               "not a known repository path" vm vm1 ls-remote $GW/elsewhere/a/b
+expect_deny "unknown key is refused by SSH"           "Permission denied"          vm rogue ls-remote $GW/up/myorg/backend
+expect_deny "wrong agent key is rejected upstream"    "rejected the SSH agent key" vm vm2 ls-remote $GW/up/otherorg/secret
+echo "[127.0.0.1]:2201 $(cut -d' ' -f1,2 "$W/vm1.pub")" > "$W/reflector/known_hosts"   # wrong key for the upstream
+expect_deny "untrusted upstream host key is refused"  "host key"                   vm vm1 ls-remote $GW/backend
+echo "[127.0.0.1]:2201 $(cut -d' ' -f1,2 "$W/up_hostkey.pub")" > "$W/reflector/known_hosts"
+cp "$W/reflector/config.toml" "$W/reflector/config.toml.orig"
+# A key pinned under [[hosts]] decides on its own: known_hosts no longer counts for the host.
+pin() { cp "$W/reflector/config.toml.orig" "$W/reflector/config.toml"
+  printf '\n[[hosts]]\nhost = "127.0.0.1"\nkeys = ["%s"]\n' "$(cut -d' ' -f1,2 "$1")" >> "$W/reflector/config.toml"; }
+pin "$W/up_hostkey.pub"
+expect_ok   "a pinned upstream host key is trusted"            vm vm1 ls-remote $GW/backend
+pin "$W/vm1.pub"
+expect_deny "a host key other than the pinned one is refused" "not one pinned"     vm vm1 ls-remote $GW/backend
+cp "$W/reflector/config.toml.orig" "$W/reflector/config.toml"
+
+echo "== write"
+vm vm1 -C "$W/c1" commit -q --allow-empty -m "agent work"
+expect_ok   "vm1 pushes to refs/heads/agent/x"                 vm vm1 -C "$W/c1" push -q origin HEAD:refs/heads/agent/x
+if git -c safe.directory="*" -C /srv/git/myorg/backend.git rev-parse -q --verify refs/heads/agent/x >/dev/null; then ok "push landed upstream"; else bad "push did not land upstream"; fi
+expect_deny "vm1 cannot push to main"            "refs/heads/main is not allowed"  vm vm1 -C "$W/c1" push origin HEAD:main
+expect_deny "vm1 cannot delete a ref"            "deleting refs/heads/agent/x"     vm vm1 -C "$W/c1" push origin :agent/x
+expect_deny "mixed push is refused as a whole"   "refs/heads/main is not allowed"  vm vm1 -C "$W/c1" push origin HEAD:agent/y HEAD:main
+if git -c safe.directory="*" -C /srv/git/myorg/backend.git rev-parse -q --verify refs/heads/agent/y >/dev/null; then bad "refused push partly landed"; else ok "refused push left upstream untouched"; fi
+expect_deny "vm1 cannot push to a read-only repo" "read-only access"               vm vm1 -C "$W/c2" push origin HEAD:refs/heads/agent/z
+vm vm2 clone -q $GW/up/myorg/docs "$W/c3"; vm vm2 -C "$W/c3" commit -q --allow-empty -m docs
+expect_ok   "vm2 pushes to main with a deploy key file"        vm vm2 -C "$W/c3" push -q origin HEAD:main
+expect_ok   "vm2 creates and deletes a branch"                 bash -c "$(declare -f vm); W=$W; vm vm2 -C $W/c3 push -q origin HEAD:tmp && vm vm2 -C $W/c3 push -q origin :tmp"
+expect_ok   "nothing-to-push is fine"                          vm vm1 -C "$W/c1" push -q origin HEAD:refs/heads/agent/x
+
+echo "== abuse"
+expect_deny "no shell"                   "no shell access"              vssh vm1
+expect_deny "no arbitrary commands"      "only git fetch"               vssh vm1 "cat /etc/passwd"
+expect_deny "no path traversal"          "invalid"                      vssh vm1 "git-upload-pack '/up/../../etc/x'"
+expect_deny "no option injection"        "invalid"                      vssh vm1 "git-upload-pack '/up/--upload-pack=touch /tmp/pwn'"
+expect_deny "no quote injection"         "invalid"                      vssh vm1 "git-upload-pack '/up/a/b'\\''; id'"
+expect_deny "no port forwarding"         "prohibited\|failed"           ssh -i "$W/vm1" -o IdentitiesOnly=yes -o UserKnownHostsFile="$W/vm_known_hosts" -o BatchMode=yes -W 127.0.0.1:2201 -p 2222 git@127.0.0.1
+expect_deny "no sftp"                    "subsystem request failed\|Connection closed" bash -c "echo ls | sftp -b - -i $W/vm1 -o IdentitiesOnly=yes -o UserKnownHostsFile=$W/vm_known_hosts -o BatchMode=yes -P 2222 git@127.0.0.1"
+
+echo "== config reload"
+sed -i 's/^vm2 = .*/vm2 = []/' "$W/reflector/config.toml"
+expect_deny "removed key stops working without restart" "Permission denied" vm vm2 ls-remote $GW/up/myorg/docs
+
+echo "== audit"
+A=$W/reflector/audit.jsonl
+if grep -q '"decision":"deny"' "$A" && grep -q '"refs":\["refs/heads/agent/x"\]' "$A" && grep -q '"upstream_credential":"deploy"' "$A"; then
+  ok "audit log has allows, denies, refs and credentials ($(wc -l < "$A") entries)"
+else bad "audit log incomplete"; cat "$A"; fi
+
+echo; echo "passed: $PASS  failed: $FAIL"
+[ "$FAIL" -eq 0 ] || { echo "--- reflector log"; tail -30 "$W/reflector.log"; exit 1; }
