@@ -22,6 +22,10 @@ pub struct Config {
     /// The SSH agent: a socket, a Windows named pipe, or `pageant`.
     pub agent: Option<String>,
 
+    /// Limits on clients.
+    #[serde(default)]
+    pub limits: Limits,
+
     /// Identity names and their public keys, in OpenSSH form.
     #[serde(default)]
     pub identities: std::collections::BTreeMap<String, Vec<String>>,
@@ -41,6 +45,20 @@ pub struct Config {
     /// Repositories and who may use them how: access rules, in order.
     #[serde(default)]
     pub repositories: Vec<Repository>,
+}
+
+/// Limits on clients; each one left out takes its default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Limits {
+    /// How many client connections may be open at once.
+    pub connections: Option<std::num::NonZeroUsize>,
+
+    /// How many connections one identity may have open at once.
+    pub connections_per_identity: Option<std::num::NonZeroUsize>,
+
+    /// How long a client has from connecting to logging in.
+    pub login_timeout_seconds: Option<std::num::NonZeroU64>,
 }
 
 /// The `listen` address when the file names none.

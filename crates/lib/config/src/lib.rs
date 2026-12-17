@@ -28,6 +28,9 @@ pub struct Config {
     /// The SSH agent, if not the platform's default.
     pub agent: Option<AgentLocation>,
 
+    /// Limits on clients.
+    pub limits: Limits,
+
     /// Every identity, including those without keys.
     pub identities: std::collections::BTreeSet<git_reflector_policy::IdentityName>,
 
@@ -40,6 +43,43 @@ pub struct Config {
 
     /// Who may reach what, and with which credential.
     pub policy: git_reflector_policy::Policy<std::sync::Arc<CredentialChain>>,
+}
+
+/// Limits on clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// How many client connections may be open at once.
+    pub connections: std::num::NonZeroUsize,
+
+    /// How many connections one identity may have open at once.
+    pub connections_per_identity: std::num::NonZeroUsize,
+
+    /// How long a client has from connecting to logging in, SSH handshake included.
+    pub login_timeout: std::time::Duration,
+}
+
+impl Limits {
+    /// The limits a configuration gets for what it leaves out.
+    pub const DEFAULT: Self = Self {
+        connections: std::num::NonZeroUsize::new(512).unwrap(),
+        connections_per_identity: std::num::NonZeroUsize::new(64).unwrap(),
+        login_timeout: std::time::Duration::from_secs(30),
+    };
+
+    /// The limits `raw` sets, with the defaults for the rest.
+    fn from_file(raw: file::Limits) -> Self {
+        Self {
+            connections: raw.connections.unwrap_or(Self::DEFAULT.connections),
+            connections_per_identity: raw
+                .connections_per_identity
+                .unwrap_or(Self::DEFAULT.connections_per_identity),
+            login_timeout: raw
+                .login_timeout_seconds
+                .map_or(Self::DEFAULT.login_timeout, |s| {
+                    std::time::Duration::from_secs(s.get())
+                }),
+        }
+    }
 }
 
 /// Where the SSH agent is.
@@ -340,6 +380,7 @@ impl Config {
 
         Ok(Self {
             listen: raw.listen,
+            limits: Limits::from_file(raw.limits),
             host_key: paths.resolve(&raw.host_key),
             audit_log: raw.audit_log.map(|p| paths.resolve(&p)),
             known_hosts: raw.known_hosts.map(|p| paths.resolve(&p)),

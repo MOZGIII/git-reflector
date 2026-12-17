@@ -201,14 +201,18 @@ start_second() {
   SECOND=$!; PIDS+=("$SECOND")
   for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/2223) 2>/dev/null && break; sleep 0.1; done
 }
-# Runs a fetch that stays open for $1 seconds: upload-pack waits for the client's wants until
-# its stdin closes.
+# Runs a fetch that stays open for $1 seconds, on port $2 (2223 by default) as $3 (alice by
+# default): upload-pack waits for the client's wants until its stdin closes.
 hold_fetch() {
-  { sleep "$1"; } | ssh -i "$W/alice" -o IdentitiesOnly=yes -o UserKnownHostsFile="$W/client_known_hosts" \
-    -o BatchMode=yes -p 2223 git@127.0.0.1 "git-upload-pack '/up/myorg/backend.git'" > "$W/held.out" 2> "$W/held.err" &
+  local secs=$1 port=${2:-2223} who=${3:-alice} repo=/up/myorg/backend.git
+  [ "$who" = bob ] && repo=/up/myorg/docs
+  rm -f "$W/held-$who.out"
+  { sleep "$secs"; } | ssh -i "$W/$who" -o IdentitiesOnly=yes -o UserKnownHostsFile="$W/client_known_hosts" \
+    -o BatchMode=yes -p "$port" git@127.0.0.1 "git-upload-pack '$repo'" > "$W/held-$who.out" 2> "$W/held.err" &
   HELD=$!
   # The transfer is under way once the upstream's ref advertisement has come through.
-  for _ in $(seq 100); do grep -q 'refs/heads/main' "$W/held.out" 2>/dev/null && break; sleep 0.1; done
+  for _ in $(seq 100); do grep -q 'refs/heads/main' "$W/held-$who.out" 2>/dev/null && break; sleep 0.1; done
+  cp "$W/held-$who.out" "$W/held.out" 2>/dev/null || true
 }
 exits_within() { for _ in $(seq $(($2 * 10))); do kill -0 "$1" 2>/dev/null || { wait "$1" 2>/dev/null; return 0; }; sleep 0.1; done; return 1; }
 
@@ -218,7 +222,7 @@ if kill -0 "$SECOND" 2>/dev/null; then ok "a stop waits for the transfer in prog
 if (echo > /dev/tcp/127.0.0.1/2223) 2>/dev/null; then bad "a stopping reflector still takes connections"; else ok "a stopping reflector takes no new connections"; fi
 wait "$HELD" || true
 if exits_within "$SECOND" 10; then ok "the reflector stops once the transfer is done"; else bad "the reflector didn't stop after the transfer"; fi
-if grep -q 'refs/heads/main' "$W/held.out"; then ok "the transfer finished unharmed"; else bad "the transfer was cut short"; cat "$W/held.err"; fi
+if grep -q 'refs/heads/main' "$W/held-alice.out"; then ok "the transfer finished unharmed"; else bad "the transfer was cut short"; cat "$W/held.err"; fi
 
 start_second
 ssh -N -i "$W/alice" -o IdentitiesOnly=yes -o UserKnownHostsFile="$W/client_known_hosts" -o BatchMode=yes \
@@ -232,7 +236,38 @@ start_second; hold_fetch 60
 kill -TERM "$SECOND"; sleep 0.5; kill -TERM "$SECOND"
 if exits_within "$SECOND" 5; then ok "a second stop cuts the transfer off"; else bad "the reflector didn't stop on a second signal"; fi
 wait "$HELD" || true
-if grep -q "cut off" "$W/held.err"; then ok "the client is told why"; else bad "the client wasn't told"; cat "$W/held.err"; fi
+if grep -q "cut off" "$W/held.err"; then ok "the client is told why"; else bad "the client wasn't told"; sed 's/^/       /' "$W/held.err" "$W/second.log"; fi
+
+echo "== limits"
+cp "$W/reflector/config.toml.orig" "$W/reflector/limits.toml"
+printf '\n[limits]\nconnections = 2\nconnections_per_identity = 1\nlogin_timeout_seconds = 2\n' >> "$W/reflector/limits.toml"
+"$BIN" -c "$W/reflector/config.toml" host-key "[127.0.0.1]:2224" >> "$W/client_known_hosts"
+"$BIN" -c "$W/reflector/limits.toml" serve --listen 127.0.0.1:2224 > "$W/limits.log" 2>&1 &
+LIMITED=$!; PIDS+=("$LIMITED")
+for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/2224) 2>/dev/null && break; sleep 0.1; done
+lsr() { ssh -i "$W/$1" -o IdentitiesOnly=yes -o UserKnownHostsFile="$W/client_known_hosts" -o BatchMode=yes \
+  -p 2224 git@127.0.0.1 "git-upload-pack '$2'" < /dev/null; }
+
+# Connects without ever sending an SSH banner, and reports how long until the reflector hangs up.
+START=$(date +%s)
+timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/2224; cat <&3 >/dev/null' || true
+if [ $(($(date +%s) - START)) -le 5 ]; then ok "a client that doesn't log in is cut off"; else bad "a silent client kept its connection"; fi
+
+hold_fetch 6 2224 alice
+expect_deny "an identity can't exceed its connections" "Permission denied" lsr alice /up/myorg/backend.git
+hold_fetch 6 2224 bob
+# Two connections are open, so the third is closed before the SSH banner.
+if timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/2224; head -c 3 <&3' | grep -q SSH; then
+  bad "a connection over the limit was served"
+else
+  ok "connections over the limit are closed"
+fi
+sleep 6
+# A bare upload-pack with no request fails once it has advertised its refs; the advertisement
+# is what shows the connection was served.
+FREED=$(lsr alice /up/myorg/backend.git 2>/dev/null || true)
+if grep -q refs/heads/main <<<"$FREED"; then ok "slots are freed when connections end"; else bad "a freed slot was still taken"; sed 's/^/       /' "$W/limits.log"; fi
+kill -TERM "$LIMITED"; exits_within "$LIMITED" 10 || true
 
 echo "== audit"
 A=$W/reflector/audit.jsonl

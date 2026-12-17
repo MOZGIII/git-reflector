@@ -175,6 +175,25 @@ fn warnings() {
 }
 
 #[test]
+fn limits() {
+    assert_eq!(parse("").limits, crate::Limits::DEFAULT);
+    let c = parse("[limits]\nconnections = 8\nlogin_timeout_seconds = 5");
+    assert_eq!(c.limits.connections.get(), 8);
+    assert_eq!(
+        c.limits.connections_per_identity,
+        crate::Limits::DEFAULT.connections_per_identity
+    );
+    assert_eq!(c.limits.login_timeout, std::time::Duration::from_secs(5));
+    for bad in [
+        "[limits]\nconnections = 0",
+        "[limits]\nlogin_timeout_seconds = -1",
+        "[limits]\nbogus = 1",
+    ] {
+        assert!(try_parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn home_paths() {
     let c = parse("known_hosts = \"~/.ssh/known_hosts\"\naudit_log = \"logs/audit.jsonl\"");
     assert_eq!(c.known_hosts, Some("/home/user/.ssh/known_hosts".into()));

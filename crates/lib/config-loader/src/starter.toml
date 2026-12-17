@@ -19,6 +19,12 @@ audit_log = "audit.jsonl"
 # known_hosts = "~/.ssh/known_hosts"  # host keys for upstreams not pinned under [hosts]
 # agent = "/path/to/agent.sock"       # default: $SSH_AUTH_SOCK; on Windows the OpenSSH pipe, or "pageant"
 
+# Limits on clients; these are the defaults. They are read when the reflector starts.
+# [limits]
+# connections = 512                # open connections, from all clients together
+# connections_per_identity = 64    # open connections of one identity
+# login_timeout_seconds = 30       # from connecting to logging in, SSH handshake included
+
 [identities]
 # name = ["<public key>", ...]
 # dev-box = ["ssh-ed25519 AAAA... dev-box"]

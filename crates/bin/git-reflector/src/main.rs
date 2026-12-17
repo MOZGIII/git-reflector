@@ -279,11 +279,12 @@ fn serve(
     }
     let key = load_or_create_host_key(&config.host_key)?;
     let listen = listen.unwrap_or(config.listen);
+    let limits = config.limits;
     let runtime = tokio::runtime::Runtime::new().map_err(CliError::Runtime)?;
     runtime.block_on(async {
         let shutdown = git_reflector_server::Shutdown::default();
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
-        let result = git_reflector_server::run(config_path, key, listen, shutdown).await;
+        let result = git_reflector_server::run(config_path, key, listen, limits, shutdown).await;
         signals.abort();
         result.map_err(|error| CliError::Serve { listen, error })
     })?;

@@ -4,6 +4,7 @@
 mod audit_log;
 mod command;
 mod relay;
+mod slots;
 
 pub use self::command::{Command, CommandError, Service};
 
@@ -58,6 +59,7 @@ pub async fn run(
     config_path: std::path::PathBuf,
     host_key: russh::keys::PrivateKey,
     listen: std::net::SocketAddr,
+    limits: git_reflector_config::Limits,
     shutdown: Shutdown,
 ) -> std::io::Result<()> {
     let config = std::sync::Arc::new(russh::server::Config {
@@ -73,6 +75,8 @@ pub async fn run(
     tracing::info!("listening on {listen}");
 
     let (audit, audit_writer) = audit_log::AuditLog::start();
+    let connections = std::sync::Arc::new(tokio::sync::Semaphore::new(limits.connections.get()));
+    let identity_slots = slots::IdentitySlots::new(limits.connections_per_identity);
     let sessions = tokio_util::task::TaskTracker::new();
     let relays = tokio_util::task::TaskTracker::new();
     // Cancelled once the relays are done, to end the sessions that are left.
@@ -89,6 +93,11 @@ pub async fn run(
                 }
             },
         };
+        let Ok(permit) = std::sync::Arc::clone(&connections).try_acquire_owned() else {
+            tracing::warn!(%peer, "refusing a connection: {} are open already", limits.connections);
+            continue;
+        };
+        let (logged_in, login) = tokio::sync::oneshot::channel();
         let connection = Connection {
             config_path: config_path.clone(),
             peer: Some(peer),
@@ -99,13 +108,17 @@ pub async fn run(
             shutdown: shutdown.clone(),
             relays: relays.clone(),
             audit: audit.clone(),
+            identity_slots: identity_slots.clone(),
+            identity_slot: None,
+            logged_in: Some(logged_in),
         };
-        sessions.spawn(serve(
-            std::sync::Arc::clone(&config),
-            stream,
-            connection,
-            disconnect.clone(),
-        ));
+        let deadline = tokio::time::Instant::now() + limits.login_timeout;
+        let config = std::sync::Arc::clone(&config);
+        let disconnect = disconnect.clone();
+        sessions.spawn(async move {
+            serve(config, stream, connection, login, deadline, disconnect).await;
+            drop(permit);
+        });
     }
     drop(listener);
 
@@ -129,11 +142,14 @@ pub async fn run(
     Ok(())
 }
 
-/// Runs the SSH session on `stream` until it ends or `disconnect` says to end it.
+/// Runs the SSH session on `stream` until it ends or `disconnect` says to end it. A client
+/// that hasn't logged in, as `login` reports, by `deadline` is disconnected.
 async fn serve(
     config: std::sync::Arc<russh::server::Config>,
     stream: tokio::net::TcpStream,
     connection: Connection,
+    login: tokio::sync::oneshot::Receiver<()>,
+    deadline: tokio::time::Instant,
     disconnect: tokio_util::sync::CancellationToken,
 ) {
     if let Err(error) = stream.set_nodelay(true) {
@@ -144,6 +160,10 @@ async fn serve(
         started = russh::server::run_stream(config, stream, connection) => started,
         // Dropping the half-set-up session closes the stream.
         () = disconnect.cancelled() => return,
+        () = tokio::time::sleep_until(deadline) => {
+            tracing::info!(?peer, "the SSH handshake timed out");
+            return;
+        }
     };
     let mut session = match started {
         Ok(session) => session,
@@ -153,19 +173,42 @@ async fn serve(
         }
     };
     let handle = session.handle();
-    let result = tokio::select! {
-        result = &mut session => result,
-        () = disconnect.cancelled() => {
+    let end = |reason: &'static str| {
+        let handle = handle.clone();
+        async move {
             // A client that is gone already can't be told; the session ends either way.
             let _ = handle
                 .disconnect(
                     russh::Disconnect::ByApplication,
-                    "the reflector is shutting down".to_owned(),
+                    reason.to_owned(),
                     String::new(),
                 )
                 .await;
-            session.await
         }
+    };
+    let logged_in = tokio::select! {
+        result = &mut session => Err(result),
+        () = disconnect.cancelled() => {
+            end("the reflector is shutting down").await;
+            Err((&mut session).await)
+        }
+        () = tokio::time::sleep_until(deadline) => {
+            tracing::info!(?peer, "the login timed out");
+            end("the login timed out").await;
+            Err((&mut session).await)
+        }
+        // A login that fails for good drops the sender, which ends the wait too.
+        Ok(()) = login => Ok(()),
+    };
+    let result = match logged_in {
+        Err(result) => result,
+        Ok(()) => tokio::select! {
+            result = &mut session => result,
+            () = disconnect.cancelled() => {
+                end("the reflector is shutting down").await;
+                session.await
+            }
+        },
     };
     if let Err(error) = result {
         tracing::debug!(?peer, "session ended with an error: {error}");
@@ -200,6 +243,15 @@ struct Connection {
 
     /// Where audit entries go.
     audit: audit_log::AuditLog,
+
+    /// The server's count of connections per identity.
+    identity_slots: slots::IdentitySlots,
+
+    /// This connection's place in its identity's count, once it has logged in.
+    identity_slot: Option<slots::IdentitySlot>,
+
+    /// Told once the client has logged in.
+    logged_in: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 impl Connection {
@@ -262,8 +314,21 @@ impl russh::server::Handler for Connection {
     ) -> Result<russh::server::Auth, Self::Error> {
         match self.identify(key.public_key) {
             Some(identity) => {
+                let Some(slot) = self.identity_slots.take(&identity) else {
+                    tracing::info!(
+                        peer = ?self.peer,
+                        %identity,
+                        "refused: the identity has as many connections open as it may"
+                    );
+                    return Ok(russh::server::Auth::reject());
+                };
                 tracing::debug!(peer = ?self.peer, %identity, "logged in");
                 self.identity = Some(identity);
+                self.identity_slot = Some(slot);
+                if let Some(logged_in) = self.logged_in.take() {
+                    // The session's task waits for this; if it's gone, so is the session.
+                    let _ = logged_in.send(());
+                }
                 Ok(russh::server::Auth::Accept)
             }
             None => {
