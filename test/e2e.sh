@@ -89,33 +89,33 @@ repo = "ssh://up@127.0.0.1:2201/srv/git/myorg/backend.git"
 path = "/github/*"
 repo = "git@github.com:*"
 
-[[access]]
+[[repository]]
 identities = ["vm1"]
 repo = "ssh://up@127.0.0.1:2201/srv/git/myorg/backend"
 allow = "rw"
 push_refs = ["refs/heads/agent/*"]
 upstream_credential = "host-agent"
 
-[[access]]
+[[repository]]
 identities = ["vm1"]
 repo = "ssh://up@127.0.0.1:2201/srv/git/myorg/*"
 allow = "ro"
 upstream_credential = "any-agent"
 
-[[access]]
+[[repository]]
 identities = ["vm2"]
 repo = "ssh://up@127.0.0.1:2201/srv/git/myorg/docs"
 allow = "rw"
 allow_delete = true
 upstream_credential = "fallback"
 
-[[access]]
+[[repository]]
 identities = ["vm2"]
 repo = "ssh://up@127.0.0.1:2201/srv/git/otherorg/secret"
 allow = "ro"
 upstream_credential = "wrong-agent"
 
-[[access]]
+[[repository]]
 identities = ["vm2"]
 repo = "git@github.com:torvalds/linux"
 allow = "ro"

@@ -238,7 +238,7 @@ fn init(config_path: &std::path::Path) -> Result<std::process::ExitCode, CliErro
 fn validate(config_path: &std::path::Path) -> Result<std::process::ExitCode, CliError> {
     let config = git_reflector_config::Config::load(config_path).map_err(Box::new)?;
     println!(
-        "ok: {} identities, {} upstream credentials, {} hosts, {} mounts, {} access rules",
+        "ok: {} identities, {} upstream credentials, {} hosts, {} mounts, {} repository rules",
         config.identities.len(),
         config.credentials.len(),
         config.policy.hosts.len(),
@@ -303,7 +303,7 @@ fn check(
                 git_reflector_policy::Permission::Write(_) => "rw",
             };
             println!(
-                "  access[{index}]: {} {permission}, upstream_credential = {}",
+                "  repository[{index}]: {} {permission}, upstream_credential = {}",
                 rule.repo, rule.upstream_credential.name
             );
             if let git_reflector_policy::Permission::Write(push) = &rule.permission {

@@ -37,9 +37,9 @@ pub struct RawConfig {
     #[serde(default)]
     pub mounts: Vec<RawMount>,
 
-    /// Access rules, in order.
+    /// `[[repository]]` entries: access rules, in order.
     #[serde(default)]
-    pub access: Vec<RawAccess>,
+    pub repository: Vec<RawRepository>,
 }
 
 /// The `listen` address when the file names none.
@@ -121,10 +121,10 @@ pub struct RawMount {
     pub repo: String,
 }
 
-/// An access rule.
+/// A `[[repository]]` entry: an access rule.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RawAccess {
+pub struct RawRepository {
     /// The identities the rule is for.
     pub identities: Vec<String>,
 

@@ -55,14 +55,14 @@ repo = "git@github.com:myorg/backend.git"
 path = "*"
 repo = "ssh://git@git.example:2222/srv/*"
 
-[[access]]
+[[repository]]
 identities = ["vm1"]
 repo = "git@github.com:myorg/backend"
 allow = "rw"
 upstream_credential = "me"
 push_refs = ["refs/heads/agent/*"]
 
-[[access]]
+[[repository]]
 identities = ["vm1", "vm2"]
 repo = "git@github.com:myorg/*"
 allow = "ro"
@@ -177,7 +177,7 @@ fn rejects_bad_configs() {
     let rule = |extra: &str| {
         format!(
             "[identities]\na = [\"{K1}\"]\n[upstream_credentials]\nc = [{{ agent = \"*\" }}]\n\
-             [[access]]\nidentities = [\"a\"]\nrepo = \"git@h.example:x/y\"\n\
+             [[repository]]\nidentities = [\"a\"]\nrepo = \"git@h.example:x/y\"\n\
              upstream_credential = \"c\"\n{extra}"
         )
     };

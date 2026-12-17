@@ -149,8 +149,8 @@ pub enum ParseError {
         error: MountError,
     },
 
-    /// An access rule is invalid.
-    #[error("access[{index}]: {error}")]
+    /// A `[[repository]]` entry is invalid.
+    #[error("repository[{index}]: {error}")]
     Access {
         /// The rule's index.
         index: usize,
@@ -232,7 +232,7 @@ pub enum AccessError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Warning {
     /// There are identities, but no rule lets them do anything.
-    #[error("no [[access]] rules: every request will be refused")]
+    #[error("no [[repository]] entries: every request will be refused")]
     NoAccessRules,
 
     /// An identity has no keys, so nobody can connect as it.
@@ -240,11 +240,11 @@ pub enum Warning {
     IdentityWithoutKeys(git_reflector_policy::IdentityName),
 
     /// No access rule names an identity.
-    #[error("identity {0} is in no [[access]] rule")]
+    #[error("identity {0} is in no [[repository]] entry")]
     UnusedIdentity(git_reflector_policy::IdentityName),
 
     /// No access rule names a credential.
-    #[error("upstream_credentials.{0} is used by no [[access]] rule")]
+    #[error("upstream_credentials.{0} is used by no [[repository]] entry")]
     UnusedCredential(CredentialName),
 
     /// A credential's key file doesn't exist.
@@ -363,7 +363,7 @@ impl Config {
             .collect::<Result<_, _>>()?;
 
         let access = raw
-            .access
+            .repository
             .into_iter()
             .enumerate()
             .map(|(index, raw)| {
@@ -497,7 +497,7 @@ fn parse_mount(raw: raw::RawMount) -> Result<git_reflector_policy::Mount, MountE
 
 /// Checks an access rule against the identities and credentials the configuration defines.
 fn parse_access(
-    raw: raw::RawAccess,
+    raw: raw::RawRepository,
     identities: &std::collections::BTreeSet<git_reflector_policy::IdentityName>,
     credentials: &std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
 ) -> Result<git_reflector_policy::AccessRule<std::sync::Arc<CredentialChain>>, AccessError> {

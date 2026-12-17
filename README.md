@@ -10,7 +10,7 @@ identity (VM)                       git-reflector (host)                        
 git clone ssh://git@gw:2222/github/myorg/backend
   └─ own key ──────────────────────▶ 1. key → identity            [identities]
                                      2. path → upstream repo      [[mounts]]
-                                     3. identity × repo → allowed? which credential?   [[access]]
+                                     3. identity × repo → allowed? which credential?   [[repository]]
                                      4. on push: check refs (push_refs, allow_delete)
                                      5. connect with credential ──▶ git@github.com:myorg/backend
                                         (agent key / key file)      host key checked per [[hosts]]
@@ -73,14 +73,14 @@ keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0
 path = "/github/*"
 repo = "git@github.com:*"
 
-[[access]]
+[[repository]]
 identities = ["vm-claude"]
 repo = "git@github.com:myorg/backend"
 allow = "rw"
 push_refs = ["refs/heads/agent/*"]
 upstream_credential = "me"
 
-[[access]]
+[[repository]]
 identities = ["vm-claude", "ci-runner"]
 repo = "git@github.com:someone/their-lib"
 allow = "ro"

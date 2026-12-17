@@ -94,7 +94,7 @@ fn decide(
             .map_err(|e| e.to_string())?;
         (grant.index, &grant.rule.upstream_credential, None)
     };
-    entry.access_rule = Some(index);
+    entry.repository_rule = Some(index);
     entry.upstream_credential = Some(credential.name.to_string());
     Ok(Plan {
         service: command.service,
