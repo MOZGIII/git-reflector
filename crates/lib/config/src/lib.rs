@@ -298,7 +298,7 @@ pub enum Warning {
 /// Where the paths in a configuration lead.
 #[derive(Debug, Clone, Copy)]
 pub struct Paths<'a> {
-    /// The directory relative paths are relative to: usually the configuration file's.
+    /// The directory relative paths are relative to.
     pub dir: &'a std::path::Path,
 
     /// The home directory a leading `~/` stands for, if there is one.

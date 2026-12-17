@@ -1089,8 +1089,7 @@ fn identities_add(
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// Replaces the file at `path` with `text` in one step, keeping its permissions: the new text
-/// goes to a file next to it, which then takes its place.
+/// Replaces the file at `path` with `text` in one step, keeping its permissions.
 fn replace_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     let permissions = std::fs::metadata(path)?.permissions();
     let mut temp = path.as_os_str().to_owned();

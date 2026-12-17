@@ -24,7 +24,7 @@ pub struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
 
-    /// The index of the `[[repository]]` entry that decided.
+    /// The index, among the configuration's `repositories`, of the access rule that decided.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repository_rule: Option<usize>,
 
