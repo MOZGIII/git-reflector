@@ -39,9 +39,6 @@ git clone ssh://git@gw:2222/github/myorg/backend
   without a restart.
 - **Limits.** `[limits]` caps the open connections in total (512) and per identity (64), and
   disconnects a client that hasn't logged in within 30 seconds.
-- **Graceful stop.** On Ctrl-C or SIGTERM the reflector takes no new connections or requests,
-  lets transfers in progress finish (for up to 60 seconds), then disconnects idle clients. A
-  second signal cuts the remaining transfers off, with a message to the client.
 - **Audit log.** One JSON line per request: identity, repository, rule, credential, decision, refs
   pushed, exit status. It can be rotated by renaming it, as logrotate does by default: the
   reflector notices and starts a new file.
@@ -135,9 +132,6 @@ configuration it found or the one `--config` names, and starts it; `service stat
 - **macOS:** a launchd agent, `~/Library/LaunchAgents/git-reflector.plist`, logging to
   `~/Library/Logs/git-reflector.log`.
 - **Windows:** not supported yet.
-
-Both give the reflector 75 seconds to stop, so transfers in progress get their 60 seconds to
-finish.
 
 ## On each client
 
