@@ -33,6 +33,9 @@ pub struct Target<'a> {
 pub struct Connection {
     /// The russh client.
     handle: russh::client::Handle<host_key::HostKeyCheck>,
+
+    /// The index, in the chain [`connect`] got, of the credential that logged in.
+    pub credential_index: usize,
 }
 
 /// Why connecting to an upstream host failed.
@@ -157,16 +160,26 @@ pub async fn connect(
 
     let (first, rest) = credentials.split_first();
     let mut failures = match login(&mut handle, target, first).await {
-        Ok(()) => return Ok(Connection { handle }),
+        Ok(()) => {
+            return Ok(Connection {
+                handle,
+                credential_index: 0,
+            });
+        }
         Err(failure) => mitsein::vec1::Vec1::from_one(failure),
     };
-    for credential in rest {
+    for (index, credential) in (1..).zip(rest) {
         // A session that broke down won't take another login.
         if matches!(failures.last(), LoginError::Session(_)) {
             break;
         }
         match login(&mut handle, target, credential).await {
-            Ok(()) => return Ok(Connection { handle }),
+            Ok(()) => {
+                return Ok(Connection {
+                    handle,
+                    credential_index: index,
+                });
+            }
             Err(failure) => failures.push(failure),
         }
     }

@@ -32,6 +32,10 @@ pub struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upstream_credential: Option<String>,
 
+    /// The index, in that credential chain, of the credential that logged in upstream.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_credential_index: Option<usize>,
+
     /// The outcome.
     pub decision: Decision,
 
@@ -83,6 +87,7 @@ impl Entry {
             url: None,
             repository_rule: None,
             upstream_credential: None,
+            upstream_credential_index: None,
             decision: Decision::Error,
             reason: None,
             refs: Vec::new(),
@@ -111,13 +116,14 @@ mod tests {
         entry.url = Some("git@github.com:a/b".to_owned());
         entry.repository_rule = Some(0);
         entry.upstream_credential = Some("me".to_owned());
+        entry.upstream_credential_index = Some(1);
         entry.decision = super::Decision::Deny;
         entry.reason = Some("pushing to refs/heads/main is not allowed".to_owned());
         entry.refs = vec!["refs/heads/main".to_owned()];
         entry.exit_status = Some(1);
         assert_eq!(
             entry.to_line(),
-            r#"{"ts":1,"peer":"127.0.0.1:5000","identity":"alice","command":"git-receive-pack '/github/a/b.git'","service":"git-receive-pack","url":"git@github.com:a/b","repository_rule":0,"upstream_credential":"me","decision":"deny","reason":"pushing to refs/heads/main is not allowed","refs":["refs/heads/main"],"exit_status":1}"#
+            r#"{"ts":1,"peer":"127.0.0.1:5000","identity":"alice","command":"git-receive-pack '/github/a/b.git'","service":"git-receive-pack","url":"git@github.com:a/b","repository_rule":0,"upstream_credential":"me","upstream_credential_index":1,"decision":"deny","reason":"pushing to refs/heads/main is not allowed","refs":["refs/heads/main"],"exit_status":1}"#
         );
     }
 

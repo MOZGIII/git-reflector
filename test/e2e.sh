@@ -236,7 +236,7 @@ if grep -q "cut off" "$W/held.err"; then ok "the client is told why"; else bad "
 
 echo "== audit"
 A=$W/reflector/audit.jsonl
-if grep -q '"decision":"deny"' "$A" && grep -q '"refs":\["refs/heads/agent/x"\]' "$A" && grep -q '"upstream_credential":"fallback"' "$A"; then
+if grep -q '"decision":"deny"' "$A" && grep -q '"refs":\["refs/heads/agent/x"\]' "$A" && grep -q '"upstream_credential":"fallback","upstream_credential_index":1' "$A"; then
   ok "audit log has allows, denies, refs and credentials ($(wc -l < "$A") entries)"
 else bad "audit log incomplete"; cat "$A"; fi
 

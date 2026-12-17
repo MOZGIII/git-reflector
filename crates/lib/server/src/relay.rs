@@ -182,6 +182,7 @@ async fn relay(
             return;
         }
     };
+    entry.upstream_credential_index = Some(upstream.credential_index);
     entry.decision = git_reflector_audit::Decision::Allow;
 
     let (mut up_rx, up_tx) = channel.split();
