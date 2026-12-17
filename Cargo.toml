@@ -3,11 +3,15 @@ resolver = "3"
 members = ["crates/*/*"]
 
 [workspace.dependencies]
+git-reflector-policy = { path = "crates/lib/policy" }
 git-reflector-repo = { path = "crates/lib/repo" }
 
+dirs = "7"
 mitsein = "0.10"
-ssh-key = { version = "0.7", default-features = false, features = ["std"] }
+serde = "1"
+ssh-key = { version = "0.7", default-features = false, features = ["ecdsa", "std"] }
 thiserror = "2"
+toml = "1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
