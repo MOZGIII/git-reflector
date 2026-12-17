@@ -258,6 +258,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "git-reflector-push"
+version = "0.1.0"
+dependencies = [
+ "git-reflector-policy",
+ "thiserror",
+]
+
+[[package]]
 name = "git-reflector-repo"
 version = "0.1.0"
 dependencies = [

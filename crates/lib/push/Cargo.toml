@@ -1,0 +1,13 @@
+[package]
+name = "git-reflector-push"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+git-reflector-policy = { workspace = true }
+
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
