@@ -218,7 +218,8 @@ pub enum Warning {
     #[error("upstream_credentials.{0} is used by no [[repositories]] entry")]
     UnusedCredential(CredentialName),
 
-    /// A credential's key file doesn't exist.
+    /// A credential's key file doesn't exist. Only a check of the file system finds this, so
+    /// [`Config::warnings`] never reports it.
     #[error("upstream_credentials.{name}[{index}]: {} does not exist", path.display())]
     MissingKeyFile {
         /// The chain the credential is in.
@@ -232,18 +233,31 @@ pub enum Warning {
     },
 }
 
-/// Expands a leading `~/` to the home directory, and resolves a relative path against `base`.
-fn resolve_path(base: &std::path::Path, path: &str) -> std::path::PathBuf {
-    let expanded = match (path.strip_prefix("~/"), dirs::home_dir()) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ => std::path::PathBuf::from(path),
-    };
-    base.join(expanded)
+/// Where the paths in a configuration lead.
+#[derive(Debug, Clone, Copy)]
+pub struct Paths<'a> {
+    /// The directory relative paths are relative to: usually the configuration file's.
+    pub dir: &'a std::path::Path,
+
+    /// The home directory a leading `~/` stands for, if there is one.
+    pub home: Option<&'a std::path::Path>,
+}
+
+impl Paths<'_> {
+    /// Expands a leading `~/` to the home directory, and resolves a relative path against the
+    /// directory.
+    fn resolve(&self, path: &str) -> std::path::PathBuf {
+        let expanded = match (path.strip_prefix("~/"), self.home) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => std::path::PathBuf::from(path),
+        };
+        self.dir.join(expanded)
+    }
 }
 
 impl Config {
-    /// Checks a configuration as written. Relative paths in it are relative to `base`.
-    pub fn check(raw: file::Config, base: &std::path::Path) -> Result<Self, CheckError> {
+    /// Checks a configuration as written, resolving its paths with `paths`.
+    pub fn check(raw: file::Config, paths: Paths<'_>) -> Result<Self, CheckError> {
         let mut identities = std::collections::BTreeSet::new();
         let mut keys = std::collections::HashMap::new();
         for (name, lines) in raw.identities {
@@ -272,7 +286,7 @@ impl Config {
                 .into_iter()
                 .enumerate()
                 .map(|(index, raw)| {
-                    credential::parse(raw, base).map_err(|error| CheckError::Credential {
+                    credential::parse(raw, paths).map_err(|error| CheckError::Credential {
                         name: name.clone(),
                         index,
                         error,
@@ -326,12 +340,12 @@ impl Config {
 
         Ok(Self {
             listen: raw.listen,
-            host_key: resolve_path(base, &raw.host_key),
-            audit_log: raw.audit_log.map(|p| resolve_path(base, &p)),
-            known_hosts: raw.known_hosts.map(|p| resolve_path(base, &p)),
+            host_key: paths.resolve(&raw.host_key),
+            audit_log: raw.audit_log.map(|p| paths.resolve(&p)),
+            known_hosts: raw.known_hosts.map(|p| paths.resolve(&p)),
             agent: raw.agent.map(|agent| match agent.as_str() {
                 "pageant" => AgentLocation::Pageant,
-                path => AgentLocation::Path(resolve_path(base, path)),
+                path => AgentLocation::Path(paths.resolve(path)),
             }),
             identities,
             credentials,
@@ -345,7 +359,8 @@ impl Config {
         })
     }
 
-    /// What in the configuration is allowed but likely a mistake.
+    /// What in the configuration is allowed but likely a mistake, as far as the configuration
+    /// itself shows: nothing here looks at the file system.
     pub fn warnings(&self) -> Vec<Warning> {
         let mut warnings = Vec::new();
         let access = &self.policy.access;
@@ -366,17 +381,6 @@ impl Config {
                 .any(|r| std::sync::Arc::ptr_eq(&r.upstream_credential, chain))
             {
                 warnings.push(Warning::UnusedCredential(name.clone()));
-            }
-            for (index, credential) in chain.credentials.iter().enumerate() {
-                if let Credential::KeyFile(key_file) = credential
-                    && !key_file.path.exists()
-                {
-                    warnings.push(Warning::MissingKeyFile {
-                        name: name.clone(),
-                        index,
-                        path: key_file.path.clone(),
-                    });
-                }
             }
         }
         warnings

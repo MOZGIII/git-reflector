@@ -109,7 +109,7 @@ fn record(config: &git_reflector_config::Config, entry: &git_reflector_audit::En
     let line = entry.to_line();
     tracing::info!(target: "audit", "{line}");
     if let Some(path) = &config.audit_log
-        && let Err(error) = entry.append_to(path)
+        && let Err(error) = crate::audit_log::append(path, entry)
     {
         tracing::warn!("writing the audit log {}: {error}", path.display());
     }

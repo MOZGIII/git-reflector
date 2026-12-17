@@ -1,6 +1,7 @@
 //! The SSH server identities connect to: public-key login, git services only, each request
 //! checked against the policy and relayed to the upstream.
 
+mod audit_log;
 mod command;
 mod relay;
 
@@ -247,6 +248,7 @@ impl russh::server::Handler for Connection {
             client,
             config,
             entry: git_reflector_audit::Entry::new(
+                std::time::SystemTime::now(),
                 self.peer.map(|peer| peer.to_string()),
                 identity.to_string(),
                 command.clone(),

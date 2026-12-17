@@ -101,10 +101,10 @@ pub enum CredentialError {
     Fingerprint(String),
 }
 
-/// Checks a credential entry, resolving a key file path against `base`.
+/// Checks a credential entry, resolving a key file path with `paths`.
 pub fn parse(
     raw: crate::file::Credential,
-    base: &std::path::Path,
+    paths: crate::Paths<'_>,
 ) -> Result<Credential, CredentialError> {
     match (raw.agent, raw.key_file) {
         (Some(agent), None) => {
@@ -134,7 +134,7 @@ pub fn parse(
                 }
             }
             Ok(Credential::KeyFile(KeyFile {
-                path: crate::resolve_path(base, &path),
+                path: paths.resolve(&path),
                 passphrase_env: raw.passphrase_env,
             }))
         }

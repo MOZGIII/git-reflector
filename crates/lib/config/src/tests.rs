@@ -77,7 +77,11 @@ fn parse(text: &str) -> crate::Config {
 /// Parses `text` as TOML and checks it, with either step's error as text.
 fn try_parse(text: &str) -> Result<crate::Config, String> {
     let file = toml::from_str(text).map_err(|e: toml::de::Error| e.to_string())?;
-    crate::Config::check(file, base()).map_err(|e| e.to_string())
+    let paths = crate::Paths {
+        dir: base(),
+        home: Some(std::path::Path::new("/home/user")),
+    };
+    crate::Config::check(file, paths).map_err(|e| e.to_string())
 }
 
 /// Parses `s`, which the test expects to be valid.
@@ -148,12 +152,7 @@ fn warnings() {
     assert!(warnings.contains(&crate::Warning::IdentityWithoutKeys(id("spare"))));
     assert!(warnings.contains(&crate::Warning::UnusedIdentity(id("spare"))));
     assert!(warnings.contains(&crate::Warning::UnusedCredential("idle".parse().unwrap())));
-    assert!(warnings.contains(&crate::Warning::MissingKeyFile {
-        name: "dep".parse().unwrap(),
-        index: 0,
-        path: "/nonexistent/key".into(),
-    }));
-    assert_eq!(warnings.len(), 4, "{warnings:?}");
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
 
     let no_rules = parse(&format!("[identities]\nalice = [\"{K1}\"]"));
     assert_eq!(no_rules.warnings(), [crate::Warning::NoAccessRules]);
@@ -161,10 +160,17 @@ fn warnings() {
 
 #[test]
 fn home_paths() {
-    let c = parse("known_hosts = \"~/.ssh/known_hosts\"");
-    if let Some(home) = dirs::home_dir() {
-        assert_eq!(c.known_hosts, Some(home.join(".ssh/known_hosts")));
-    }
+    let c = parse("known_hosts = \"~/.ssh/known_hosts\"\naudit_log = \"logs/audit.jsonl\"");
+    assert_eq!(c.known_hosts, Some("/home/user/.ssh/known_hosts".into()));
+    assert_eq!(c.audit_log, Some(base().join("logs/audit.jsonl")));
+
+    let file = toml::from_str("known_hosts = \"~/kh\"").unwrap();
+    let homeless = crate::Paths {
+        dir: base(),
+        home: None,
+    };
+    let c = crate::Config::check(file, homeless).unwrap();
+    assert_eq!(c.known_hosts, Some(base().join("~/kh")));
 }
 
 #[test]

@@ -819,7 +819,6 @@ dependencies = [
 name = "git-reflector-config"
 version = "0.1.0"
 dependencies = [
- "dirs",
  "git-reflector-policy",
  "git-reflector-repo",
  "mitsein",

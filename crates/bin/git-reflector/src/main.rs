@@ -274,7 +274,7 @@ fn serve(
     listen: Option<std::net::SocketAddr>,
 ) -> Result<std::process::ExitCode, CliError> {
     let config = git_reflector_config_loader::load(&config_path)?;
-    for warning in config.warnings() {
+    for warning in git_reflector_config_loader::warnings(&config) {
         tracing::warn!("{warning}");
     }
     let key = load_or_create_host_key(&config.host_key)?;
@@ -348,7 +348,7 @@ fn validate(config_path: &std::path::Path) -> Result<std::process::ExitCode, Cli
         config.policy.rewrites.len(),
         config.policy.access.len(),
     );
-    for warning in config.warnings() {
+    for warning in git_reflector_config_loader::warnings(&config) {
         println!("warning: {warning}");
     }
     Ok(std::process::ExitCode::SUCCESS)

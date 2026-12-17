@@ -64,9 +64,14 @@ pub enum Decision {
 }
 
 impl Entry {
-    /// An entry for `command` from `identity`, stamped now, to fill in as the request goes on.
-    pub fn new(peer: Option<String>, identity: String, command: String) -> Self {
-        let ts = std::time::SystemTime::now()
+    /// An entry for `command` from `identity`, stamped `at`, to fill in as the request goes on.
+    pub fn new(
+        at: std::time::SystemTime,
+        peer: Option<String>,
+        identity: String,
+        command: String,
+    ) -> Self {
+        let ts = at
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         Self {
@@ -90,21 +95,6 @@ impl Entry {
         // Every field serialises to plain JSON, so this can't fail.
         serde_json::to_string(self).unwrap_or_default()
     }
-
-    /// Appends the entry to the log file at `path`, as one line.
-    ///
-    /// The line goes out in a single write to a file opened for appending, so lines from
-    /// concurrent requests don't interleave.
-    pub fn append_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        use std::io::Write as _;
-        let mut line = self.to_line();
-        line.push('\n');
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?
-            .write_all(line.as_bytes())
-    }
 }
 
 #[cfg(test)]
@@ -112,11 +102,11 @@ mod tests {
     #[test]
     fn line_format() {
         let mut entry = super::Entry::new(
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1),
             Some("127.0.0.1:5000".to_owned()),
             "alice".to_owned(),
             "git-receive-pack '/github/a/b.git'".to_owned(),
         );
-        entry.ts = 1;
         entry.service = Some("git-receive-pack".to_owned());
         entry.url = Some("git@github.com:a/b".to_owned());
         entry.repository_rule = Some(0);
@@ -133,25 +123,15 @@ mod tests {
 
     #[test]
     fn leaves_out_empty_fields() {
-        let mut entry = super::Entry::new(None, "alice".to_owned(), "ls".to_owned());
-        entry.ts = 1;
+        let entry = super::Entry::new(
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1),
+            None,
+            "alice".to_owned(),
+            "ls".to_owned(),
+        );
         assert_eq!(
             entry.to_line(),
             r#"{"ts":1,"identity":"alice","command":"ls","decision":"error"}"#
         );
-    }
-
-    #[test]
-    fn appends_lines() {
-        let dir = std::env::temp_dir().join(format!("git-reflector-audit-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("audit.jsonl");
-        let _ = std::fs::remove_file(&path);
-        let entry = super::Entry::new(None, "alice".to_owned(), "x".to_owned());
-        entry.append_to(&path).unwrap();
-        entry.append_to(&path).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text, format!("{0}\n{0}\n", entry.to_line()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

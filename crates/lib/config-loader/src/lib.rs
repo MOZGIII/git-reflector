@@ -170,11 +170,37 @@ pub fn load(path: &std::path::Path) -> Result<git_reflector_config::Config, Load
         path: path.to_owned(),
         error,
     })?;
-    let base = path.parent().unwrap_or_else(|| std::path::Path::new(""));
-    git_reflector_config::Config::check(file, base).map_err(|error| LoadError::Check {
+    let home = dirs::home_dir();
+    let paths = git_reflector_config::Paths {
+        dir: path.parent().unwrap_or_else(|| std::path::Path::new("")),
+        home: home.as_deref(),
+    };
+    git_reflector_config::Config::check(file, paths).map_err(|error| LoadError::Check {
         path: path.to_owned(),
         error: Box::new(error),
     })
+}
+
+/// What in `config` is allowed but likely a mistake: [`Config::warnings`], and what a look at
+/// the file system finds, such as key files that don't exist.
+///
+/// [`Config::warnings`]: git_reflector_config::Config::warnings
+pub fn warnings(config: &git_reflector_config::Config) -> Vec<git_reflector_config::Warning> {
+    let mut warnings = config.warnings();
+    for (name, chain) in &config.credentials {
+        for (index, credential) in chain.credentials.iter().enumerate() {
+            if let git_reflector_config::Credential::KeyFile(key_file) = credential
+                && !key_file.path.exists()
+            {
+                warnings.push(git_reflector_config::Warning::MissingKeyFile {
+                    name: name.clone(),
+                    index,
+                    path: key_file.path.clone(),
+                });
+            }
+        }
+    }
+    warnings
 }
 
 #[cfg(test)]
