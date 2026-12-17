@@ -3,7 +3,10 @@ resolver = "3"
 members = ["crates/*/*"]
 
 [workspace.dependencies]
+git-reflector-repo = { path = "crates/lib/repo" }
+
 mitsein = "0.10"
+ssh-key = { version = "0.7", default-features = false, features = ["std"] }
 thiserror = "2"
 
 [workspace.lints.rust]

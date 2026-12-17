@@ -1,0 +1,15 @@
+[package]
+name = "git-reflector-policy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+git-reflector-repo = { workspace = true }
+
+mitsein = { workspace = true }
+ssh-key = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

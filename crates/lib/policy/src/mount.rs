@@ -1,0 +1,163 @@
+//! Mounts: how the paths clients ask for map to upstream repositories.
+
+/// A mapping from request paths to upstream repositories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mount {
+    /// One request path names one repository.
+    Exact {
+        /// The request path.
+        path: git_reflector_repo::Path,
+
+        /// The repository it names.
+        repo: git_reflector_repo::Url,
+    },
+
+    /// A request path that starts with `path` and goes on names the repository at the rest of
+    /// it under `repo`.
+    Prefix {
+        /// The segments the request path starts with; none to take every request path.
+        path: Option<git_reflector_repo::Path>,
+
+        /// Where the rest of the request path goes.
+        repo: git_reflector_repo::UrlPrefix,
+    },
+}
+
+/// Why a request path names no repository.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ResolveError {
+    /// The request path is malformed.
+    #[error("invalid repository path {path:?}: {source}")]
+    Path {
+        /// The request path.
+        path: String,
+
+        /// What is wrong with it.
+        source: git_reflector_repo::ParsePathError,
+    },
+
+    /// No mount takes the request path.
+    #[error("{0:?} is not a known repository path")]
+    NoMount(String),
+}
+
+/// Maps `request` through the first of `mounts` that takes it.
+///
+/// A request path may start with `/` or `~/`, and may end with `/` or `.git`, as git remotes
+/// spell them.
+pub fn resolve(mounts: &[Mount], request: &str) -> Result<git_reflector_repo::Url, ResolveError> {
+    let trimmed = request
+        .strip_prefix('/')
+        .or_else(|| request.strip_prefix("~/"))
+        .unwrap_or(request);
+    let (path, git_suffix) =
+        git_reflector_repo::Path::parse_with_git_suffix(trimmed).map_err(|source| {
+            ResolveError::Path {
+                path: request.to_owned(),
+                source,
+            }
+        })?;
+    let segments: Vec<&str> = path.segments().collect();
+    mounts
+        .iter()
+        .find_map(|mount| match mount {
+            Mount::Exact {
+                path: mount_path,
+                repo,
+            } => (*mount_path == path).then(|| repo.clone()),
+            Mount::Prefix {
+                path: mount_path,
+                repo,
+            } => {
+                let prefix: Vec<&str> = mount_path
+                    .as_ref()
+                    .map(|p| p.segments().collect())
+                    .unwrap_or_default();
+                let rest = segments.strip_prefix(prefix.as_slice())?;
+                // `rest` is a run of segments `path` already checked, so it parses whenever it
+                // isn't empty.
+                let rest: git_reflector_repo::Path = rest.join("/").parse().ok()?;
+                Some(repo.join(&rest, git_suffix))
+            }
+        })
+        .ok_or_else(|| ResolveError::NoMount(request.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The mounts the tests resolve through.
+    fn mounts() -> Vec<crate::Mount> {
+        vec![
+            crate::Mount::Prefix {
+                path: Some("github".parse().unwrap()),
+                repo: "git@github.com:*".parse().unwrap(),
+            },
+            crate::Mount::Prefix {
+                path: Some("lab".parse().unwrap()),
+                repo: "ssh://git@gitlab.example:2222/*".parse().unwrap(),
+            },
+            crate::Mount::Exact {
+                path: "backend".parse().unwrap(),
+                repo: "git@github.com:myorg/backend.git".parse().unwrap(),
+            },
+        ]
+    }
+
+    /// Resolves `request`, which the test expects to resolve.
+    fn resolve(request: &str) -> git_reflector_repo::Url {
+        super::resolve(&mounts(), request).unwrap()
+    }
+
+    #[test]
+    fn prefix_mounts() {
+        let u = resolve("/github/myorg/backend.git");
+        assert_eq!(u.to_string(), "git@github.com:myorg/backend");
+        assert_eq!(u.upstream_path(), "myorg/backend.git");
+        assert_eq!(
+            resolve("github/myorg/backend").upstream_path(),
+            "myorg/backend"
+        );
+        assert_eq!(
+            resolve("~/github/myorg/backend/").upstream_path(),
+            "myorg/backend"
+        );
+
+        let u = resolve("/lab/team/sub/p.git");
+        assert_eq!(u.address.port.get(), 2222);
+        assert_eq!(u.upstream_path(), "/team/sub/p.git");
+    }
+
+    #[test]
+    fn exact_mounts() {
+        // The mount's own spelling goes upstream, whatever the client wrote.
+        assert_eq!(resolve("/backend").upstream_path(), "myorg/backend.git");
+        assert_eq!(resolve("/backend.git").upstream_path(), "myorg/backend.git");
+    }
+
+    #[test]
+    fn catch_all_mount() {
+        let all = [crate::Mount::Prefix {
+            path: None,
+            repo: "git@git.example:/srv/git/*".parse().unwrap(),
+        }];
+        let u = super::resolve(&all, "/a/b.git").unwrap();
+        assert_eq!(u.upstream_path(), "/srv/git/a/b.git");
+    }
+
+    #[test]
+    fn refusals() {
+        for request in [
+            "/github",
+            "/github/",
+            "/github/../etc/passwd",
+            "/github/a/-b",
+            "/github/a//b",
+            "//github/a",
+            "/other/a/b",
+            "/backend/x",
+            "",
+        ] {
+            assert!(super::resolve(&mounts(), request).is_err(), "{request}");
+        }
+    }
+}
