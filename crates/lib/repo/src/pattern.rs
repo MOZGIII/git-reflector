@@ -6,18 +6,8 @@
 /// further segments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pattern {
-    /// The user the URL must have.
-    pub user: crate::User,
-
-    /// The host the URL must have.
-    pub host: crate::Host,
-
-    /// The port the URL must have.
-    pub port: std::num::NonZeroU16,
-
-    /// Where the URL's path must start from, unless [`MatchOptions::root`] says it doesn't
-    /// matter.
-    pub root: crate::Root,
+    /// The address the URL must have. Its root counts only if [`MatchOptions::root`] says so.
+    pub address: crate::Address,
 
     /// What the URL's path must look like.
     pub path: PathPattern,
@@ -97,8 +87,8 @@ impl std::str::FromStr for Pattern {
     type Err = ParsePatternError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let parts = crate::address::split(s)?;
-        let path = parts.path.strip_suffix('/').unwrap_or(parts.path);
+        let (address, path) = crate::address::split(s)?;
+        let path = path.strip_suffix('/').unwrap_or(path);
         let path = path.strip_suffix(".git").unwrap_or(path);
         if path.is_empty() {
             return Err(ParsePatternError::EmptyPath);
@@ -127,24 +117,23 @@ impl std::str::FromStr for Pattern {
         } else {
             PathPattern::Exact(globs.try_into().map_err(|_| ParsePatternError::EmptyPath)?)
         };
-        Ok(Self {
-            user: parts.user,
-            host: parts.host,
-            port: parts.port,
-            root: parts.root,
-            path,
-        })
+        Ok(Self { address, path })
     }
 }
 
 impl Pattern {
     /// Whether `url` matches this pattern on a host that treats paths as `options` say.
     pub fn matches(&self, url: &crate::Url, options: MatchOptions) -> bool {
+        let (ours, theirs) = (&self.address, &url.address);
         let root_fits = match options.root {
-            RootMatching::Distinct => self.root == url.root,
+            RootMatching::Distinct => ours.root == theirs.root,
             RootMatching::Equivalent => true,
         };
-        if self.user != url.user || self.host != url.host || self.port != url.port || !root_fits {
+        if ours.user != theirs.user
+            || ours.host != theirs.host
+            || ours.port != theirs.port
+            || !root_fits
+        {
             return false;
         }
         let segments: Vec<&str> = url.path.segments().collect();
@@ -162,7 +151,7 @@ impl Pattern {
 
 impl std::fmt::Display for Pattern {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        crate::address::fmt_prefix(f, &self.user, &self.host, self.port, self.root)?;
+        write!(f, "{}", self.address)?;
         let (globs, prefix): (&[SegmentGlob], bool) = match &self.path {
             PathPattern::Exact(globs) => (globs, false),
             PathPattern::Prefix(globs) => (globs, true),

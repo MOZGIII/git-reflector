@@ -104,9 +104,9 @@ pub enum ParseAddressError {
     Port(String),
 }
 
-/// A URL split into its address and the path that follows it.
-#[derive(Debug)]
-pub struct Parts<'a> {
+/// Where repositories live: the SSH endpoint, the user to log in as, and where paths start from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Address {
     /// The user to log in as.
     pub user: User,
 
@@ -116,15 +116,32 @@ pub struct Parts<'a> {
     /// The port to connect to.
     pub port: std::num::NonZeroU16,
 
-    /// Where `path` starts from.
+    /// Where repository paths start from.
     pub root: Root,
-
-    /// The rest of the URL, with the `/` or `~/` that gave `root` taken off.
-    pub path: &'a str,
 }
 
-/// Splits a URL in either git remote form into its address and its path.
-pub fn split(s: &str) -> Result<Parts<'_>, ParseAddressError> {
+/// The URL up to where the path starts, in the shortest git remote form that keeps the port
+/// and the root.
+impl std::fmt::Display for Address {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            user,
+            host,
+            port,
+            root,
+        } = self;
+        match (*port == DEFAULT_PORT, root) {
+            (true, Root::Home) => write!(f, "{user}@{host}:"),
+            (true, Root::Absolute) => write!(f, "{user}@{host}:/"),
+            (false, Root::Home) => write!(f, "ssh://{user}@{host}:{port}/~/"),
+            (false, Root::Absolute) => write!(f, "ssh://{user}@{host}:{port}/"),
+        }
+    }
+}
+
+/// Splits a URL in either git remote form into its address and the rest, with the `/` or `~/`
+/// that gave the root taken off.
+pub fn split(s: &str) -> Result<(Address, &str), ParseAddressError> {
     let (user, host, port, root, path) = if let Some(rest) = s.strip_prefix("ssh://") {
         let (authority, path) = rest.split_once('/').ok_or(ParseAddressError::Syntax)?;
         let (user, host_port) = authority.split_once('@').ok_or(ParseAddressError::Syntax)?;
@@ -153,13 +170,13 @@ pub fn split(s: &str) -> Result<Parts<'_>, ParseAddressError> {
     };
     let user = User::parse(user).ok_or_else(|| ParseAddressError::User(user.to_owned()))?;
     let host = Host::parse(host).ok_or_else(|| ParseAddressError::Host(host.to_owned()))?;
-    Ok(Parts {
+    let address = Address {
         user,
         host,
         port,
         root,
-        path,
-    })
+    };
+    Ok((address, path))
 }
 
 /// Splits `s` after its host: a bracketed IPv6 address, or everything up to the first `:`.
@@ -170,23 +187,6 @@ fn split_host(s: &str) -> (&str, &str) {
         s.find(':').unwrap_or(s.len())
     };
     s.split_at(end)
-}
-
-/// Writes the address part of a URL, up to where the path starts, in the shortest git remote
-/// form that keeps `port` and `root`.
-pub fn fmt_prefix(
-    f: &mut std::fmt::Formatter<'_>,
-    user: &User,
-    host: &Host,
-    port: std::num::NonZeroU16,
-    root: Root,
-) -> std::fmt::Result {
-    match (port == DEFAULT_PORT, root) {
-        (true, Root::Home) => write!(f, "{user}@{host}:"),
-        (true, Root::Absolute) => write!(f, "{user}@{host}:/"),
-        (false, Root::Home) => write!(f, "ssh://{user}@{host}:{port}/~/"),
-        (false, Root::Absolute) => write!(f, "ssh://{user}@{host}:{port}/"),
-    }
 }
 
 /// Whether `seg` is a safe path segment: it starts with a letter, a digit or `_`, and has only

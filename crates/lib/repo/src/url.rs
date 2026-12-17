@@ -3,17 +3,8 @@
 /// A repository on an upstream host.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Url {
-    /// The user to log in as.
-    pub user: crate::User,
-
-    /// The host to connect to.
-    pub host: crate::Host,
-
-    /// The port to connect to.
-    pub port: std::num::NonZeroU16,
-
-    /// Where the path starts from.
-    pub root: crate::Root,
+    /// Where the repository lives.
+    pub address: crate::Address,
 
     /// The repository path.
     pub path: Path,
@@ -26,11 +17,48 @@ pub struct Url {
 }
 
 /// A repository path: one or more safe segments joined with `/`, without a leading or trailing
-/// `/` and without a `.git` suffix.
+/// `/`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Path(String);
 
+/// Why a string isn't a repository path.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ParsePathError {
+    /// There are no segments.
+    #[error("the repository path is empty")]
+    Empty,
+
+    /// A segment isn't safe to pass upstream.
+    #[error("invalid path segment {0:?}")]
+    Segment(String),
+}
+
+impl std::str::FromStr for Path {
+    type Err = ParsePathError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s.is_empty() {
+            return Err(ParsePathError::Empty);
+        }
+        match s.split('/').find(|seg| !crate::address::valid_segment(seg)) {
+            Some(seg) => Err(ParsePathError::Segment(seg.to_owned())),
+            None => Ok(Self(s.to_owned())),
+        }
+    }
+}
+
 impl Path {
+    /// Parses a path as a git remote spells it: an optional trailing `/`, then an optional
+    /// `.git` suffix. Returns the path and whether the suffix was there.
+    pub fn parse_with_git_suffix(s: &str) -> Result<(Self, bool), ParsePathError> {
+        let s = s.strip_suffix('/').unwrap_or(s);
+        let (s, git_suffix) = match s.strip_suffix(".git") {
+            Some(s) => (s, true),
+            None => (s, false),
+        };
+        Ok((s.parse()?, git_suffix))
+    }
+
     /// The path, segments joined with `/`.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -39,6 +67,11 @@ impl Path {
     /// The path segments.
     pub fn segments(&self) -> std::str::Split<'_, char> {
         self.0.split('/')
+    }
+
+    /// The segments of `self`, then those of `rest`.
+    pub fn join(&self, rest: &Self) -> Self {
+        Self(format!("{}/{}", self.0, rest.0))
     }
 }
 
@@ -55,40 +88,20 @@ pub enum ParseUrlError {
     #[error(transparent)]
     Address(#[from] crate::ParseAddressError),
 
-    /// Nothing names a repository after the host.
-    #[error("the repository path is empty")]
-    EmptyPath,
-
-    /// A path segment isn't safe to pass upstream.
-    #[error("invalid path segment {0:?}")]
-    Segment(String),
+    /// The path is malformed.
+    #[error(transparent)]
+    Path(#[from] ParsePathError),
 }
 
 impl std::str::FromStr for Url {
     type Err = ParseUrlError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let parts = crate::address::split(s)?;
-        let path = parts.path.strip_suffix('/').unwrap_or(parts.path);
-        let (path, git_suffix) = match path.strip_suffix(".git") {
-            Some(path) => (path, true),
-            None => (path, false),
-        };
-        if path.is_empty() {
-            return Err(ParseUrlError::EmptyPath);
-        }
-        if let Some(seg) = path
-            .split('/')
-            .find(|seg| !crate::address::valid_segment(seg))
-        {
-            return Err(ParseUrlError::Segment(seg.to_owned()));
-        }
+        let (address, path) = crate::address::split(s)?;
+        let (path, git_suffix) = Path::parse_with_git_suffix(path)?;
         Ok(Self {
-            user: parts.user,
-            host: parts.host,
-            port: parts.port,
-            root: parts.root,
-            path: Path(path.to_owned()),
+            address,
+            path,
             git_suffix,
         })
     }
@@ -97,7 +110,7 @@ impl std::str::FromStr for Url {
 impl Url {
     /// The path to ask the upstream git server for.
     pub fn upstream_path(&self) -> String {
-        let root = match self.root {
+        let root = match self.address.root {
             crate::Root::Home => "",
             crate::Root::Absolute => "/",
         };
@@ -109,8 +122,7 @@ impl Url {
 /// The canonical spelling, without a `.git` suffix.
 impl std::fmt::Display for Url {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        crate::address::fmt_prefix(f, &self.user, &self.host, self.port, self.root)?;
-        write!(f, "{}", self.path)
+        write!(f, "{}{}", self.address, self.path)
     }
 }
 
@@ -124,10 +136,10 @@ mod tests {
     #[test]
     fn scp_form() {
         let u = url("git@GitHub.com:myorg/backend.git");
-        assert_eq!(u.user.as_str(), "git");
-        assert_eq!(u.host.as_str(), "github.com");
-        assert_eq!(u.port, crate::DEFAULT_PORT);
-        assert_eq!(u.root, crate::Root::Home);
+        assert_eq!(u.address.user.as_str(), "git");
+        assert_eq!(u.address.host.as_str(), "github.com");
+        assert_eq!(u.address.port, crate::DEFAULT_PORT);
+        assert_eq!(u.address.root, crate::Root::Home);
         assert_eq!(u.path.as_str(), "myorg/backend");
         assert!(u.git_suffix);
         assert_eq!(u.upstream_path(), "myorg/backend.git");
@@ -137,9 +149,9 @@ mod tests {
     #[test]
     fn ssh_form() {
         let u = url("ssh://git@git.corp.example:2222/team/sub/proj");
-        assert_eq!(u.host.as_str(), "git.corp.example");
-        assert_eq!(u.port.get(), 2222);
-        assert_eq!(u.root, crate::Root::Absolute);
+        assert_eq!(u.address.host.as_str(), "git.corp.example");
+        assert_eq!(u.address.port.get(), 2222);
+        assert_eq!(u.address.root, crate::Root::Absolute);
         assert_eq!(u.path.as_str(), "team/sub/proj");
         assert_eq!(u.upstream_path(), "/team/sub/proj");
         assert_eq!(
@@ -171,10 +183,10 @@ mod tests {
     #[test]
     fn ipv6_hosts() {
         let u = url("ssh://git@[2001:DB8::1]:2222/x");
-        assert_eq!(u.host.as_str(), "[2001:db8::1]");
-        assert_eq!(u.host.connect_name(), "2001:db8::1");
-        assert_eq!(u.port.get(), 2222);
-        assert_eq!(url("git@[::1]:x").host.as_str(), "[::1]");
+        assert_eq!(u.address.host.as_str(), "[2001:db8::1]");
+        assert_eq!(u.address.host.connect_name(), "2001:db8::1");
+        assert_eq!(u.address.port.get(), 2222);
+        assert_eq!(url("git@[::1]:x").address.host.as_str(), "[::1]");
     }
 
     #[test]

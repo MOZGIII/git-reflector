@@ -4,10 +4,12 @@
 mod address;
 pub mod glob;
 mod pattern;
+mod prefix;
 mod url;
 
-pub use self::address::{DEFAULT_PORT, Host, ParseAddressError, Root, User};
+pub use self::address::{Address, DEFAULT_PORT, Host, ParseAddressError, Root, User};
 pub use self::pattern::{
     MatchOptions, ParsePatternError, PathPattern, Pattern, RootMatching, SegmentGlob,
 };
-pub use self::url::{ParseUrlError, Path, Url};
+pub use self::prefix::{ParseUrlPrefixError, UrlPrefix};
+pub use self::url::{ParsePathError, ParseUrlError, Path, Url};
