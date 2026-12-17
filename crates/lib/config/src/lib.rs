@@ -215,8 +215,8 @@ pub enum AccessError {
     #[error("unknown upstream_credential {0:?}: define it under [upstream_credentials]")]
     UnknownCredential(String),
 
-    /// The repository pattern is invalid.
-    #[error("repo: {0}")]
+    /// The URL pattern is invalid.
+    #[error("url: {0}")]
     Pattern(git_reflector_repo::ParsePatternError),
 
     /// `push_refs` or `allow_delete` is set on a read-only rule.
@@ -520,7 +520,7 @@ fn parse_access(
         .find(|(name, _)| name.as_str() == raw.upstream_credential)
         .map(|(_, credential)| std::sync::Arc::clone(credential))
         .ok_or_else(|| AccessError::UnknownCredential(raw.upstream_credential.clone()))?;
-    let repo = raw.repo.parse().map_err(AccessError::Pattern)?;
+    let repo = raw.url.parse().map_err(AccessError::Pattern)?;
     let permission = match raw.allow {
         raw::RawAllow::Ro => {
             if raw.push_refs.is_some() || raw.allow_delete.is_some() {

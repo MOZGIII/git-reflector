@@ -95,7 +95,7 @@ repo = "git@gitlab.com:*"
 #
 # [[repository]]
 # identities = ["vm-claude"]
-# repo = "git@github.com:myorg/backend"
+# url = "git@github.com:myorg/backend"
 # allow = "rw"                         # "ro" (fetch, clone) or "rw" (also push)
 # push_refs = ["refs/heads/agent/*"]   # optional: the refs a push may change; "*" matches across "/"
 # allow_delete = false                 # optional, default false: refuse ref deletions
@@ -103,6 +103,6 @@ repo = "git@gitlab.com:*"
 #
 # [[repository]]
 # identities = ["vm-claude"]
-# repo = "git@github.com:myorg/*"
+# url = "git@github.com:myorg/*"
 # allow = "ro"
 # upstream_credential = "me"

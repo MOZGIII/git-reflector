@@ -128,8 +128,8 @@ pub struct RawRepository {
     /// The identities the rule is for.
     pub identities: Vec<String>,
 
-    /// A repository pattern.
-    pub repo: String,
+    /// A pattern over the URLs of the repositories the entry is for.
+    pub url: String,
 
     /// Read-only or read-write.
     pub allow: RawAllow,

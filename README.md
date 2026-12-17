@@ -75,14 +75,14 @@ repo = "git@github.com:*"
 
 [[repository]]
 identities = ["vm-claude"]
-repo = "git@github.com:myorg/backend"
+url = "git@github.com:myorg/backend"
 allow = "rw"
 push_refs = ["refs/heads/agent/*"]
 upstream_credential = "me"
 
 [[repository]]
 identities = ["vm-claude", "ci-runner"]
-repo = "git@github.com:someone/their-lib"
+url = "git@github.com:someone/their-lib"
 allow = "ro"
 upstream_credential = "lib-deploy"
 ```
