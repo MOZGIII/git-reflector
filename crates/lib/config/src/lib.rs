@@ -34,9 +34,9 @@ pub struct Config {
     /// Every upstream credential chain.
     pub credentials: std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
 
-    /// The SSH host keys pinned for each upstream host.
+    /// The SSH host keys pinned for each upstream host, or port of one.
     pub host_keys:
-        std::collections::HashMap<git_reflector_repo::Host, Vec<ssh_key::public::KeyData>>,
+        std::collections::HashMap<git_reflector_repo::HostSelector, Vec<ssh_key::public::KeyData>>,
 
     /// Who may reach what, and with which credential.
     pub policy: git_reflector_policy::Policy<std::sync::Arc<CredentialChain>>,
@@ -134,13 +134,13 @@ pub enum CheckError {
 /// What is wrong with a host entry.
 #[derive(Debug, thiserror::Error)]
 pub enum HostError {
-    /// The host is invalid.
+    /// The host, or its port, is invalid.
     #[error(transparent)]
-    Host(#[from] git_reflector_repo::ParseHostError),
+    Host(#[from] git_reflector_repo::ParseHostSelectorError),
 
-    /// Another entry is for the same host, spelled in another case.
-    #[error("{0} has another entry, spelled in another case")]
-    Duplicate(git_reflector_repo::Host),
+    /// Another entry is for the same host and port, spelled differently.
+    #[error("{0} has another entry, spelled differently")]
+    Duplicate(git_reflector_repo::HostSelector),
 
     /// A host key isn't an OpenSSH public key.
     #[error("invalid host key: {0}")]
@@ -359,6 +359,16 @@ impl Config {
         })
     }
 
+    /// The SSH host keys pinned for the host at `address`: those for its exact port if any are
+    /// listed, else those for the whole host.
+    pub fn pinned_keys(
+        &self,
+        address: &git_reflector_repo::Address,
+    ) -> &[ssh_key::public::KeyData] {
+        git_reflector_repo::HostSelector::lookup(&self.host_keys, address)
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// What in the configuration is allowed but likely a mistake, as far as the configuration
     /// itself shows: nothing here looks at the file system.
     pub fn warnings(&self) -> Vec<Warning> {
@@ -393,7 +403,7 @@ fn parse_host(
     raw: file::Host,
 ) -> Result<
     (
-        git_reflector_repo::Host,
+        git_reflector_repo::HostSelector,
         git_reflector_repo::MatchOptions,
         Vec<ssh_key::public::KeyData>,
     ),

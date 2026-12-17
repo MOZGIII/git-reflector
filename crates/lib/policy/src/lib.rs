@@ -16,9 +16,12 @@ pub struct Policy<C> {
     /// The identity each client key belongs to.
     pub identities: std::collections::HashMap<ssh_key::public::KeyData, IdentityName>,
 
-    /// How each upstream host treats repository paths. Hosts not listed get the defaults.
-    pub hosts:
-        std::collections::HashMap<git_reflector_repo::Host, git_reflector_repo::MatchOptions>,
+    /// How each upstream host, or port of one, treats repository paths. Hosts not listed get
+    /// the defaults.
+    pub hosts: std::collections::HashMap<
+        git_reflector_repo::HostSelector,
+        git_reflector_repo::MatchOptions,
+    >,
 
     /// The rewrites, in order: the first that fits a request path maps it.
     pub rewrites: Vec<Rewrite>,
@@ -73,12 +76,14 @@ impl<C> Policy<C> {
         self.identities.get(key)
     }
 
-    /// How `host` treats repository paths.
+    /// How the host at `address` treats repository paths.
     pub fn match_options(
         &self,
-        host: &git_reflector_repo::Host,
+        address: &git_reflector_repo::Address,
     ) -> git_reflector_repo::MatchOptions {
-        self.hosts.get(host).copied().unwrap_or_default()
+        git_reflector_repo::HostSelector::lookup(&self.hosts, address)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// Maps a path a client asked for to the upstream repository it names.
@@ -92,7 +97,7 @@ impl<C> Policy<C> {
         identity: &IdentityName,
         repo: &git_reflector_repo::Url,
     ) -> Result<(usize, &AccessRule<C>), NoRuleError> {
-        let options = self.match_options(&repo.address.host);
+        let options = self.match_options(&repo.address);
         self.access
             .iter()
             .enumerate()
@@ -164,7 +169,7 @@ mod tests {
         crate::Policy {
             identities: [(key(K1), id("alice")), (key(K2), id("bob"))].into(),
             hosts: [(
-                url("git@github.com:x").address.host,
+                "github.com".parse().unwrap(),
                 git_reflector_repo::MatchOptions {
                     case: git_reflector_repo::glob::Case::Insensitive,
                     leading_slash: git_reflector_repo::LeadingSlash::Ignored,

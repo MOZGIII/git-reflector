@@ -144,10 +144,7 @@ async fn relay(
 ) {
     let target = git_reflector_upstream::Target {
         address: &plan.repo.address,
-        pinned_keys: config
-            .host_keys
-            .get(&plan.repo.address.host)
-            .map_or(&[], Vec::as_slice),
+        pinned_keys: config.pinned_keys(&plan.repo.address),
         known_hosts: config.known_hosts.as_deref(),
         agent: config.agent.as_ref(),
     };

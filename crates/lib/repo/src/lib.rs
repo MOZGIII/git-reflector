@@ -5,6 +5,7 @@ mod address;
 pub mod glob;
 mod pattern;
 mod prefix;
+mod selector;
 mod url;
 
 pub use self::address::{
@@ -14,4 +15,5 @@ pub use self::pattern::{
     LeadingSlash, MatchOptions, ParsePatternError, PathPattern, Pattern, SegmentGlob,
 };
 pub use self::prefix::{ParseUrlPrefixError, UrlPrefix};
+pub use self::selector::{HostSelector, ParseHostSelectorError};
 pub use self::url::{ParsePathError, ParseUrlError, Path, Url};

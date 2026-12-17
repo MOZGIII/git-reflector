@@ -55,7 +55,7 @@ pub fn instead_of<C>(
     for rewrite in &policy.rewrites {
         match rewrite {
             git_reflector_policy::Rewrite::Prefix { path, url } => {
-                let options = policy.match_options(&url.address.host);
+                let options = policy.match_options(&url.address);
                 let reflector = match path {
                     Some(path) => format!("{base}{path}/"),
                     None => base.to_owned(),
@@ -69,7 +69,7 @@ pub fn instead_of<C>(
                 }
             }
             git_reflector_policy::Rewrite::Exact { path, url } => {
-                let options = policy.match_options(&url.address.host);
+                let options = policy.match_options(&url.address);
                 let covered = policy.rewrites.iter().any(|other| {
                     matches!(
                         other,

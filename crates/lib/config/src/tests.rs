@@ -41,6 +41,9 @@ leading_slash = "ignored"
 [hosts."git.example"]
 keys = ["{K1}"]
 
+[hosts."git.example:2222"]
+keys = ["{K2}"]
+
 [[rewrites]]
 path = "/github/*"
 url = "git@github.com:*"
@@ -101,14 +104,27 @@ fn full_config() {
     assert_eq!(c.policy.rewrites.len(), 3);
     assert_eq!(c.policy.access.len(), 2);
 
-    let github: git_reflector_repo::Host = "github.com".parse().unwrap();
+    let address = |url: &str| url.parse::<git_reflector_repo::Url>().unwrap().address;
     assert_eq!(
-        c.policy.match_options(&github).case,
+        c.policy.match_options(&address("git@github.com:x")).case,
         git_reflector_repo::glob::Case::Insensitive
     );
-    let example: git_reflector_repo::Host = "git.example".parse().unwrap();
-    assert_eq!(c.host_keys[&example].len(), 1);
-    assert!(!c.host_keys.contains_key(&github));
+    let key = |line: &str| {
+        ssh_key::PublicKey::from_openssh(line)
+            .unwrap()
+            .key_data()
+            .clone()
+    };
+    assert_eq!(c.pinned_keys(&address("git@git.example:x")), [key(K1)]);
+    assert_eq!(
+        c.pinned_keys(&address("ssh://git@git.example:2222/x")),
+        [key(K2)]
+    );
+    assert_eq!(
+        c.pinned_keys(&address("ssh://git@git.example:2200/x")),
+        [key(K1)]
+    );
+    assert_eq!(c.pinned_keys(&address("git@github.com:x")), []);
 
     let backend = c.policy.resolve("/github/MyOrg/backend").unwrap();
     let grant = c.policy.authorize_write(&id("alice"), &backend).unwrap();
@@ -202,6 +218,9 @@ fn rejects_bad_configs() {
         // Hosts.
         "[hosts.\"a/b\"]".to_owned(),
         "[hosts.h]\n[hosts.H]".to_owned(),
+        "[hosts.\"h:22\"]\n[hosts.\"H:22\"]".to_owned(),
+        "[hosts.\"h:0\"]".to_owned(),
+        "[hosts.\"h:x\"]".to_owned(),
         "[hosts.h]\nhost = \"h\"".to_owned(),
         "[hosts.h]\ncase = \"upper\"".to_owned(),
         "[hosts.h]\nkeys = [\"nope\"]".to_owned(),
@@ -250,7 +269,7 @@ fn host_errors_name_the_entry() {
     let error = try_parse("[hosts.h]\n[hosts.H]").unwrap_err();
     assert_eq!(
         error.to_string(),
-        "hosts.\"h\": h has another entry, spelled in another case"
+        "hosts.\"h\": h has another entry, spelled differently"
     );
 }
 

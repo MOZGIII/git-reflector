@@ -114,6 +114,9 @@ path in another case slips past the rules written for that path and may hit a br
 A host with `keys` must present one of them, and `known_hosts` doesn't count for it. A host without
 keys is checked against the `known_hosts` file, if one is configured, and refused otherwise.
 
+A `[hosts]` key is a host, or a host and port: `[hosts."git.example:2222"]` applies to that port
+only, and wins over `[hosts."git.example"]` there.
+
 ## On each client
 
 1. Give it its own key pair, and put the public key under `[identities]`.

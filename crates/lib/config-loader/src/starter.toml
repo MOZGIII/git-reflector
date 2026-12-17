@@ -36,7 +36,8 @@ audit_log = "audit.jsonl"
 # An agent key, and a key file for when the agent doesn't have it:
 # me-or-file = [{ agent = "SHA256:..." }, { key_file = "~/.ssh/id_ed25519" }]
 
-# What the reflector knows about upstream hosts:
+# What the reflector knows about upstream hosts, by host name or address. A key can also name one
+# port, as in [hosts."git.example:2222"]; an entry for the exact port wins over the host's own.
 #   case = "insensitive"  repository paths match regardless of case (default "sensitive").
 #                         Set it for hosts that ignore case: otherwise a client that spells a
 #                         path differently slips past the rules written for it.
