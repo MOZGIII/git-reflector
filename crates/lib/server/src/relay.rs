@@ -166,8 +166,10 @@ async fn relay<L: gr_audit::Log>(
 ) {
     let target = gr_upstream::Target {
         address: &plan.repo.address,
-        pinned_keys: setup.config.pinned_keys(&plan.repo.address),
-        known_hosts: setup.known_hosts.as_ref(),
+        host_key_trust: gr_upstream::HostKeyTrust::choose(
+            setup.config.pinned_keys(&plan.repo.address),
+            setup.known_hosts.as_ref(),
+        ),
         agent: setup.config.agent.as_ref(),
         key_exchange: setup.config.key_exchange,
     };

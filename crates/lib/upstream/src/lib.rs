@@ -27,7 +27,7 @@ const POST_QUANTUM_KEX: [russh::kex::Name; 5] = [
     russh::kex::MLKEM1024NISTP384_SHA384,
 ];
 
-/// The algorithms the reflector offers, on both sides, for `key_exchange`: russh's defaults,
+/// The preferred algorithms for `key_exchange`: russh's defaults,
 /// with every post-quantum hybrid key exchange first, and the classical ones after them or not
 /// at all. The markers russh lists among the key exchanges, for extension negotiation and strict
 /// key exchange, stay either way.
@@ -52,17 +52,42 @@ pub fn preferred_algorithms(key_exchange: gr_config::KeyExchange) -> russh::Pref
     }
 }
 
+/// What tells an upstream host's key is the right one.
+#[derive(Debug, Clone, Copy)]
+pub enum HostKeyTrust<'a> {
+    /// The key is one of these, pinned for the host.
+    Pinned(&'a Slice1<ssh_key::public::KeyData>),
+
+    /// The key is in these `known_hosts` entries.
+    KnownHosts(&'a std::sync::Arc<KnownHosts>),
+
+    /// Nothing does: every key is refused.
+    NoKeys,
+}
+
+impl<'a> HostKeyTrust<'a> {
+    /// The host's `pinned` keys if it has any, which `known_hosts` doesn't add to, or else the
+    /// `known_hosts` entries if there are any.
+    pub fn choose(
+        pinned: Option<&'a Slice1<ssh_key::public::KeyData>>,
+        known_hosts: Option<&'a std::sync::Arc<KnownHosts>>,
+    ) -> Self {
+        match (pinned, known_hosts) {
+            (Some(keys), _) => Self::Pinned(keys),
+            (None, Some(known_hosts)) => Self::KnownHosts(known_hosts),
+            (None, None) => Self::NoKeys,
+        }
+    }
+}
+
 /// What to connect to, and how to tell it is the right host.
 #[derive(Debug, Clone, Copy)]
 pub struct Target<'a> {
     /// Where the repository lives.
     pub address: &'a gr_repo::Address,
 
-    /// The host keys pinned for the host, if any are.
-    pub pinned_keys: Option<&'a Slice1<ssh_key::public::KeyData>>,
-
-    /// The `known_hosts` entries for hosts without pinned keys.
-    pub known_hosts: Option<&'a std::sync::Arc<KnownHosts>>,
+    /// What tells the host's key is the right one.
+    pub host_key_trust: HostKeyTrust<'a>,
 
     /// The SSH agent, if not the platform's default.
     pub agent: Option<&'a gr_config::AgentLocation>,
@@ -122,11 +147,22 @@ fn describe_failures(failures: &Slice1<LoginError>) -> String {
     }
 }
 
+/// What a login offered an upstream host.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Offered {
+    /// The key in a key file.
+    #[error("key file {}", .0.display())]
+    KeyFile(std::path::PathBuf),
+
+    /// The SSH agent's keys that fit the credential.
+    #[error("the SSH agent key(s)")]
+    AgentKeys,
+}
+
 /// Why logging in to an upstream host failed.
 #[derive(Debug, thiserror::Error)]
 pub enum LoginError {
-    /// The key file isn't among those loaded with the configuration, as when it couldn't be
-    /// read or decrypted then.
+    /// The key file isn't among the loaded ones.
     #[error("key file {} isn't loaded", .0.display())]
     KeyFileNotLoaded(std::path::PathBuf),
 
@@ -147,13 +183,13 @@ pub enum LoginError {
     AgentSign(Box<russh::AgentAuthError>),
 
     /// The host turned down every key offered.
-    #[error("{host} rejected {what}")]
+    #[error("{host} rejected {offered}")]
     Rejected {
         /// The host.
         host: String,
 
         /// What was offered.
-        what: String,
+        offered: Offered,
     },
 
     /// The SSH session failed during the login.
@@ -259,7 +295,7 @@ async fn login(
             } else {
                 Err(LoginError::Rejected {
                     host: address.host.to_string(),
-                    what: format!("key file {}", key_file.path.display()),
+                    offered: Offered::KeyFile(key_file.path.clone()),
                 })
             }
         }
@@ -280,7 +316,7 @@ async fn login(
             }
             Err(LoginError::Rejected {
                 host: address.host.to_string(),
-                what: "the SSH agent key(s)".to_owned(),
+                offered: Offered::AgentKeys,
             })
         }
     }

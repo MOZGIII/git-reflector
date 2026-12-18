@@ -12,7 +12,7 @@ pub struct KnownHosts {
 #[error("line {line}: {error}")]
 pub struct SkippedLine {
     /// The line's number, counted from 1.
-    pub line: usize,
+    pub line: std::num::NonZeroUsize,
 
     /// Why it didn't parse.
     pub error: ssh_key::Error,
@@ -40,7 +40,11 @@ impl KnownHosts {
     pub fn parse(text: &str) -> (Self, Vec<SkippedLine>) {
         let mut entries = Vec::new();
         let mut skipped = Vec::new();
-        for (line, text) in (1..).zip(text.lines()) {
+        for (line, text) in std::iter::successors(Some(std::num::NonZeroUsize::MIN), |line| {
+            line.checked_add(1)
+        })
+        .zip(text.lines())
+        {
             let text = text.split_once('#').map_or(text, |(text, _)| text).trim();
             if text.is_empty() {
                 continue;
@@ -106,7 +110,8 @@ fn matches_host(patterns: &ssh_key::known_hosts::HostPatterns, name: &str) -> bo
             matched
         }
         ssh_key::known_hosts::HostPatterns::HashedName { salt, hash } => {
-            use hmac::{KeyInit as _, Mac as _};
+            use hmac::KeyInit as _;
+            use hmac::Mac as _;
             hmac::Hmac::<sha1::Sha1>::new_from_slice(salt)
                 .is_ok_and(|mac| mac.chain_update(name).verify_slice(hash).is_ok())
         }
@@ -223,7 +228,8 @@ mod tests {
     fn hashed_names() {
         // `ssh-keygen -H` output for `git.example`, with the salt and hash this test computes.
         use base64ct::Encoding as _;
-        use hmac::{KeyInit as _, Mac as _};
+        use hmac::KeyInit as _;
+        use hmac::Mac as _;
         let salt = b"0123456789abcdefghij";
         let hash = hmac::Hmac::<sha1::Sha1>::new_from_slice(salt)
             .unwrap()
@@ -264,7 +270,7 @@ mod tests {
         let (known_hosts, skipped) =
             super::KnownHosts::parse(&format!("garbage\ngit.example {KEY}\n"));
         assert_eq!(skipped.len(), 1);
-        assert_eq!(skipped[0].line, 1);
+        assert_eq!(skipped[0].line.get(), 1);
         assert_eq!(
             known_hosts.standing(
                 "git.example",

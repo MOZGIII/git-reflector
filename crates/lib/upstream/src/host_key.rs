@@ -82,14 +82,23 @@ pub struct HostKeyChecker {
     /// The port to check against `known_hosts`.
     port: std::num::NonZeroU16,
 
-    /// The keys pinned for the host, if any are.
-    pinned: Option<Vec1<ssh_key::public::KeyData>>,
-
-    /// The `known_hosts` entries, if any.
-    known_hosts: Option<std::sync::Arc<crate::KnownHosts>>,
+    /// What tells the host's key is the right one.
+    trust: Trust,
 
     /// Where to record why a key was turned down.
     rejection: std::sync::Arc<RejectionSlot>,
+}
+
+/// [`crate::HostKeyTrust`], held by the checker.
+enum Trust {
+    /// The key is one of these, pinned for the host.
+    Pinned(Vec1<ssh_key::public::KeyData>),
+
+    /// The key is in these `known_hosts` entries.
+    KnownHosts(std::sync::Arc<crate::KnownHosts>),
+
+    /// Nothing does: every key is refused.
+    NoKeys,
 }
 
 impl HostKeyChecker {
@@ -99,8 +108,13 @@ impl HostKeyChecker {
         let check = Self {
             host: target.address.host.connect_name().to_owned(),
             port: target.address.port,
-            pinned: target.pinned_keys.map(Slice1::to_vec1),
-            known_hosts: target.known_hosts.cloned(),
+            trust: match target.host_key_trust {
+                crate::HostKeyTrust::Pinned(keys) => Trust::Pinned(keys.to_vec1()),
+                crate::HostKeyTrust::KnownHosts(known_hosts) => {
+                    Trust::KnownHosts(std::sync::Arc::clone(known_hosts))
+                }
+                crate::HostKeyTrust::NoKeys => Trust::NoKeys,
+            },
             rejection: std::sync::Arc::clone(&rejection),
         };
         (check, rejection)
@@ -116,21 +130,24 @@ impl HostKeyChecker {
         };
         let target = format!("{}:{}", self.host, self.port);
         let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
-        if let Some(pinned) = &self.pinned {
-            return if pinned.contains(key.key_data()) {
-                Ok(())
-            } else {
-                Err(HostKeyError::NotPinned {
+        let known_hosts = match &self.trust {
+            Trust::Pinned(pinned) => {
+                return if pinned.contains(key.key_data()) {
+                    Ok(())
+                } else {
+                    Err(HostKeyError::NotPinned {
+                        target,
+                        fingerprint,
+                    })
+                };
+            }
+            Trust::KnownHosts(known_hosts) => known_hosts,
+            Trust::NoKeys => {
+                return Err(HostKeyError::Unknown {
                     target,
                     fingerprint,
-                })
-            };
-        }
-        let Some(known_hosts) = &self.known_hosts else {
-            return Err(HostKeyError::Unknown {
-                target,
-                fingerprint,
-            });
+                });
+            }
         };
         match known_hosts.standing(&self.host, self.port, key) {
             crate::KeyStanding::Known => Ok(()),
@@ -197,8 +214,10 @@ mod tests {
             known_hosts.map(|text| std::sync::Arc::new(crate::KnownHosts::parse(text).0));
         let target = crate::Target {
             address: &url.address,
-            pinned_keys: Slice1::try_from_slice(&pinned).ok(),
-            known_hosts: known_hosts.as_ref(),
+            host_key_trust: crate::HostKeyTrust::choose(
+                Slice1::try_from_slice(&pinned).ok(),
+                known_hosts.as_ref(),
+            ),
             agent: None,
             key_exchange: gr_config::KeyExchange::default(),
         };
