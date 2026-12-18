@@ -379,6 +379,10 @@ enum ServiceError {
     /// A service manager command couldn't run or failed.
     #[error(transparent)]
     Command(#[from] ServiceCommandError),
+
+    /// The current user's ID couldn't be found.
+    #[error(transparent)]
+    UserId(#[from] UserIdError),
 }
 
 /// Why what the service is to run couldn't be worked out.
@@ -388,7 +392,11 @@ enum ServiceDefinitionError {
     #[error(transparent)]
     Config(#[from] git_reflector_config_loader::LoadError),
 
-    /// The binary or the configuration file has no absolute path.
+    /// The running binary's path couldn't be found.
+    #[error("finding the git-reflector binary: {0}")]
+    CurrentExe(std::io::Error),
+
+    /// The configuration file has no absolute path.
     #[error(transparent)]
     File(#[from] ServiceFileError),
 }
@@ -406,22 +414,43 @@ struct ServiceFileError {
 
 /// A service manager command couldn't run or failed.
 #[derive(Debug, thiserror::Error)]
-#[error("`{command}` {outcome}")]
-struct ServiceCommandError {
-    /// The command.
-    command: String,
+enum ServiceCommandError {
+    /// The command couldn't be started.
+    #[error("`{command}` didn't run: {error}")]
+    NotRun {
+        /// The command.
+        command: String,
 
-    /// What went wrong.
-    outcome: String,
+        /// What failed.
+        error: std::io::Error,
+    },
+
+    /// The command ran and failed.
+    #[error("`{command}` failed: {status}")]
+    Failed {
+        /// The command.
+        command: String,
+
+        /// How it ended.
+        status: std::process::ExitStatus,
+    },
+}
+
+/// Why the current user's ID couldn't be found.
+#[derive(Debug, thiserror::Error)]
+enum UserIdError {
+    /// `id -u` couldn't run or failed.
+    #[error(transparent)]
+    Command(#[from] ServiceCommandError),
+
+    /// `id -u` printed something other than a number.
+    #[error("`id -u` printed {0:?}, not a user ID")]
+    Output(String),
 }
 
 /// Why `identities add` failed.
 #[derive(Debug, thiserror::Error)]
 enum IdentitiesAddError {
-    /// The configuration couldn't be loaded.
-    #[error(transparent)]
-    Config(#[from] git_reflector_config_loader::LoadError),
-
     /// The identity's name is invalid.
     #[error(transparent)]
     IdentityName(#[from] git_reflector_policy::ParseIdentityNameError),
@@ -736,7 +765,7 @@ fn validate(config_path: &std::path::Path) -> Result<std::process::ExitCode, set
 
 /// Why the policy refuses what `check` asks about.
 #[derive(Debug, thiserror::Error)]
-enum Denial {
+enum DenialError {
     /// The request path names no repository.
     #[error(transparent)]
     Resolve(#[from] git_reflector_policy::ResolveError),
@@ -785,7 +814,7 @@ fn check(
                 (grant.index, grant.rule)
             }
         };
-        Ok::<_, Denial>((repo, index, rule))
+        Ok::<_, DenialError>((repo, index, rule))
     })();
     match decision {
         Ok((repo, index, rule)) => {
@@ -956,10 +985,7 @@ fn service_for(
     let config = git_reflector_config_loader::load(config_path)?;
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
-        .map_err(|error| ServiceFileError {
-            path: "the git-reflector binary".into(),
-            error,
-        })?;
+        .map_err(ServiceDefinitionError::CurrentExe)?;
     let config_path = std::fs::canonicalize(config_path).map_err(|error| ServiceFileError {
         path: config_path.to_owned(),
         error,
@@ -1025,39 +1051,36 @@ fn run_command(program: &str, args: &[&str]) -> Result<(), ServiceCommandError> 
     let status = std::process::Command::new(program)
         .args(args)
         .status()
-        .map_err(|error| ServiceCommandError {
+        .map_err(|error| ServiceCommandError::NotRun {
             command: command.clone(),
-            outcome: format!("didn't run: {error}"),
+            error,
         })?;
     if status.success() {
         Ok(())
     } else {
-        Err(ServiceCommandError {
-            command,
-            outcome: format!("failed: {status}"),
-        })
+        Err(ServiceCommandError::Failed { command, status })
     }
 }
 
 /// The current user's numeric ID, as `id -u` gives it.
-fn user_id() -> Result<String, ServiceCommandError> {
+fn user_id() -> Result<u32, UserIdError> {
     let command = "id -u".to_owned();
     let output = std::process::Command::new("id")
         .arg("-u")
         .output()
-        .map_err(|error| ServiceCommandError {
+        .map_err(|error| ServiceCommandError::NotRun {
             command: command.clone(),
-            outcome: format!("didn't run: {error}"),
+            error,
         })?;
-    let id = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if output.status.success() && !id.is_empty() {
-        Ok(id)
-    } else {
-        Err(ServiceCommandError {
+    if !output.status.success() {
+        return Err(ServiceCommandError::Failed {
             command,
-            outcome: format!("failed: {}", output.status),
-        })
+            status: output.status,
+        }
+        .into());
     }
+    let id = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    id.parse().map_err(|_| UserIdError::Output(id))
 }
 
 /// The `identities add` command.
@@ -1066,7 +1089,17 @@ fn identities_add(
     name: &str,
     key_path: &std::path::Path,
 ) -> Result<std::process::ExitCode, IdentitiesAddError> {
-    let config = git_reflector_config_loader::load(config_path)?;
+    let io = |error| IdentitiesAddError::Io {
+        path: config_path.to_owned(),
+        error,
+    };
+    let old = std::fs::read_to_string(config_path).map_err(io)?;
+    let format = git_reflector_config_loader::Format::from_path(config_path).ok_or_else(|| {
+        git_reflector_config_loader::TextError::UnknownFormat {
+            path: config_path.to_owned(),
+        }
+    })?;
+    let config = git_reflector_config_loader::load_text(config_path, &old)?;
     let identity: git_reflector_policy::IdentityName = name.parse()?;
 
     let (origin, text) = if key_path == std::path::Path::new("-") {
@@ -1104,16 +1137,6 @@ fn identities_add(
         None => {}
     }
 
-    let io = |error| IdentitiesAddError::Io {
-        path: config_path.to_owned(),
-        error,
-    };
-    let old = std::fs::read_to_string(config_path).map_err(io)?;
-    let format = git_reflector_config_loader::Format::from_path(config_path).ok_or_else(|| {
-        git_reflector_config_loader::TextError::UnknownFormat {
-            path: config_path.to_owned(),
-        }
-    })?;
     let new = git_reflector_config_loader::add_identity_key(format, &old, &identity, line)
         .map_err(|error| IdentitiesAddError::Edit {
             error,

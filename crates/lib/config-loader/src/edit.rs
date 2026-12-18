@@ -3,9 +3,9 @@
 /// Why a configuration's text couldn't be edited.
 #[derive(Debug, thiserror::Error)]
 pub enum EditError {
-    /// The format has no editor that keeps comments.
-    #[error("{0} configurations can't be edited without losing their comments")]
-    Unsupported(crate::Format),
+    /// YAML has no editor here that keeps comments.
+    #[error("YAML configurations can't be edited without losing their comments")]
+    Yaml,
 
     /// The text can't be edited as it is.
     #[error(transparent)]
@@ -35,7 +35,7 @@ pub fn add_identity_key(
     match format {
         crate::Format::Toml => Ok(add_toml(text, identity.as_str(), key)?),
         crate::Format::Jsonc => Ok(add_jsonc(text, identity.as_str(), key)?),
-        crate::Format::Yaml => Err(EditError::Unsupported(format)),
+        crate::Format::Yaml => Err(EditError::Yaml),
     }
 }
 

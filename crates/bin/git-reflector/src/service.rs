@@ -4,9 +4,10 @@
 /// The service's name: the systemd unit's, and the launchd agent's label.
 pub const NAME: &str = "git-reflector";
 
-/// How long the service manager waits for the reflector to stop before it kills it: longer than
-/// the reflector gives transfers in progress to finish.
-const STOP_TIMEOUT_SECONDS: u64 = 75;
+/// How long the service manager waits for the reflector to stop before it kills it:
+/// [`SHUTDOWN_GRACE`](crate::SHUTDOWN_GRACE), and some time to spare.
+const STOP_TIMEOUT: std::time::Duration =
+    crate::SHUTDOWN_GRACE.saturating_add(std::time::Duration::from_secs(15));
 
 /// The service manager of this platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +67,7 @@ impl Service {
                 format!("Environment={}\n", systemd_quote(&assignment))
             })
             .unwrap_or_default();
+        let stop_timeout = STOP_TIMEOUT.as_secs();
         format!(
             "[Unit]\n\
              Description=git-reflector: a git proxy for git over SSH\n\
@@ -75,7 +77,7 @@ impl Service {
              ExecStart={}\n\
              {environment}\
              Restart=on-failure\n\
-             TimeoutStopSec={STOP_TIMEOUT_SECONDS}\n\
+             TimeoutStopSec={stop_timeout}\n\
              \n\
              [Install]\n\
              WantedBy=default.target\n",
@@ -91,6 +93,7 @@ impl Service {
             .map(|arg| format!("\t\t<string>{}</string>\n", xml_escape(arg)))
             .collect();
         let log = xml_escape(&log.display().to_string());
+        let stop_timeout = STOP_TIMEOUT.as_secs();
         format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
              <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
@@ -111,7 +114,7 @@ impl Service {
              \t\t<false/>\n\
              \t</dict>\n\
              \t<key>ExitTimeOut</key>\n\
-             \t<integer>{STOP_TIMEOUT_SECONDS}</integer>\n\
+             \t<integer>{stop_timeout}</integer>\n\
              \t<key>StandardOutPath</key>\n\
              \t<string>{log}</string>\n\
              \t<key>StandardErrorPath</key>\n\

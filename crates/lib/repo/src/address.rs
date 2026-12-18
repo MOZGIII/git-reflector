@@ -157,28 +157,33 @@ impl Address {
     /// form on the default port, and the `ssh://` form. When `leading_slash` says the root
     /// doesn't matter, the spellings for the other root name the same repositories, so they are
     /// in too.
-    pub fn spellings(&self, leading_slash: crate::LeadingSlash) -> Vec<String> {
-        let roots: &[Root] = match leading_slash {
-            crate::LeadingSlash::Significant => &[self.root],
-            crate::LeadingSlash::Ignored => &[Root::Home, Root::Absolute],
-        };
+    pub fn spellings(&self, leading_slash: crate::LeadingSlash) -> mitsein::vec1::Vec1<String> {
+        match leading_slash {
+            crate::LeadingSlash::Significant => self.root_spellings(self.root),
+            crate::LeadingSlash::Ignored => {
+                let mut spellings = self.root_spellings(Root::Home);
+                spellings.extend(self.root_spellings(Root::Absolute));
+                spellings
+            }
+        }
+    }
+
+    /// Every way a git remote can spell this address with paths starting from `root`.
+    fn root_spellings(&self, root: Root) -> mitsein::vec1::Vec1<String> {
         let Self {
             user, host, port, ..
         } = self;
-        let mut spellings = Vec::new();
-        for root in roots {
-            let (scp_root, ssh_root) = match root {
-                Root::Home => ("", "~/"),
-                Root::Absolute => ("/", ""),
-            };
-            if *port == DEFAULT_PORT {
-                spellings.push(format!("{user}@{host}:{scp_root}"));
-                spellings.push(format!("ssh://{user}@{host}/{ssh_root}"));
-            } else {
-                spellings.push(format!("ssh://{user}@{host}:{port}/{ssh_root}"));
-            }
+        let (scp_root, ssh_root) = match root {
+            Root::Home => ("", "~/"),
+            Root::Absolute => ("/", ""),
+        };
+        if *port == DEFAULT_PORT {
+            let mut spellings = mitsein::vec1::Vec1::from_one(format!("{user}@{host}:{scp_root}"));
+            spellings.push(format!("ssh://{user}@{host}/{ssh_root}"));
+            spellings
+        } else {
+            mitsein::vec1::Vec1::from_one(format!("ssh://{user}@{host}:{port}/{ssh_root}"))
         }
-        spellings
     }
 }
 

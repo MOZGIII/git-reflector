@@ -36,8 +36,7 @@ impl InsteadOfRule {
 /// A prefix rewrite gets a rule for every spelling of its upstream prefix. An exact rewrite gets
 /// rules for its URL with and without `.git`, unless a prefix rewrite already covers the URL:
 /// git matches rules by prefix, so the exact one would also catch repositories whose names
-/// merely start the same. Where two rewrites have the same upstream, the first one's rule wins,
-/// as it does in the reflector.
+/// merely start the same. Where two rewrites have the same upstream, the first one's rule wins.
 pub fn instead_of<C>(
     policy: &git_reflector_policy::Policy<C>,
     base: &str,
@@ -97,7 +96,7 @@ fn spellings(
     address: &git_reflector_repo::Address,
     leading_slash: git_reflector_repo::LeadingSlash,
     https: bool,
-) -> Vec<String> {
+) -> mitsein::vec1::Vec1<String> {
     let mut spellings = address.spellings(leading_slash);
     if https && address.port == git_reflector_repo::DEFAULT_PORT {
         spellings.push(format!("https://{}/", address.host));
