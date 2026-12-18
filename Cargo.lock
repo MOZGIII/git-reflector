@@ -803,6 +803,7 @@ dependencies = [
  "git-reflector-repo",
  "git-reflector-server",
  "git-reflector-upstream",
+ "indoc",
  "mitsein",
  "notify",
  "rand",
@@ -838,6 +839,7 @@ version = "0.1.0"
 dependencies = [
  "git-reflector-policy",
  "git-reflector-repo",
+ "indoc",
  "mitsein",
  "serde",
  "ssh-key",
@@ -852,6 +854,7 @@ dependencies = [
  "dirs",
  "git-reflector-config",
  "git-reflector-policy",
+ "indoc",
  "jsonc-parser",
  "serde-saphyr",
  "strum",
@@ -875,6 +878,7 @@ name = "git-reflector-push"
 version = "0.1.0"
 dependencies = [
  "git-reflector-policy",
+ "indoc",
  "thiserror",
 ]
 
@@ -1005,6 +1009,15 @@ checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown",
+]
+
+[[package]]
+name = "indoc"
+version = "2.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76e7217d10630ccd0e2f599fb4093264334839c620648a103ac60b863438b05d"
+dependencies = [
+ "rustversion",
 ]
 
 [[package]]

@@ -417,7 +417,10 @@ mod tests {
     }
 
     /// An SSH signature, as `git push --signed` sends it.
-    const SIGNATURE: &str = "-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----";
+    const SIGNATURE: &str = indoc::indoc! {"
+        -----BEGIN SSH SIGNATURE-----
+        U1NIU0lH
+        -----END SSH SIGNATURE-----"};
 
     #[test]
     fn signed_pushes() {

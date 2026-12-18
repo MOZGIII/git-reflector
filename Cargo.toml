@@ -18,6 +18,7 @@ clap = "4"
 dirs = "7"
 envfury = "0.3"
 hmac = "0.13"
+indoc = "2"
 jsonc-parser = { version = "0.34", default-features = false }
 mitsein = "0.10"
 notify = "9"

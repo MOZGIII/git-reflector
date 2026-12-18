@@ -176,10 +176,12 @@ mod tests {
         .unwrap();
         std::fs::write(
             dir.join("config.toml"),
-            "known_hosts = \"known_hosts\"\n\
-             [upstream_credentials]\n\
-             a = [{ key_file = \"key\" }, { key_file = \"missing\" }]\n\
-             b = [{ key_file = \"key\" }]\n",
+            indoc::indoc! {r#"
+                known_hosts = "known_hosts"
+                [upstream_credentials]
+                a = [{ key_file = "key" }, { key_file = "missing" }]
+                b = [{ key_file = "key" }]
+            "#},
         )
         .unwrap();
 

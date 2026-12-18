@@ -68,59 +68,63 @@ impl Service {
             })
             .unwrap_or_default();
         let stop_timeout = STOP_TIMEOUT.as_secs();
-        format!(
-            "[Unit]\n\
-             Description=git-reflector: a git proxy for git over SSH\n\
-             After=network.target\n\
-             \n\
-             [Service]\n\
-             ExecStart={}\n\
-             {environment}\
-             Restart=on-failure\n\
-             TimeoutStopSec={stop_timeout}\n\
-             \n\
-             [Install]\n\
-             WantedBy=default.target\n",
-            exec.join(" ")
+        indoc::formatdoc!(
+            "
+            [Unit]
+            Description=git-reflector: a git proxy for git over SSH
+            After=network.target
+
+            [Service]
+            ExecStart={exec}
+            {environment}Restart=on-failure
+            TimeoutStopSec={stop_timeout}
+
+            [Install]
+            WantedBy=default.target
+            ",
+            exec = exec.join(" "),
         )
     }
 
     /// The launchd agent that runs the service, logging to `log`.
     pub fn launchd_plist(&self, log: &std::path::Path) -> String {
-        let args: String = self
+        let args = self
             .args()
             .iter()
-            .map(|arg| format!("\t\t<string>{}</string>\n", xml_escape(arg)))
-            .collect();
+            .map(|arg| format!("<string>{}</string>", xml_escape(arg)))
+            .collect::<Vec<_>>()
+            .join("\n        ");
         let log = xml_escape(&log.display().to_string());
         let stop_timeout = STOP_TIMEOUT.as_secs();
-        format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
-             \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-             <plist version=\"1.0\">\n\
-             <dict>\n\
-             \t<key>Label</key>\n\
-             \t<string>{NAME}</string>\n\
-             \t<key>ProgramArguments</key>\n\
-             \t<array>\n\
-             {args}\
-             \t</array>\n\
-             \t<key>RunAtLoad</key>\n\
-             \t<true/>\n\
-             \t<key>KeepAlive</key>\n\
-             \t<dict>\n\
-             \t\t<key>SuccessfulExit</key>\n\
-             \t\t<false/>\n\
-             \t</dict>\n\
-             \t<key>ExitTimeOut</key>\n\
-             \t<integer>{stop_timeout}</integer>\n\
-             \t<key>StandardOutPath</key>\n\
-             \t<string>{log}</string>\n\
-             \t<key>StandardErrorPath</key>\n\
-             \t<string>{log}</string>\n\
-             </dict>\n\
-             </plist>\n"
+        indoc::formatdoc!(
+            r#"
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+                "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+                <key>Label</key>
+                <string>{NAME}</string>
+                <key>ProgramArguments</key>
+                <array>
+                    {args}
+                </array>
+                <key>RunAtLoad</key>
+                <true/>
+                <key>KeepAlive</key>
+                <dict>
+                    <key>SuccessfulExit</key>
+                    <false/>
+                </dict>
+                <key>ExitTimeOut</key>
+                <integer>{stop_timeout}</integer>
+                <key>StandardOutPath</key>
+                <string>{log}</string>
+                <key>StandardErrorPath</key>
+                <string>{log}</string>
+            </dict>
+            </plist>
+            "#
         )
     }
 }
@@ -181,6 +185,9 @@ mod tests {
             plist.contains("<string>/home/a b/.config/git-reflector/100%&quot;$x\\.toml</string>")
         );
         assert!(plist.contains("<string>/Users/a/Library/Logs/l&amp;g</string>"));
-        assert!(plist.contains("<key>Label</key>\n\t<string>git-reflector</string>"));
+        assert!(plist.contains("<key>Label</key>\n    <string>git-reflector</string>"));
+        assert!(plist.contains(
+            "<array>\n        <string>/usr/local/bin/git-reflector</string>\n        <string>--config</string>"
+        ));
     }
 }

@@ -93,7 +93,14 @@ mod tests {
 
     #[test]
     fn toml_keeps_comments() {
-        let text = "# The reflector.\nlisten = \"127.0.0.1:2222\" # here\n\n[identities]\n# who\nalice = [\"ssh-ed25519 AAAA alice\"]\n";
+        let text = indoc::indoc! {r#"
+            # The reflector.
+            listen = "127.0.0.1:2222" # here
+
+            [identities]
+            # who
+            alice = ["ssh-ed25519 AAAA alice"]
+        "#};
         let new = add(crate::Format::Toml, text, "alice");
         assert!(
             new.contains("# The reflector.") && new.contains("# here") && new.contains("# who")
@@ -116,7 +123,16 @@ mod tests {
 
     #[test]
     fn jsonc_keeps_comments() {
-        let text = "// The reflector.\n{\n  \"listen\": \"127.0.0.1:2222\", // here\n  \"identities\": {\n    // who\n    \"alice\": [\"ssh-ed25519 AAAA alice\"],\n  },\n}\n";
+        let text = indoc::indoc! {r#"
+            // The reflector.
+            {
+              "listen": "127.0.0.1:2222", // here
+              "identities": {
+                // who
+                "alice": ["ssh-ed25519 AAAA alice"],
+              },
+            }
+        "#};
         let new = add(crate::Format::Jsonc, text, "alice");
         assert!(
             new.contains("// The reflector.") && new.contains("// here") && new.contains("// who")

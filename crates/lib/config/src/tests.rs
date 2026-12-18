@@ -230,11 +230,16 @@ fn home_paths() {
 #[test]
 fn rejects_bad_configs() {
     let rule = |extra: &str| {
-        format!(
-            "[identities]\na = [\"{K1}\"]\n[upstream_credentials]\nc = [{{ agent = \"*\" }}]\n\
-             [[repositories]]\nidentities = [\"a\"]\nurl = \"git@h.example:x/y\"\n\
-             upstream_credential = \"c\"\n{extra}"
-        )
+        indoc::formatdoc! {r#"
+            [identities]
+            a = ["{K1}"]
+            [upstream_credentials]
+            c = [{{ agent = "*" }}]
+            [[repositories]]
+            identities = ["a"]
+            url = "git@h.example:x/y"
+            upstream_credential = "c"
+            {extra}"#}
     };
     assert!(try_parse(&rule("allow = \"ro\"")).is_ok());
     let bad = [
@@ -315,8 +320,14 @@ fn host_errors_name_the_entry() {
 
 #[test]
 fn error_messages_name_the_entry() {
-    let text = "[[rewrites]]\npath = \"/a\"\nurl = \"git@h:x\"\n\
-                [[rewrites]]\npath = \"/g/*\"\nurl = \"git@github.com:org\"";
+    let text = indoc::indoc! {r#"
+        [[rewrites]]
+        path = "/a"
+        url = "git@h:x"
+        [[rewrites]]
+        path = "/g/*"
+        url = "git@github.com:org"
+    "#};
     let error = try_parse(text).unwrap_err();
     assert_eq!(
         error.to_string(),
