@@ -1,12 +1,12 @@
 [package]
-name = "git-reflector-upstream"
+name = "gr-upstream"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-git-reflector-config = { workspace = true }
-git-reflector-repo = { workspace = true }
+gr-config = { workspace = true }
+gr-repo = { workspace = true }
 
 envfury = { workspace = true }
 hmac = { workspace = true }

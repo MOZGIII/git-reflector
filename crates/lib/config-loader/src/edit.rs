@@ -29,7 +29,7 @@ pub enum EditTextError {
 pub fn add_identity_key(
     format: crate::Format,
     text: &str,
-    identity: &git_reflector_policy::IdentityName,
+    identity: &gr_policy::IdentityName,
     key: &str,
 ) -> Result<String, EditError> {
     match format {

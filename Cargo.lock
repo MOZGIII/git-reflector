@@ -796,13 +796,13 @@ dependencies = [
  "clap",
  "dirs",
  "envfury",
- "git-reflector-audit-file",
- "git-reflector-config",
- "git-reflector-config-loader",
- "git-reflector-policy",
- "git-reflector-repo",
- "git-reflector-server",
- "git-reflector-upstream",
+ "gr-audit-file",
+ "gr-config",
+ "gr-config-loader",
+ "gr-policy",
+ "gr-repo",
+ "gr-server",
+ "gr-upstream",
  "indoc",
  "mitsein",
  "notify",
@@ -817,7 +817,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "git-reflector-audit"
+name = "gr-audit"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -825,20 +825,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "git-reflector-audit-file"
+name = "gr-audit-file"
 version = "0.1.0"
 dependencies = [
- "git-reflector-audit",
+ "gr-audit",
  "tokio",
  "tracing",
 ]
 
 [[package]]
-name = "git-reflector-config"
+name = "gr-config"
 version = "0.1.0"
 dependencies = [
- "git-reflector-policy",
- "git-reflector-repo",
+ "gr-policy",
+ "gr-repo",
  "indoc",
  "mitsein",
  "serde",
@@ -848,12 +848,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "git-reflector-config-loader"
+name = "gr-config-loader"
 version = "0.1.0"
 dependencies = [
  "dirs",
- "git-reflector-config",
- "git-reflector-policy",
+ "gr-config",
+ "gr-policy",
  "indoc",
  "jsonc-parser",
  "serde-saphyr",
@@ -864,26 +864,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "git-reflector-policy"
+name = "gr-policy"
 version = "0.1.0"
 dependencies = [
- "git-reflector-repo",
+ "gr-repo",
  "mitsein",
  "ssh-key",
  "thiserror",
 ]
 
 [[package]]
-name = "git-reflector-push"
+name = "gr-push"
 version = "0.1.0"
 dependencies = [
- "git-reflector-policy",
+ "gr-policy",
  "indoc",
  "thiserror",
 ]
 
 [[package]]
-name = "git-reflector-repo"
+name = "gr-repo"
 version = "0.1.0"
 dependencies = [
  "mitsein",
@@ -891,15 +891,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "git-reflector-server"
+name = "gr-server"
 version = "0.1.0"
 dependencies = [
- "git-reflector-audit",
- "git-reflector-config",
- "git-reflector-policy",
- "git-reflector-push",
- "git-reflector-repo",
- "git-reflector-upstream",
+ "gr-audit",
+ "gr-config",
+ "gr-policy",
+ "gr-push",
+ "gr-repo",
+ "gr-upstream",
  "mitsein",
  "russh",
  "strum",
@@ -910,13 +910,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "git-reflector-upstream"
+name = "gr-upstream"
 version = "0.1.0"
 dependencies = [
  "base64ct",
  "envfury",
- "git-reflector-config",
- "git-reflector-repo",
+ "gr-config",
+ "gr-repo",
  "hmac",
  "mitsein",
  "russh",

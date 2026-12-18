@@ -206,7 +206,7 @@ enum FindConfigError {
     #[error(
         "no configuration in {} (looked for {}); run `git-reflector init`, or pass --config",
         dir.display(),
-        git_reflector_config_loader::FILE_NAMES.join(", ")
+        gr_config_loader::FILE_NAMES.join(", ")
     )]
     NoConfig {
         /// The configuration directory.
@@ -308,7 +308,7 @@ enum InitError {
 
     /// The configuration couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] git_reflector_config_loader::LoadError),
+    Config(#[from] gr_config_loader::LoadError),
 
     /// The host key couldn't be loaded or generated.
     #[error(transparent)]
@@ -320,15 +320,15 @@ enum InitError {
 enum CheckCommandError {
     /// The configuration couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] git_reflector_config_loader::LoadError),
+    Config(#[from] gr_config_loader::LoadError),
 
     /// The identity's name is invalid.
     #[error(transparent)]
-    IdentityName(#[from] git_reflector_policy::ParseIdentityNameError),
+    IdentityName(#[from] gr_policy::ParseIdentityNameError),
 
     /// The identity isn't in the configuration.
     #[error("unknown identity {0}")]
-    UnknownIdentity(git_reflector_policy::IdentityName),
+    UnknownIdentity(gr_policy::IdentityName),
 }
 
 /// Why `host-key` failed.
@@ -336,7 +336,7 @@ enum CheckCommandError {
 enum HostKeyCommandError {
     /// The configuration couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] git_reflector_config_loader::LoadError),
+    Config(#[from] gr_config_loader::LoadError),
 
     /// The host key couldn't be loaded or generated.
     #[error(transparent)]
@@ -356,7 +356,7 @@ enum AgentKeysCommandError {
 
     /// The agent's keys couldn't be listed.
     #[error(transparent)]
-    Agent(#[from] git_reflector_upstream::AgentKeysError),
+    Agent(#[from] gr_upstream::AgentKeysError),
 }
 
 /// Why `service` failed.
@@ -392,7 +392,7 @@ enum ServiceError {
 enum ServiceDefinitionError {
     /// The configuration couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] git_reflector_config_loader::LoadError),
+    Config(#[from] gr_config_loader::LoadError),
 
     /// The running binary's path couldn't be found.
     #[error("finding the git-reflector binary: {0}")]
@@ -455,7 +455,7 @@ enum UserIdError {
 enum IdentitiesAddError {
     /// The identity's name is invalid.
     #[error(transparent)]
-    IdentityName(#[from] git_reflector_policy::ParseIdentityNameError),
+    IdentityName(#[from] gr_policy::ParseIdentityNameError),
 
     /// The key couldn't be read.
     #[error("reading {origin}: {error}")]
@@ -479,7 +479,7 @@ enum IdentitiesAddError {
 
     /// The key belongs to another identity already.
     #[error("the key is listed for identity {0} already")]
-    KeyTaken(git_reflector_policy::IdentityName),
+    KeyTaken(gr_policy::IdentityName),
 
     /// The configuration file couldn't be read or replaced.
     #[error("{}: {error}", path.display())]
@@ -495,10 +495,10 @@ enum IdentitiesAddError {
     #[error("{error}; add the key by hand, under identities:\n  {identity}:\n    - \"{key}\"")]
     Edit {
         /// Why it can't.
-        error: git_reflector_config_loader::EditError,
+        error: gr_config_loader::EditError,
 
         /// The identity.
-        identity: git_reflector_policy::IdentityName,
+        identity: gr_policy::IdentityName,
 
         /// The key line.
         key: String,
@@ -506,7 +506,7 @@ enum IdentitiesAddError {
 
     /// The edited configuration would be invalid.
     #[error(transparent)]
-    Invalid(#[from] git_reflector_config_loader::TextError),
+    Invalid(#[from] gr_config_loader::TextError),
 }
 
 /// Why `client-git-config` failed.
@@ -514,11 +514,11 @@ enum IdentitiesAddError {
 enum ClientGitConfigError {
     /// The configuration couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] git_reflector_config_loader::LoadError),
+    Config(#[from] gr_config_loader::LoadError),
 
     /// The host for clients is invalid.
     #[error(transparent)]
-    Host(#[from] git_reflector_repo::ParseHostError),
+    Host(#[from] gr_repo::ParseHostError),
 
     /// The configuration listens on every address, so it doesn't say which one clients use.
     #[error("the reflector listens on {0}; pass --host with the address clients reach it at")]
@@ -601,9 +601,8 @@ fn find_config(
     if let Some(path) = explicit {
         return Ok(path);
     }
-    let dir = git_reflector_config_loader::default_dir().ok_or(FindConfigError::NoConfigDir)?;
-    let located =
-        git_reflector_config_loader::locate(&dir).ok_or(FindConfigError::NoConfig { dir })?;
+    let dir = gr_config_loader::default_dir().ok_or(FindConfigError::NoConfigDir)?;
+    let located = gr_config_loader::locate(&dir).ok_or(FindConfigError::NoConfig { dir })?;
     for shadowed in &located.shadowed {
         tracing::warn!(
             "ignoring {}: {} comes first",
@@ -630,11 +629,11 @@ fn serve(
     let limits = setup.config.limits;
     let runtime = tokio::runtime::Runtime::new().map_err(ServeError::Runtime)?;
     runtime.block_on(async {
-        let shutdown = git_reflector_server::ShutdownTokens::default();
+        let shutdown = gr_server::ShutdownTokens::default();
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
         let (audit_path, audit_path_receiver) =
             tokio::sync::watch::channel(setup.config.audit_log.clone());
-        let (audit, audit_writer) = git_reflector_audit_file::Appender::start(audit_path_receiver);
+        let (audit, audit_writer) = gr_audit_file::Appender::start(audit_path_receiver);
         let (setup, setup_receiver) = tokio::sync::watch::channel(std::sync::Arc::new(setup));
         let targets = std::sync::Arc::new(reload::Targets {
             config_path,
@@ -644,8 +643,7 @@ fn serve(
         });
         let hangups = tokio::spawn(reload::on_hangup(std::sync::Arc::clone(&targets)));
         let changes = tokio::spawn(reload::on_changes(targets));
-        let result =
-            git_reflector_server::run(setup_receiver, keys, listen, limits, audit, shutdown).await;
+        let result = gr_server::run(setup_receiver, keys, listen, limits, audit, shutdown).await;
         signals.abort();
         hangups.abort();
         changes.abort();
@@ -664,7 +662,7 @@ const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Turns stop signals into `shutdown`: the first one drains the server, and a second one, or
 /// [`SHUTDOWN_GRACE`] later, aborts what is still running.
-async fn stop_on_signals(shutdown: git_reflector_server::ShutdownTokens) {
+async fn stop_on_signals(shutdown: gr_server::ShutdownTokens) {
     if let Err(error) = stop_signal().await {
         tracing::warn!("listening for stop signals: {error}");
         return;
@@ -708,9 +706,9 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
     let config_path = match explicit {
         Some(path) => path,
         None => {
-            let dir = git_reflector_config_loader::default_dir().ok_or(InitError::NoConfigDir)?;
-            git_reflector_config_loader::locate(&dir).map_or_else(
-                || dir.join(git_reflector_config_loader::STARTER_FILE_NAME),
+            let dir = gr_config_loader::default_dir().ok_or(InitError::NoConfigDir)?;
+            gr_config_loader::locate(&dir).map_or_else(
+                || dir.join(gr_config_loader::STARTER_FILE_NAME),
                 |located| located.path,
             )
         }
@@ -719,8 +717,8 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
     if config_path.exists() {
         println!("config already exists: {}", config_path.display());
     } else {
-        let format = git_reflector_config_loader::Format::from_path(config_path);
-        if format != Some(git_reflector_config_loader::Format::Toml) {
+        let format = gr_config_loader::Format::from_path(config_path);
+        if format != Some(gr_config_loader::Format::Toml) {
             return Err(InitError::StarterNotToml {
                 path: config_path.to_owned(),
             });
@@ -732,10 +730,10 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
         if let Some(dir) = config_path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
-        std::fs::write(config_path, git_reflector_config_loader::STARTER).map_err(io)?;
+        std::fs::write(config_path, gr_config_loader::STARTER).map_err(io)?;
         println!("wrote a starter config: {}", config_path.display());
     }
-    let config = git_reflector_config_loader::load(config_path)?;
+    let config = gr_config_loader::load(config_path)?;
     let keys = load_or_create_host_keys(&config.host_keys)?;
     for (path, key) in config.host_keys.iter().zip(keys.iter()) {
         println!(
@@ -770,19 +768,19 @@ fn validate(config_path: &std::path::Path) -> Result<std::process::ExitCode, set
 enum DenialError {
     /// The request path names no repository.
     #[error(transparent)]
-    Resolve(#[from] git_reflector_policy::ResolveError),
+    Resolve(#[from] gr_policy::ResolveError),
 
     /// No rule lets the identity fetch from the repository.
     #[error(transparent)]
-    Read(#[from] git_reflector_policy::NoRuleError),
+    Read(#[from] gr_policy::NoRuleError),
 
     /// No rule lets the identity push to the repository.
     #[error(transparent)]
-    Write(#[from] git_reflector_policy::AuthorizeWriteError),
+    Write(#[from] gr_policy::AuthorizeWriteError),
 
     /// The rule doesn't let the push change the ref.
     #[error(transparent)]
-    Ref(#[from] git_reflector_policy::RefUpdateError),
+    Ref(#[from] gr_policy::RefUpdateError),
 }
 
 /// The `check` command.
@@ -793,8 +791,8 @@ fn check(
     operation: Operation,
     refname: Option<&str>,
 ) -> Result<std::process::ExitCode, CheckCommandError> {
-    let config = git_reflector_config_loader::load(config_path)?;
-    let identity: git_reflector_policy::IdentityName = identity.parse()?;
+    let config = gr_config_loader::load(config_path)?;
+    let identity: gr_policy::IdentityName = identity.parse()?;
     if !config.identities.contains(&identity) {
         return Err(CheckCommandError::UnknownIdentity(identity));
     }
@@ -809,9 +807,7 @@ fn check(
             Operation::Write => {
                 let grant = policy.authorize_write(&identity, &repo)?;
                 if let Some(refname) = refname {
-                    grant
-                        .push
-                        .check(refname, git_reflector_policy::RefChange::Set)?;
+                    grant.push.check(refname, gr_policy::RefChange::Set)?;
                 }
                 (grant.index, grant.rule)
             }
@@ -822,17 +818,17 @@ fn check(
         Ok((repo, index, rule)) => {
             println!("ALLOW {identity} {operation} {repo}");
             let permission = match &rule.permission {
-                git_reflector_policy::Permission::Read => "ro",
-                git_reflector_policy::Permission::Write(_) => "rw",
+                gr_policy::Permission::Read => "ro",
+                gr_policy::Permission::Write(_) => "rw",
             };
             println!(
                 "  repositories[{index}]: {} {permission}, upstream_credential = {}",
                 rule.url, rule.upstream_credential.name
             );
-            if let git_reflector_policy::Permission::Write(push) = &rule.permission {
+            if let gr_policy::Permission::Write(push) = &rule.permission {
                 let refs = match &push.refs {
-                    git_reflector_policy::RefFilter::Any => "any".to_owned(),
-                    git_reflector_policy::RefFilter::Matching(globs) => globs.join(", "),
+                    gr_policy::RefFilter::Any => "any".to_owned(),
+                    gr_policy::RefFilter::Matching(globs) => globs.join(", "),
                 };
                 println!("  push_refs: {refs}; allow_delete = {}", push.allow_delete);
             }
@@ -850,7 +846,7 @@ fn host_key(
     config_path: &std::path::Path,
     name: &str,
 ) -> Result<std::process::ExitCode, HostKeyCommandError> {
-    let config = git_reflector_config_loader::load(config_path)?;
+    let config = gr_config_loader::load(config_path)?;
     for key in load_or_create_host_keys(&config.host_keys)? {
         let public = key
             .public_key()
@@ -870,8 +866,8 @@ fn client_git_config(
     port: Option<std::num::NonZeroU16>,
     https: bool,
 ) -> Result<std::process::ExitCode, ClientGitConfigError> {
-    let config = git_reflector_config_loader::load(config_path)?;
-    let host: git_reflector_repo::Host = match host {
+    let config = gr_config_loader::load(config_path)?;
+    let host: gr_repo::Host = match host {
         // A bare IPv6 address goes in brackets, as in URLs.
         Some(host) => match host.parse::<std::net::Ipv6Addr>() {
             Ok(ip) => format!("[{ip}]").parse()?,
@@ -984,7 +980,7 @@ fn service_for(
     config_path: &std::path::Path,
     pass_agent: bool,
 ) -> Result<Service, ServiceDefinitionError> {
-    let config = git_reflector_config_loader::load(config_path)?;
+    let config = gr_config_loader::load(config_path)?;
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .map_err(ServiceDefinitionError::CurrentExe)?;
@@ -1096,13 +1092,13 @@ fn identities_add(
         error,
     };
     let old = std::fs::read_to_string(config_path).map_err(io)?;
-    let format = git_reflector_config_loader::Format::from_path(config_path).ok_or_else(|| {
-        git_reflector_config_loader::TextError::UnknownFormat {
+    let format = gr_config_loader::Format::from_path(config_path).ok_or_else(|| {
+        gr_config_loader::TextError::UnknownFormat {
             path: config_path.to_owned(),
         }
     })?;
-    let config = git_reflector_config_loader::load_text(config_path, &old)?;
-    let identity: git_reflector_policy::IdentityName = name.parse()?;
+    let config = gr_config_loader::load_text(config_path, &old)?;
+    let identity: gr_policy::IdentityName = name.parse()?;
 
     let (origin, text) = if key_path == std::path::Path::new("-") {
         let mut text = String::new();
@@ -1139,14 +1135,16 @@ fn identities_add(
         None => {}
     }
 
-    let new = git_reflector_config_loader::add_identity_key(format, &old, &identity, line)
-        .map_err(|error| IdentitiesAddError::Edit {
-            error,
-            identity: identity.clone(),
-            key: line.to_owned(),
+    let new =
+        gr_config_loader::add_identity_key(format, &old, &identity, line).map_err(|error| {
+            IdentitiesAddError::Edit {
+                error,
+                identity: identity.clone(),
+                key: line.to_owned(),
+            }
         })?;
     // Nothing is written unless the result is a valid configuration.
-    git_reflector_config_loader::load_text(config_path, &new)?;
+    gr_config_loader::load_text(config_path, &new)?;
     replace_file(config_path, &new).map_err(io)?;
     println!(
         "added key {fingerprint} to identity {identity} in {}",
@@ -1172,10 +1170,10 @@ fn agent_keys(
 ) -> Result<std::process::ExitCode, AgentKeysCommandError> {
     // The configuration may name the agent; without one, the default agent will do.
     let agent = config_path
-        .and_then(|path| git_reflector_config_loader::load(path).ok())
+        .and_then(|path| gr_config_loader::load(path).ok())
         .and_then(|config| config.agent);
     let runtime = tokio::runtime::Runtime::new().map_err(AgentKeysCommandError::Runtime)?;
-    let keys = runtime.block_on(git_reflector_upstream::agent_keys(agent.as_ref()))?;
+    let keys = runtime.block_on(gr_upstream::agent_keys(agent.as_ref()))?;
     if keys.is_empty() {
         println!("(the agent has no keys)");
     }

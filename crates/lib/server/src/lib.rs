@@ -25,13 +25,13 @@ const ACCEPT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis
 #[derive(Debug)]
 pub struct Setup {
     /// The configuration.
-    pub config: git_reflector_config::Config,
+    pub config: gr_config::Config,
 
     /// The keys of the configuration's key-file credentials.
-    pub key_files: git_reflector_upstream::KeyFiles,
+    pub key_files: gr_upstream::KeyFiles,
 
     /// The entries of the configuration's `known_hosts` file, if it names one.
-    pub known_hosts: Option<std::sync::Arc<git_reflector_upstream::KnownHosts>>,
+    pub known_hosts: Option<std::sync::Arc<gr_upstream::KnownHosts>>,
 }
 
 /// How the server is told to stop.
@@ -67,11 +67,11 @@ impl ShutdownTokens {
 ///
 /// Each connection works from the setup `setup` holds when it is accepted, so a new setup
 /// applies to the connections after it.
-pub async fn run<L: git_reflector_audit::Log>(
+pub async fn run<L: gr_audit::Log>(
     setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
     host_keys: Vec1<russh::keys::PrivateKey>,
     listen: std::net::SocketAddr,
-    limits: git_reflector_config::Limits,
+    limits: gr_config::Limits,
     audit: L,
     shutdown: ShutdownTokens,
 ) -> std::io::Result<()> {
@@ -140,13 +140,13 @@ pub async fn run<L: git_reflector_audit::Log>(
     Ok(())
 }
 
-/// The russh server configuration for each [`git_reflector_config::KeyExchange`] setting, so a
+/// The russh server configuration for each [`gr_config::KeyExchange`] setting, so a
 /// connection can take the one the setup it works from asks for.
 struct SessionConfigs {
-    /// For [`git_reflector_config::KeyExchange::PostQuantumFirst`].
+    /// For [`gr_config::KeyExchange::PostQuantumFirst`].
     post_quantum_first: std::sync::Arc<russh::server::Config>,
 
-    /// For [`git_reflector_config::KeyExchange::PostQuantumOnly`].
+    /// For [`gr_config::KeyExchange::PostQuantumOnly`].
     post_quantum_only: std::sync::Arc<russh::server::Config>,
 }
 
@@ -161,31 +161,31 @@ impl SessionConfigs {
                 auth_rejection_time_initial: Some(std::time::Duration::ZERO),
                 inactivity_timeout: Some(INACTIVITY_TIMEOUT),
                 nodelay: true,
-                preferred: git_reflector_upstream::preferred_algorithms(key_exchange),
+                preferred: gr_upstream::preferred_algorithms(key_exchange),
                 ..Default::default()
             })
         };
         Self {
-            post_quantum_first: config(git_reflector_config::KeyExchange::PostQuantumFirst),
-            post_quantum_only: config(git_reflector_config::KeyExchange::PostQuantumOnly),
+            post_quantum_first: config(gr_config::KeyExchange::PostQuantumFirst),
+            post_quantum_only: config(gr_config::KeyExchange::PostQuantumOnly),
         }
     }
 
     /// The configuration for `key_exchange`.
     fn for_key_exchange(
         &self,
-        key_exchange: git_reflector_config::KeyExchange,
+        key_exchange: gr_config::KeyExchange,
     ) -> std::sync::Arc<russh::server::Config> {
         std::sync::Arc::clone(match key_exchange {
-            git_reflector_config::KeyExchange::PostQuantumFirst => &self.post_quantum_first,
-            git_reflector_config::KeyExchange::PostQuantumOnly => &self.post_quantum_only,
+            gr_config::KeyExchange::PostQuantumFirst => &self.post_quantum_first,
+            gr_config::KeyExchange::PostQuantumOnly => &self.post_quantum_only,
         })
     }
 }
 
 /// Runs the SSH session on `stream` until it ends or `disconnect` says to end it. A client
 /// that hasn't logged in, as `login` reports, by `deadline` is disconnected.
-async fn serve<L: git_reflector_audit::Log>(
+async fn serve<L: gr_audit::Log>(
     config: std::sync::Arc<russh::server::Config>,
     stream: tokio::net::TcpStream,
     connection: Connection<L>,
@@ -294,7 +294,7 @@ enum Login {
     /// It has.
     LoggedIn {
         /// The identity it logged in as.
-        identity: git_reflector_policy::IdentityName,
+        identity: gr_policy::IdentityName,
 
         /// Its place in the identity's count of connections, held for as long as the connection
         /// lasts: dropping it gives the place back.
@@ -304,7 +304,7 @@ enum Login {
 
 impl<L> Connection<L> {
     /// The identity `key` belongs to under this connection's configuration.
-    fn identify(&self, key: &russh::keys::PublicKey) -> Option<git_reflector_policy::IdentityName> {
+    fn identify(&self, key: &russh::keys::PublicKey) -> Option<gr_policy::IdentityName> {
         self.setup.config.policy.identify(key.key_data()).cloned()
     }
 }
@@ -326,7 +326,7 @@ async fn finish(channel: &russh::Channel<russh::server::Msg>, status: u32) {
     let _ = channel.close().await;
 }
 
-impl<L: git_reflector_audit::Log> russh::server::Handler for Connection<L> {
+impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
     type Error = russh::Error;
 
     async fn auth_publickey_offered(
@@ -464,7 +464,7 @@ impl<L: git_reflector_audit::Log> russh::server::Handler for Connection<L> {
         let request = relay::Request {
             client,
             setup: std::sync::Arc::clone(&self.setup),
-            entry: git_reflector_audit::Entry::new(
+            entry: gr_audit::Entry::new(
                 std::time::SystemTime::now(),
                 self.peer.to_string(),
                 identity.to_string(),

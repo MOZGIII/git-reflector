@@ -100,7 +100,7 @@ fn try_parse(text: &str) -> Result<crate::Config, TryParseError> {
 }
 
 /// Parses `s`, which the test expects to be valid.
-fn id(s: &str) -> git_reflector_policy::IdentityName {
+fn id(s: &str) -> gr_policy::IdentityName {
     s.parse().unwrap()
 }
 
@@ -116,10 +116,10 @@ fn full_config() {
     assert_eq!(c.policy.rewrites.len(), 3);
     assert_eq!(c.policy.access.len(), 2);
 
-    let address = |url: &str| url.parse::<git_reflector_repo::Url>().unwrap().address;
+    let address = |url: &str| url.parse::<gr_repo::Url>().unwrap().address;
     assert_eq!(
         c.policy.match_options(&address("git@github.com:x")).case,
-        git_reflector_repo::glob::Case::Insensitive
+        gr_repo::glob::Case::Insensitive
     );
     let key = |line: &str| {
         ssh_key::PublicKey::from_openssh(line)
@@ -139,7 +139,7 @@ fn full_config() {
     assert!(
         grant
             .push
-            .check("refs/heads/main", git_reflector_policy::RefChange::Set)
+            .check("refs/heads/main", gr_policy::RefChange::Set)
             .is_err()
     );
     assert_eq!(

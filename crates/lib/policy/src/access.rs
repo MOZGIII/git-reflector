@@ -9,7 +9,7 @@ pub struct AccessRule<C> {
     pub identities: Vec1<crate::IdentityName>,
 
     /// A pattern over the URLs of the repositories the rule is for.
-    pub url: git_reflector_repo::Pattern,
+    pub url: gr_repo::Pattern,
 
     /// What the identities may do there.
     pub permission: Permission,
@@ -79,10 +79,10 @@ impl PushRules {
         match &self.refs {
             RefFilter::Any => Ok(()),
             RefFilter::Matching(globs) => {
-                let case = git_reflector_repo::glob::Case::Sensitive;
+                let case = gr_repo::glob::Case::Sensitive;
                 if globs
                     .iter()
-                    .any(|glob| git_reflector_repo::glob::matches(glob, refname, case))
+                    .any(|glob| gr_repo::glob::matches(glob, refname, case))
                 {
                     Ok(())
                 } else {

@@ -1,12 +1,12 @@
 [package]
-name = "git-reflector-config"
+name = "gr-config"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-git-reflector-policy = { workspace = true }
-git-reflector-repo = { workspace = true }
+gr-policy = { workspace = true }
+gr-repo = { workspace = true }
 
 mitsein = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

@@ -1,5 +1,5 @@
 //! Loading the reflector's configuration: finding the file, parsing it into
-//! [`git_reflector_config::file::Config`] in the format its extension names, and checking it.
+//! [`gr_config::file::Config`] in the format its extension names, and checking it.
 
 /// A configuration to start from, in TOML.
 pub const STARTER: &str = include_str!("starter.toml");
@@ -59,7 +59,7 @@ impl Format {
     }
 
     /// Parses `text` in this format.
-    pub fn parse(self, text: &str) -> Result<git_reflector_config::file::Config, ParseError> {
+    pub fn parse(self, text: &str) -> Result<gr_config::file::Config, ParseError> {
         match self {
             Self::Jsonc => jsonc_parser::parse_to_serde_value(text, &jsonc_options())
                 .map_err(ParseError::Jsonc),
@@ -163,13 +163,13 @@ pub enum TextError {
         path: std::path::PathBuf,
 
         /// What is wrong with it.
-        error: Box<git_reflector_config::CheckError>,
+        error: Box<gr_config::CheckError>,
     },
 }
 
 /// Reads the configuration file at `path` in the format its extension names, and checks it.
 /// Relative paths in it are relative to its directory.
-pub fn load(path: &std::path::Path) -> Result<git_reflector_config::Config, LoadError> {
+pub fn load(path: &std::path::Path) -> Result<gr_config::Config, LoadError> {
     let text = std::fs::read_to_string(path).map_err(|error| LoadError::Read {
         path: path.to_owned(),
         error,
@@ -179,10 +179,7 @@ pub fn load(path: &std::path::Path) -> Result<git_reflector_config::Config, Load
 
 /// Checks `text` as the content of the configuration file at `path`: in the format its
 /// extension names, with relative paths relative to its directory.
-pub fn load_text(
-    path: &std::path::Path,
-    text: &str,
-) -> Result<git_reflector_config::Config, TextError> {
+pub fn load_text(path: &std::path::Path, text: &str) -> Result<gr_config::Config, TextError> {
     let format = Format::from_path(path).ok_or_else(|| TextError::UnknownFormat {
         path: path.to_owned(),
     })?;
@@ -191,11 +188,11 @@ pub fn load_text(
         error,
     })?;
     let home = dirs::home_dir();
-    let paths = git_reflector_config::Paths {
+    let paths = gr_config::Paths {
         dir: path.parent().unwrap_or_else(|| std::path::Path::new("")),
         home: home.as_deref(),
     };
-    git_reflector_config::Config::check(file, paths).map_err(|error| TextError::Check {
+    gr_config::Config::check(file, paths).map_err(|error| TextError::Check {
         path: path.to_owned(),
         error: Box::new(error),
     })

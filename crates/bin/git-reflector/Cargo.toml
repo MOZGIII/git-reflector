@@ -5,13 +5,13 @@ edition = "2024"
 publish = false
 
 [dependencies]
-git-reflector-audit-file = { workspace = true }
-git-reflector-config = { workspace = true }
-git-reflector-config-loader = { workspace = true }
-git-reflector-policy = { workspace = true }
-git-reflector-repo = { workspace = true }
-git-reflector-server = { workspace = true }
-git-reflector-upstream = { workspace = true }
+gr-audit-file = { workspace = true }
+gr-config = { workspace = true }
+gr-config-loader = { workspace = true }
+gr-policy = { workspace = true }
+gr-repo = { workspace = true }
+gr-server = { workspace = true }
+gr-upstream = { workspace = true }
 
 clap = { workspace = true, features = ["derive", "env"] }
 dirs = { workspace = true }

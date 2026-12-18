@@ -1,6 +1,6 @@
 //! The reflector's configuration: the data model a configuration file holds, and the checks
 //! that turn it into a policy. Reading files, in whichever format, is
-//! `git-reflector-config-loader`'s job.
+//! `gr-config-loader`'s job.
 
 mod credential;
 pub mod file;
@@ -37,17 +37,17 @@ pub struct Config {
     pub limits: Limits,
 
     /// Every identity, including those without keys.
-    pub identities: std::collections::BTreeSet<git_reflector_policy::IdentityName>,
+    pub identities: std::collections::BTreeSet<gr_policy::IdentityName>,
 
     /// Every upstream credential chain.
     pub credentials: std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
 
     /// The SSH host keys pinned for each upstream host, or port of one.
     pub upstream_host_keys:
-        std::collections::HashMap<git_reflector_repo::HostSelector, Vec1<ssh_key::public::KeyData>>,
+        std::collections::HashMap<gr_repo::HostSelector, Vec1<ssh_key::public::KeyData>>,
 
     /// Who may reach what, and with which credential.
-    pub policy: git_reflector_policy::Policy<std::sync::Arc<CredentialChain>>,
+    pub policy: gr_policy::Policy<std::sync::Arc<CredentialChain>>,
 }
 
 /// Which SSH key exchanges the reflector takes.
@@ -132,13 +132,13 @@ pub enum CheckError {
 
     /// An identity has an invalid name.
     #[error("identities: {0}")]
-    IdentityName(#[from] git_reflector_policy::ParseIdentityNameError),
+    IdentityName(#[from] gr_policy::ParseIdentityNameError),
 
     /// An identity key isn't an OpenSSH public key.
     #[error("identities.{identity}: invalid public key: {error}")]
     Key {
         /// The identity.
-        identity: git_reflector_policy::IdentityName,
+        identity: gr_policy::IdentityName,
 
         /// Why the key is invalid.
         error: ssh_key::Error,
@@ -148,10 +148,10 @@ pub enum CheckError {
     #[error("identities: the same key is listed for {first} and {second}")]
     DuplicateKey {
         /// The identity listed first.
-        first: git_reflector_policy::IdentityName,
+        first: gr_policy::IdentityName,
 
         /// The other identity.
-        second: git_reflector_policy::IdentityName,
+        second: gr_policy::IdentityName,
     },
 
     /// A credential has an invalid name.
@@ -192,7 +192,7 @@ pub enum CheckError {
         host: String,
 
         /// The host and port both entries are for.
-        selector: git_reflector_repo::HostSelector,
+        selector: gr_repo::HostSelector,
     },
 
     /// A rewrite is invalid.
@@ -221,7 +221,7 @@ pub enum CheckError {
 pub enum HostError {
     /// The host, or its port, is invalid.
     #[error(transparent)]
-    Host(#[from] git_reflector_repo::ParseHostSelectorError),
+    Host(#[from] gr_repo::ParseHostSelectorError),
 
     /// A host key isn't an OpenSSH public key.
     #[error("invalid host key: {0}")]
@@ -233,7 +233,7 @@ pub enum HostError {
 pub enum RewriteError {
     /// The request path is invalid.
     #[error("path: {0}")]
-    Path(git_reflector_repo::ParsePathError),
+    Path(gr_repo::ParsePathError),
 
     /// The path is a wildcard, and the URL isn't.
     #[error("path ends in `*`, so url must too, as in `git@github.com:*`")]
@@ -245,15 +245,15 @@ pub enum RewriteError {
 
     /// The URL is invalid.
     #[error("url: {0}")]
-    Url(git_reflector_repo::ParseUrlError),
+    Url(gr_repo::ParseUrlError),
 
     /// The address part of the URL prefix is invalid.
     #[error("url: {0}")]
-    PrefixAddress(git_reflector_repo::ParseAddressError),
+    PrefixAddress(gr_repo::ParseAddressError),
 
     /// The path part of the URL prefix is invalid.
     #[error("url: {0}")]
-    PrefixPath(git_reflector_repo::ParsePathError),
+    PrefixPath(gr_repo::ParsePathError),
 }
 
 /// What is wrong with an access rule.
@@ -273,7 +273,7 @@ pub enum AccessError {
 
     /// The URL pattern is invalid.
     #[error("url: {0}")]
-    Pattern(git_reflector_repo::ParsePatternError),
+    Pattern(gr_repo::ParsePatternError),
 
     /// `push_refs` or `allow_delete` is set on a read-only rule.
     #[error("push_refs and allow_delete need allow = \"rw\"")]
@@ -293,11 +293,11 @@ pub enum Warning {
 
     /// An identity has no keys, so nobody can connect as it.
     #[error("identity {0} has no keys")]
-    IdentityWithoutKeys(git_reflector_policy::IdentityName),
+    IdentityWithoutKeys(gr_policy::IdentityName),
 
     /// No access rule names an identity.
     #[error("identity {0} is in no [[repositories]] entry")]
-    UnusedIdentity(git_reflector_policy::IdentityName),
+    UnusedIdentity(gr_policy::IdentityName),
 
     /// No access rule names a credential.
     #[error("upstream_credentials.{0} is used by no [[repositories]] entry")]
@@ -332,7 +332,7 @@ impl Config {
         let mut identities = std::collections::BTreeSet::new();
         let mut keys = std::collections::HashMap::new();
         for (name, lines) in raw.identities {
-            let identity: git_reflector_policy::IdentityName = name.parse()?;
+            let identity: gr_policy::IdentityName = name.parse()?;
             for line in lines {
                 let key = ssh_key::PublicKey::from_openssh(line.trim()).map_err(|error| {
                     CheckError::Key {
@@ -433,7 +433,7 @@ impl Config {
             identities,
             credentials,
             upstream_host_keys,
-            policy: git_reflector_policy::Policy {
+            policy: gr_policy::Policy {
                 identities: keys,
                 hosts,
                 rewrites,
@@ -445,13 +445,12 @@ impl Config {
     /// The SSH host keys pinned for the host at `address`, as [`HostSelector::lookup`] finds
     /// them.
     ///
-    /// [`HostSelector::lookup`]: git_reflector_repo::HostSelector::lookup
+    /// [`HostSelector::lookup`]: gr_repo::HostSelector::lookup
     pub fn pinned_keys(
         &self,
-        address: &git_reflector_repo::Address,
+        address: &gr_repo::Address,
     ) -> Option<&Slice1<ssh_key::public::KeyData>> {
-        git_reflector_repo::HostSelector::lookup(&self.upstream_host_keys, address)
-            .map(Vec1::as_slice1)
+        gr_repo::HostSelector::lookup(&self.upstream_host_keys, address).map(Vec1::as_slice1)
     }
 
     /// What in the configuration is allowed but likely a mistake, as far as the configuration
@@ -488,21 +487,21 @@ fn parse_host(
     raw: file::Host,
 ) -> Result<
     (
-        git_reflector_repo::HostSelector,
-        git_reflector_repo::MatchOptions,
+        gr_repo::HostSelector,
+        gr_repo::MatchOptions,
         Vec<ssh_key::public::KeyData>,
     ),
     HostError,
 > {
     let host = name.parse()?;
-    let options = git_reflector_repo::MatchOptions {
+    let options = gr_repo::MatchOptions {
         case: match raw.case {
-            file::Case::Sensitive => git_reflector_repo::glob::Case::Sensitive,
-            file::Case::Insensitive => git_reflector_repo::glob::Case::Insensitive,
+            file::Case::Sensitive => gr_repo::glob::Case::Sensitive,
+            file::Case::Insensitive => gr_repo::glob::Case::Insensitive,
         },
         leading_slash: match raw.leading_slash {
-            file::LeadingSlash::Significant => git_reflector_repo::LeadingSlash::Significant,
-            file::LeadingSlash::Ignored => git_reflector_repo::LeadingSlash::Ignored,
+            file::LeadingSlash::Significant => gr_repo::LeadingSlash::Significant,
+            file::LeadingSlash::Ignored => gr_repo::LeadingSlash::Ignored,
         },
     };
     let keys = raw
@@ -518,7 +517,7 @@ fn parse_host(
 }
 
 /// Checks a rewrite.
-fn parse_rewrite(raw: file::Rewrite) -> Result<git_reflector_policy::Rewrite, RewriteError> {
+fn parse_rewrite(raw: file::Rewrite) -> Result<gr_policy::Rewrite, RewriteError> {
     let path = raw.path.strip_prefix('/').unwrap_or(&raw.path);
     let wildcard = if path == "*" {
         Some(None)
@@ -530,24 +529,20 @@ fn parse_rewrite(raw: file::Rewrite) -> Result<git_reflector_policy::Rewrite, Re
     match wildcard {
         Some(path) => {
             let url = raw.url.parse().map_err(|error| match error {
-                git_reflector_repo::ParseUrlPrefixError::NoWildcard => RewriteError::UrlNotWildcard,
-                git_reflector_repo::ParseUrlPrefixError::Address(error) => {
-                    RewriteError::PrefixAddress(error)
-                }
-                git_reflector_repo::ParseUrlPrefixError::Path(error) => {
-                    RewriteError::PrefixPath(error)
-                }
+                gr_repo::ParseUrlPrefixError::NoWildcard => RewriteError::UrlNotWildcard,
+                gr_repo::ParseUrlPrefixError::Address(error) => RewriteError::PrefixAddress(error),
+                gr_repo::ParseUrlPrefixError::Path(error) => RewriteError::PrefixPath(error),
             })?;
-            Ok(git_reflector_policy::Rewrite::Prefix { path, url })
+            Ok(gr_policy::Rewrite::Prefix { path, url })
         }
         None => {
             if raw.url.ends_with('*') {
                 return Err(RewriteError::PathNotWildcard);
             }
-            let (path, _) = git_reflector_repo::Path::parse_with_git_suffix(path)
-                .map_err(RewriteError::Path)?;
+            let (path, _) =
+                gr_repo::Path::parse_with_git_suffix(path).map_err(RewriteError::Path)?;
             let url = raw.url.parse().map_err(RewriteError::Url)?;
-            Ok(git_reflector_policy::Rewrite::Exact { path, url })
+            Ok(gr_policy::Rewrite::Exact { path, url })
         }
     }
 }
@@ -555,9 +550,9 @@ fn parse_rewrite(raw: file::Rewrite) -> Result<git_reflector_policy::Rewrite, Re
 /// Checks an access rule against the identities and credentials the configuration defines.
 fn parse_access(
     raw: file::Repository,
-    identities: &std::collections::BTreeSet<git_reflector_policy::IdentityName>,
+    identities: &std::collections::BTreeSet<gr_policy::IdentityName>,
     credentials: &std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
-) -> Result<git_reflector_policy::AccessRule<std::sync::Arc<CredentialChain>>, AccessError> {
+) -> Result<gr_policy::AccessRule<std::sync::Arc<CredentialChain>>, AccessError> {
     let rule_identities = raw
         .identities
         .iter()
@@ -582,22 +577,22 @@ fn parse_access(
             if raw.push_refs.is_some() || raw.allow_delete.is_some() {
                 return Err(AccessError::PushRulesNeedWrite);
             }
-            git_reflector_policy::Permission::Read
+            gr_policy::Permission::Read
         }
         file::Permission::Rw => {
             let refs = match raw.push_refs {
-                None => git_reflector_policy::RefFilter::Any,
-                Some(globs) => git_reflector_policy::RefFilter::Matching(
+                None => gr_policy::RefFilter::Any,
+                Some(globs) => gr_policy::RefFilter::Matching(
                     globs.try_into().map_err(|_| AccessError::EmptyPushRefs)?,
                 ),
             };
-            git_reflector_policy::Permission::Write(git_reflector_policy::PushRules {
+            gr_policy::Permission::Write(gr_policy::PushRules {
                 refs,
                 allow_delete: raw.allow_delete.unwrap_or(false),
             })
         }
     };
-    Ok(git_reflector_policy::AccessRule {
+    Ok(gr_policy::AccessRule {
         identities: rule_identities,
         url,
         permission,

@@ -1,12 +1,12 @@
 [package]
-name = "git-reflector-config-loader"
+name = "gr-config-loader"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-git-reflector-config = { workspace = true }
-git-reflector-policy = { workspace = true }
+gr-config = { workspace = true }
+gr-policy = { workspace = true }
 
 dirs = { workspace = true }
 jsonc-parser = { workspace = true, features = ["cst", "serde"] }

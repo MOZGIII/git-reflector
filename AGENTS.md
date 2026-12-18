@@ -13,11 +13,12 @@ whoever or whatever makes it; reviews cite its rule IDs (`R-NAME-1`, `R-TYPE-2`,
 
 On top of the guide:
 
-- Workspace crates carry the `git-reflector-` prefix (R-NAME-2): `crates/lib/repo` holds
-  `git-reflector-repo`. The binary is `git-reflector`.
-- Data types do no I/O. Types that hold data, such as those in `git-reflector-config`,
-  `-policy`, `-repo` and `-audit`, don't touch the file system, the clock, the environment or the
-  network; the code that uses them does, and passes in what they need.
+- Library crates carry the `gr-` prefix (R-NAME-2), short for git-reflector: `crates/lib/repo`
+  holds `gr-repo`. The binary keeps the project's full name, `git-reflector`, the one exception
+  to the shared prefix.
+- Data types do no I/O. Types that hold data, such as those in `gr-config`, `-policy`, `-repo`
+  and `-audit`, don't touch the file system, the clock, the environment or the network; the code
+  that uses them does, and passes in what they need.
 - A crate's prelude is imported whole, as preludes are meant to be, an exception to R-USE-1:
   `use mitsein::prelude::*;` in each module that needs it, then `Vec1` and `Slice1` by their bare
   names, not `mitsein::vec1::Vec1` or `mitsein::prelude::Vec1`.

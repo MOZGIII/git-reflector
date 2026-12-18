@@ -5,7 +5,7 @@
 pub enum LoadError {
     /// The configuration couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] git_reflector_config_loader::LoadError),
+    Config(#[from] gr_config_loader::LoadError),
 
     /// The `known_hosts` file couldn't be read.
     #[error("reading known_hosts {}: {error}", path.display())]
@@ -23,13 +23,13 @@ pub enum LoadError {
 pub enum Warning {
     /// The configuration itself shows it.
     #[error(transparent)]
-    Config(#[from] git_reflector_config::Warning),
+    Config(#[from] gr_config::Warning),
 
     /// A credential's key file couldn't be loaded; logging in with the credential fails.
     #[error("upstream_credentials.{name}[{index}]: key file {}: {error}", path.display())]
     KeyFile {
         /// The chain the credential is in.
-        name: git_reflector_config::CredentialName,
+        name: gr_config::CredentialName,
 
         /// The credential's index in the chain.
         index: usize,
@@ -52,7 +52,7 @@ pub enum Warning {
         path: std::path::PathBuf,
 
         /// The line.
-        skipped: git_reflector_upstream::SkippedLine,
+        skipped: gr_upstream::SkippedLine,
     },
 }
 
@@ -73,17 +73,15 @@ pub enum KeyFileError {
 }
 
 /// Reads the configuration at `config_path`, and the key files and `known_hosts` file it names.
-pub fn load(
-    config_path: &std::path::Path,
-) -> Result<(git_reflector_server::Setup, Vec<Warning>), LoadError> {
-    let config = git_reflector_config_loader::load(config_path)?;
+pub fn load(config_path: &std::path::Path) -> Result<(gr_server::Setup, Vec<Warning>), LoadError> {
+    let config = gr_config_loader::load(config_path)?;
     let mut warnings: Vec<Warning> = config.warnings().into_iter().map(Into::into).collect();
 
-    let mut key_files = git_reflector_upstream::KeyFiles::new();
+    let mut key_files = gr_upstream::KeyFiles::new();
     let mut failed = std::collections::HashSet::new();
     for (name, chain) in &config.credentials {
         for (index, credential) in chain.credentials.iter().enumerate() {
-            let git_reflector_config::Credential::KeyFile(key_file) = credential else {
+            let gr_config::Credential::KeyFile(key_file) = credential else {
                 continue;
             };
             if key_files.contains_key(&key_file.path) || failed.contains(&key_file.path) {
@@ -110,7 +108,7 @@ pub fn load(
         None => None,
         Some(path) => match std::fs::read_to_string(path) {
             Ok(text) => {
-                let (known_hosts, skipped) = git_reflector_upstream::KnownHosts::parse(&text);
+                let (known_hosts, skipped) = gr_upstream::KnownHosts::parse(&text);
                 warnings.extend(skipped.into_iter().map(|skipped| Warning::KnownHostsLine {
                     path: path.clone(),
                     skipped,
@@ -130,7 +128,7 @@ pub fn load(
         },
     };
 
-    let setup = git_reflector_server::Setup {
+    let setup = gr_server::Setup {
         config,
         key_files,
         known_hosts,
@@ -139,9 +137,7 @@ pub fn load(
 }
 
 /// Reads and decrypts the key in `key_file`.
-fn load_key_file(
-    key_file: &git_reflector_config::KeyFile,
-) -> Result<russh::keys::PrivateKey, KeyFileError> {
+fn load_key_file(key_file: &gr_config::KeyFile) -> Result<russh::keys::PrivateKey, KeyFileError> {
     let text = std::fs::read_to_string(&key_file.path).map_err(KeyFileError::Read)?;
     let passphrase = match &key_file.passphrase_env {
         Some(name) => envfury::maybe::<String>(name.as_str().to_owned())?,
@@ -197,7 +193,7 @@ mod tests {
                 std::num::NonZeroU16::new(22).unwrap(),
                 key.public_key()
             ),
-            git_reflector_upstream::KeyStanding::Known
+            gr_upstream::KeyStanding::Known
         );
         // Past the configuration's own warnings, that `a` and `b` are used by no rule.
         let warnings: Vec<String> = warnings

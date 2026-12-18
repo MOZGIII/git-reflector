@@ -3,15 +3,15 @@ resolver = "3"
 members = ["crates/*/*"]
 
 [workspace.dependencies]
-git-reflector-audit = { path = "crates/lib/audit" }
-git-reflector-audit-file = { path = "crates/lib/audit-file" }
-git-reflector-config = { path = "crates/lib/config" }
-git-reflector-config-loader = { path = "crates/lib/config-loader" }
-git-reflector-policy = { path = "crates/lib/policy" }
-git-reflector-push = { path = "crates/lib/push" }
-git-reflector-repo = { path = "crates/lib/repo" }
-git-reflector-server = { path = "crates/lib/server" }
-git-reflector-upstream = { path = "crates/lib/upstream" }
+gr-audit = { path = "crates/lib/audit" }
+gr-audit-file = { path = "crates/lib/audit-file" }
+gr-config = { path = "crates/lib/config" }
+gr-config-loader = { path = "crates/lib/config-loader" }
+gr-policy = { path = "crates/lib/policy" }
+gr-push = { path = "crates/lib/push" }
+gr-repo = { path = "crates/lib/repo" }
+gr-server = { path = "crates/lib/server" }
+gr-upstream = { path = "crates/lib/upstream" }
 
 base64ct = "1"
 clap = "4"

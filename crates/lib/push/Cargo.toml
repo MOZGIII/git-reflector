@@ -1,11 +1,11 @@
 [package]
-name = "git-reflector-push"
+name = "gr-push"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-git-reflector-policy = { workspace = true }
+gr-policy = { workspace = true }
 
 thiserror = { workspace = true }
 

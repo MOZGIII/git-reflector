@@ -1,11 +1,11 @@
 [package]
-name = "git-reflector-audit-file"
+name = "gr-audit-file"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-git-reflector-audit = { workspace = true }
+gr-audit = { workspace = true }
 
 tokio = { workspace = true, features = ["rt", "sync"] }
 tracing = { workspace = true }

@@ -107,7 +107,7 @@ pub enum InspectError {
 
     /// The rules refuse a ref update.
     #[error(transparent)]
-    Refused(#[from] git_reflector_policy::RefUpdateError),
+    Refused(#[from] gr_policy::RefUpdateError),
 }
 
 impl Inspector {
@@ -116,7 +116,7 @@ impl Inspector {
     pub fn feed(
         &mut self,
         data: &[u8],
-        rules: &git_reflector_policy::PushRules,
+        rules: &gr_policy::PushRules,
     ) -> Result<Vec<u8>, InspectError> {
         let State::Reading { held, read, cert } = &mut self.state else {
             return Ok(data.to_vec());
@@ -229,7 +229,7 @@ fn cert_commands(cert: &[u8]) -> Option<Vec<&str>> {
 }
 
 /// Parses `<old-oid> <new-oid> <refname>`, if `line` is one.
-fn parse_command(line: &str) -> Option<(&str, git_reflector_policy::RefChange)> {
+fn parse_command(line: &str) -> Option<(&str, gr_policy::RefChange)> {
     let mut parts = line.splitn(3, ' ');
     let (old, new, refname) = (parts.next()?, parts.next()?, parts.next()?);
     // SHA-1 or SHA-256 object names, both of the same kind.
@@ -238,9 +238,9 @@ fn parse_command(line: &str) -> Option<(&str, git_reflector_policy::RefChange)> 
         return None;
     }
     let change = if new.bytes().all(|b| b == b'0') {
-        git_reflector_policy::RefChange::Delete
+        gr_policy::RefChange::Delete
     } else {
-        git_reflector_policy::RefChange::Set
+        gr_policy::RefChange::Set
     };
     Some((refname, change))
 }
@@ -266,11 +266,11 @@ mod tests {
     }
 
     /// Push rules with these ref globs and delete setting.
-    fn rules(globs: Option<&[&str]>, allow_delete: bool) -> git_reflector_policy::PushRules {
-        git_reflector_policy::PushRules {
+    fn rules(globs: Option<&[&str]>, allow_delete: bool) -> gr_policy::PushRules {
+        gr_policy::PushRules {
             refs: match globs {
-                None => git_reflector_policy::RefFilter::Any,
-                Some(globs) => git_reflector_policy::RefFilter::Matching(
+                None => gr_policy::RefFilter::Any,
+                Some(globs) => gr_policy::RefFilter::Matching(
                     globs
                         .iter()
                         .map(|g| (*g).to_owned())
@@ -338,7 +338,7 @@ mod tests {
         assert_eq!(
             inspector.feed(&data, &r),
             Err(super::InspectError::Refused(
-                git_reflector_policy::RefUpdateError::Ref("refs/heads/main".to_owned())
+                gr_policy::RefUpdateError::Ref("refs/heads/main".to_owned())
             ))
         );
     }

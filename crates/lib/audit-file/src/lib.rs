@@ -13,7 +13,7 @@ pub struct Appender {
     path: tokio::sync::watch::Receiver<Option<std::path::PathBuf>>,
 
     /// Where entries go to the writer, with the file each belongs in.
-    sender: tokio::sync::mpsc::Sender<(std::path::PathBuf, git_reflector_audit::Entry)>,
+    sender: tokio::sync::mpsc::Sender<(std::path::PathBuf, gr_audit::Entry)>,
 }
 
 /// The writer task; awaiting it waits until every entry sent is written.
@@ -30,8 +30,8 @@ impl Appender {
     }
 }
 
-impl git_reflector_audit::Log for Appender {
-    async fn append(&self, entry: git_reflector_audit::Entry) {
+impl gr_audit::Log for Appender {
+    async fn append(&self, entry: gr_audit::Entry) {
         let path = self.path.borrow().clone();
         if let Some(path) = path {
             // The writer only stops once every sender is gone, so this can't fail while `self`
@@ -85,9 +85,7 @@ impl OpenLog {
 
 /// Writes entries from `receiver` until every sender is gone, in batches of whatever has
 /// queued up.
-fn write_all(
-    mut receiver: tokio::sync::mpsc::Receiver<(std::path::PathBuf, git_reflector_audit::Entry)>,
-) {
+fn write_all(mut receiver: tokio::sync::mpsc::Receiver<(std::path::PathBuf, gr_audit::Entry)>) {
     let mut open: Option<OpenLog> = None;
     while let Some(first) = receiver.blocking_recv() {
         let mut batch = vec![first];
@@ -104,11 +102,7 @@ fn write_all(
 }
 
 /// Writes one entry to the log at `path`, opening or reopening the file as needed.
-fn write_one(
-    open: &mut Option<OpenLog>,
-    path: &std::path::Path,
-    entry: &git_reflector_audit::Entry,
-) {
+fn write_one(open: &mut Option<OpenLog>, path: &std::path::Path, entry: &gr_audit::Entry) {
     use std::io::Write as _;
     let stale = open
         .as_ref()
@@ -144,11 +138,11 @@ fn flush(log: &mut OpenLog) {
 
 #[cfg(test)]
 mod tests {
-    use git_reflector_audit::Log as _;
+    use gr_audit::Log as _;
 
     /// An entry for `command`.
-    fn entry(command: &str) -> git_reflector_audit::Entry {
-        git_reflector_audit::Entry::new(
+    fn entry(command: &str) -> gr_audit::Entry {
+        gr_audit::Entry::new(
             std::time::UNIX_EPOCH,
             "127.0.0.1:5000".to_owned(),
             "alice".to_owned(),
@@ -158,10 +152,7 @@ mod tests {
 
     /// An empty directory of its own for a test.
     fn temp_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "git-reflector-audit-log-{}-{name}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("gr-audit-log-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

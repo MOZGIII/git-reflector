@@ -39,11 +39,7 @@ impl InsteadOfRule {
 /// rules for its URL with and without `.git`, unless a prefix rewrite already covers the URL:
 /// git matches rules by prefix, so the exact one would also catch repositories whose names
 /// merely start the same. Where two rewrites have the same upstream, the first one's rule wins.
-pub fn instead_of<C>(
-    policy: &git_reflector_policy::Policy<C>,
-    base: &str,
-    https: bool,
-) -> Vec<InsteadOfRule> {
+pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> Vec<InsteadOfRule> {
     let mut rules: Vec<InsteadOfRule> = Vec::new();
     let mut add = |upstream: String, reflector: String| {
         if !rules.iter().any(|rule| rule.upstream == upstream) {
@@ -55,7 +51,7 @@ pub fn instead_of<C>(
     };
     for rewrite in &policy.rewrites {
         match rewrite {
-            git_reflector_policy::Rewrite::Prefix { path, url } => {
+            gr_policy::Rewrite::Prefix { path, url } => {
                 let options = policy.match_options(&url.address);
                 let reflector = match path {
                     Some(path) => format!("{base}{path}/"),
@@ -69,12 +65,12 @@ pub fn instead_of<C>(
                     add(format!("{spelling}{rest}"), reflector.clone());
                 }
             }
-            git_reflector_policy::Rewrite::Exact { path, url } => {
+            gr_policy::Rewrite::Exact { path, url } => {
                 let options = policy.match_options(&url.address);
                 let covered = policy.rewrites.iter().any(|other| {
                     matches!(
                         other,
-                        git_reflector_policy::Rewrite::Prefix { url: prefix, .. }
+                        gr_policy::Rewrite::Prefix { url: prefix, .. }
                             if prefix.contains(url, options.leading_slash)
                     )
                 });
@@ -95,12 +91,12 @@ pub fn instead_of<C>(
 /// The ways a git remote can spell `address`, up to where the path starts, and with `https`
 /// also `https://host/` if the address is on SSH's default port.
 fn spellings(
-    address: &git_reflector_repo::Address,
-    leading_slash: git_reflector_repo::LeadingSlash,
+    address: &gr_repo::Address,
+    leading_slash: gr_repo::LeadingSlash,
     https: bool,
 ) -> Vec1<String> {
     let mut spellings = address.spellings(leading_slash);
-    if https && address.port == git_reflector_repo::DEFAULT_PORT {
+    if https && address.port == gr_repo::DEFAULT_PORT {
         spellings.push(format!("https://{}/", address.host));
     }
     spellings
@@ -109,14 +105,14 @@ fn spellings(
 #[cfg(test)]
 mod tests {
     /// A policy with these rewrites, and GitHub's root-insensitive host options.
-    fn policy(rewrites: &[(&str, &str)]) -> git_reflector_policy::Policy<()> {
-        git_reflector_policy::Policy {
+    fn policy(rewrites: &[(&str, &str)]) -> gr_policy::Policy<()> {
+        gr_policy::Policy {
             identities: std::collections::HashMap::new(),
             hosts: [(
                 "github.com".parse().unwrap(),
-                git_reflector_repo::MatchOptions {
-                    case: git_reflector_repo::glob::Case::Insensitive,
-                    leading_slash: git_reflector_repo::LeadingSlash::Ignored,
+                gr_repo::MatchOptions {
+                    case: gr_repo::glob::Case::Insensitive,
+                    leading_slash: gr_repo::LeadingSlash::Ignored,
                 },
             )]
             .into(),
@@ -125,17 +121,17 @@ mod tests {
                 .map(|(path, url)| {
                     let path = path.strip_prefix('/').unwrap_or(path);
                     if path == "*" {
-                        git_reflector_policy::Rewrite::Prefix {
+                        gr_policy::Rewrite::Prefix {
                             path: None,
                             url: url.parse().unwrap(),
                         }
                     } else if let Some(path) = path.strip_suffix("/*") {
-                        git_reflector_policy::Rewrite::Prefix {
+                        gr_policy::Rewrite::Prefix {
                             path: Some(path.parse().unwrap()),
                             url: url.parse().unwrap(),
                         }
                     } else {
-                        git_reflector_policy::Rewrite::Exact {
+                        gr_policy::Rewrite::Exact {
                             path: path.parse().unwrap(),
                             url: url.parse().unwrap(),
                         }

@@ -18,10 +18,7 @@ pub struct Policy<C> {
 
     /// How each upstream host, or port of one, treats repository paths. Hosts not listed get
     /// the defaults.
-    pub hosts: std::collections::HashMap<
-        git_reflector_repo::HostSelector,
-        git_reflector_repo::MatchOptions,
-    >,
+    pub hosts: std::collections::HashMap<gr_repo::HostSelector, gr_repo::MatchOptions>,
 
     /// The rewrites, in order: the first that fits a request path maps it.
     pub rewrites: Vec<Rewrite>,
@@ -49,7 +46,7 @@ pub struct NoRuleError {
     pub identity: IdentityName,
 
     /// The repository it asked for.
-    pub repo: git_reflector_repo::Url,
+    pub repo: gr_repo::Url,
 }
 
 /// Why an identity may not push to a repository.
@@ -66,7 +63,7 @@ pub enum AuthorizeWriteError {
         identity: IdentityName,
 
         /// The repository it asked for.
-        repo: git_reflector_repo::Url,
+        repo: gr_repo::Url,
     },
 }
 
@@ -77,17 +74,14 @@ impl<C> Policy<C> {
     }
 
     /// How the host at `address` treats repository paths.
-    pub fn match_options(
-        &self,
-        address: &git_reflector_repo::Address,
-    ) -> git_reflector_repo::MatchOptions {
-        git_reflector_repo::HostSelector::lookup(&self.hosts, address)
+    pub fn match_options(&self, address: &gr_repo::Address) -> gr_repo::MatchOptions {
+        gr_repo::HostSelector::lookup(&self.hosts, address)
             .copied()
             .unwrap_or_default()
     }
 
     /// Maps a path a client asked for to the upstream repository it names.
-    pub fn resolve(&self, request: &str) -> Result<git_reflector_repo::Url, ResolveError> {
+    pub fn resolve(&self, request: &str) -> Result<gr_repo::Url, ResolveError> {
         crate::rewrite::resolve(&self.rewrites, request)
     }
 
@@ -95,7 +89,7 @@ impl<C> Policy<C> {
     fn find(
         &self,
         identity: &IdentityName,
-        repo: &git_reflector_repo::Url,
+        repo: &gr_repo::Url,
     ) -> Result<(usize, &AccessRule<C>), NoRuleError> {
         let options = self.match_options(&repo.address);
         self.access
@@ -112,7 +106,7 @@ impl<C> Policy<C> {
     pub fn authorize_read(
         &self,
         identity: &IdentityName,
-        repo: &git_reflector_repo::Url,
+        repo: &gr_repo::Url,
     ) -> Result<ReadGrant<'_, C>, NoRuleError> {
         let (index, rule) = self.find(identity, repo)?;
         Ok(ReadGrant { index, rule })
@@ -122,7 +116,7 @@ impl<C> Policy<C> {
     pub fn authorize_write(
         &self,
         identity: &IdentityName,
-        repo: &git_reflector_repo::Url,
+        repo: &gr_repo::Url,
     ) -> Result<WriteGrant<'_, C>, AuthorizeWriteError> {
         let (index, rule) = self.find(identity, repo)?;
         match &rule.permission {
@@ -161,7 +155,7 @@ mod tests {
     }
 
     /// Parses `s`, which the test expects to be valid.
-    fn url(s: &str) -> git_reflector_repo::Url {
+    fn url(s: &str) -> gr_repo::Url {
         s.parse().unwrap()
     }
 
@@ -172,9 +166,9 @@ mod tests {
             identities: [(key(K1), id("alice")), (key(K2), id("bob"))].into(),
             hosts: [(
                 "github.com".parse().unwrap(),
-                git_reflector_repo::MatchOptions {
-                    case: git_reflector_repo::glob::Case::Insensitive,
-                    leading_slash: git_reflector_repo::LeadingSlash::Ignored,
+                gr_repo::MatchOptions {
+                    case: gr_repo::glob::Case::Insensitive,
+                    leading_slash: gr_repo::LeadingSlash::Ignored,
                 },
             )]
             .into(),

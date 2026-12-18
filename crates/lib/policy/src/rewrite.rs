@@ -6,20 +6,20 @@ pub enum Rewrite {
     /// One request path names one repository.
     Exact {
         /// The request path.
-        path: git_reflector_repo::Path,
+        path: gr_repo::Path,
 
         /// The repository it names.
-        url: git_reflector_repo::Url,
+        url: gr_repo::Url,
     },
 
     /// A request path that starts with `path` and goes on names the repository at the rest of
     /// it under `url`.
     Prefix {
         /// The segments the request path starts with; none to take every request path.
-        path: Option<git_reflector_repo::Path>,
+        path: Option<gr_repo::Path>,
 
         /// Where the rest of the request path goes.
-        url: git_reflector_repo::UrlPrefix,
+        url: gr_repo::UrlPrefix,
     },
 }
 
@@ -33,7 +33,7 @@ pub enum ResolveError {
         path: String,
 
         /// What is wrong with it.
-        source: git_reflector_repo::ParsePathError,
+        source: gr_repo::ParsePathError,
     },
 
     /// No rewrite takes the request path.
@@ -45,20 +45,15 @@ pub enum ResolveError {
 ///
 /// A request path may start with `/` or `~/`, and may end with `/` or `.git`, as git remotes
 /// spell them.
-pub fn resolve(
-    rewrites: &[Rewrite],
-    request: &str,
-) -> Result<git_reflector_repo::Url, ResolveError> {
+pub fn resolve(rewrites: &[Rewrite], request: &str) -> Result<gr_repo::Url, ResolveError> {
     let trimmed = request
         .strip_prefix('/')
         .or_else(|| request.strip_prefix("~/"))
         .unwrap_or(request);
     let (path, git_suffix) =
-        git_reflector_repo::Path::parse_with_git_suffix(trimmed).map_err(|source| {
-            ResolveError::Path {
-                path: request.to_owned(),
-                source,
-            }
+        gr_repo::Path::parse_with_git_suffix(trimmed).map_err(|source| ResolveError::Path {
+            path: request.to_owned(),
+            source,
         })?;
     let segments: Vec<&str> = path.segments().collect();
     rewrites
@@ -79,7 +74,7 @@ pub fn resolve(
                 let rest = segments.strip_prefix(prefix.as_slice())?;
                 // `rest` is a run of segments `path` already checked, so it parses whenever it
                 // isn't empty.
-                let rest: git_reflector_repo::Path = rest.join("/").parse().ok()?;
+                let rest: gr_repo::Path = rest.join("/").parse().ok()?;
                 Some(url.join(&rest, git_suffix))
             }
         })
@@ -107,7 +102,7 @@ mod tests {
     }
 
     /// Resolves `request`, which the test expects to resolve.
-    fn resolve(request: &str) -> git_reflector_repo::Url {
+    fn resolve(request: &str) -> gr_repo::Url {
         super::resolve(&rewrites(), request).unwrap()
     }
 

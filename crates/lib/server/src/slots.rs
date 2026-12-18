@@ -4,9 +4,8 @@
 #[derive(Debug, Clone)]
 pub struct IdentitySlots {
     /// The open connections of each identity that has any.
-    counts: std::sync::Arc<
-        std::sync::Mutex<std::collections::HashMap<git_reflector_policy::IdentityName, usize>>,
-    >,
+    counts:
+        std::sync::Arc<std::sync::Mutex<std::collections::HashMap<gr_policy::IdentityName, usize>>>,
 
     /// How many connections one identity may have open.
     limit: std::num::NonZeroUsize,
@@ -19,7 +18,7 @@ pub struct IdentitySlot {
     slots: IdentitySlots,
 
     /// The identity the slot belongs to.
-    identity: git_reflector_policy::IdentityName,
+    identity: gr_policy::IdentityName,
 }
 
 impl IdentitySlots {
@@ -32,7 +31,7 @@ impl IdentitySlots {
     }
 
     /// A slot for one more connection of `identity`, unless it has as many as it may.
-    pub fn take(&self, identity: &git_reflector_policy::IdentityName) -> Option<IdentitySlot> {
+    pub fn take(&self, identity: &gr_policy::IdentityName) -> Option<IdentitySlot> {
         let mut counts = self
             .counts
             .lock()

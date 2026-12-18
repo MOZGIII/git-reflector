@@ -11,7 +11,7 @@ pub struct Targets {
     pub config_path: std::path::PathBuf,
 
     /// The server's setup.
-    pub setup: tokio::sync::watch::Sender<std::sync::Arc<git_reflector_server::Setup>>,
+    pub setup: tokio::sync::watch::Sender<std::sync::Arc<gr_server::Setup>>,
 
     /// The audit log's path.
     pub audit_path: tokio::sync::watch::Sender<Option<std::path::PathBuf>>,
@@ -150,7 +150,7 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
 /// The files `setup` was read from: the configuration at `config_path`, and the files it names.
 fn watched_files(
     config_path: &std::path::Path,
-    setup: &git_reflector_server::Setup,
+    setup: &gr_server::Setup,
 ) -> std::collections::HashSet<std::path::PathBuf> {
     let config = &setup.config;
     let key_files = config
@@ -158,8 +158,8 @@ fn watched_files(
         .values()
         .flat_map(|chain| chain.credentials.iter())
         .filter_map(|credential| match credential {
-            git_reflector_config::Credential::KeyFile(key_file) => Some(key_file.path.clone()),
-            git_reflector_config::Credential::Agent(_) => None,
+            gr_config::Credential::KeyFile(key_file) => Some(key_file.path.clone()),
+            gr_config::Credential::Agent(_) => None,
         });
     std::iter::once(config_path.to_owned())
         .chain(config.known_hosts.clone())

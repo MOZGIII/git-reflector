@@ -50,13 +50,13 @@ pub enum AgentKeysError {
 
 /// Connects to the agent at `location`, or to the platform's default agent.
 pub async fn connect(
-    location: Option<&git_reflector_config::AgentLocation>,
+    location: Option<&gr_config::AgentLocation>,
 ) -> Result<AgentClient, AgentConnectError> {
     #[cfg(unix)]
     {
         let path = match location {
-            Some(git_reflector_config::AgentLocation::Path(path)) => path.clone(),
-            Some(git_reflector_config::AgentLocation::Pageant) => {
+            Some(gr_config::AgentLocation::Path(path)) => path.clone(),
+            Some(gr_config::AgentLocation::Pageant) => {
                 return Err(AgentConnectError::Unsupported("Pageant"));
             }
             None => envfury::maybe::<std::path::PathBuf>("SSH_AUTH_SOCK")?
@@ -75,7 +75,7 @@ pub async fn connect(
         /// The pipe Windows' own OpenSSH agent listens on.
         const OPENSSH_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
         let path = match location {
-            Some(git_reflector_config::AgentLocation::Pageant) => {
+            Some(gr_config::AgentLocation::Pageant) => {
                 let client = russh::keys::agent::client::AgentClient::connect_pageant()
                     .await
                     .map_err(|error| AgentConnectError::Connect {
@@ -84,7 +84,7 @@ pub async fn connect(
                     })?;
                 return Ok(client.dynamic());
             }
-            Some(git_reflector_config::AgentLocation::Path(path)) => path.clone(),
+            Some(gr_config::AgentLocation::Path(path)) => path.clone(),
             None => envfury::maybe::<std::path::PathBuf>("SSH_AUTH_SOCK")?
                 .unwrap_or_else(|| OPENSSH_PIPE.into()),
         };
@@ -106,15 +106,15 @@ pub async fn connect(
 /// The agent's keys that `selector` picks, in the agent's order.
 pub async fn keys(
     agent: &mut AgentClient,
-    selector: &git_reflector_config::AgentKey,
+    selector: &gr_config::AgentKey,
 ) -> Result<Vec<ssh_key::PublicKey>, AgentListError> {
     Ok(list(agent)
         .await?
         .into_iter()
         .map(|(key, _)| key)
         .filter(|key| match selector {
-            git_reflector_config::AgentKey::Any => true,
-            git_reflector_config::AgentKey::Fingerprint(fingerprint) => {
+            gr_config::AgentKey::Any => true,
+            gr_config::AgentKey::Fingerprint(fingerprint) => {
                 key.fingerprint(ssh_key::HashAlg::Sha256) == *fingerprint
             }
         })
@@ -140,7 +140,7 @@ async fn list(
 /// The public keys in the agent at `location`, or in the platform's default agent, with their
 /// comments.
 pub async fn agent_keys(
-    location: Option<&git_reflector_config::AgentLocation>,
+    location: Option<&gr_config::AgentLocation>,
 ) -> Result<Vec<(ssh_key::PublicKey, String)>, AgentKeysError> {
     Ok(list(&mut connect(location).await?).await?)
 }

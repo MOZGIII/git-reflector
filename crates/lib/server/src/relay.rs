@@ -9,10 +9,10 @@ pub struct Request<L> {
     pub setup: std::sync::Arc<crate::Setup>,
 
     /// The audit entry to fill in.
-    pub entry: git_reflector_audit::Entry,
+    pub entry: gr_audit::Entry,
 
     /// The identity the client logged in as.
-    pub identity: git_reflector_policy::IdentityName,
+    pub identity: gr_policy::IdentityName,
 
     /// The command, as the client sent it.
     pub command: String,
@@ -39,17 +39,17 @@ struct Plan {
     service: crate::GitService,
 
     /// The upstream repository.
-    repo: git_reflector_repo::Url,
+    repo: gr_repo::Url,
 
     /// The credentials to log in to the upstream with, in order.
-    credential: std::sync::Arc<git_reflector_config::CredentialChain>,
+    credential: std::sync::Arc<gr_config::CredentialChain>,
 
     /// The limits to check a push against, if it has any.
-    push: Option<git_reflector_policy::PushRules>,
+    push: Option<gr_policy::PushRules>,
 }
 
 /// Decides `request`, relays it if allowed, and records it in the audit log.
-pub async fn handle<L: git_reflector_audit::Log>(request: Request<L>) {
+pub async fn handle<L: gr_audit::Log>(request: Request<L>) {
     let Request {
         client,
         setup,
@@ -89,8 +89,8 @@ pub async fn handle<L: git_reflector_audit::Log>(request: Request<L>) {
 }
 
 /// Marks `entry` as refused for `reason`.
-fn mark_denied(entry: &mut git_reflector_audit::Entry, reason: String) {
-    entry.outcome = git_reflector_audit::Outcome::Deny { reason };
+fn mark_denied(entry: &mut gr_audit::Entry, reason: String) {
+    entry.outcome = gr_audit::Outcome::Deny { reason };
     entry.exit_status = Some(1);
 }
 
@@ -103,24 +103,24 @@ enum RefusalError {
 
     /// The request path names no repository.
     #[error(transparent)]
-    Resolve(#[from] git_reflector_policy::ResolveError),
+    Resolve(#[from] gr_policy::ResolveError),
 
     /// No rule lets the identity fetch from the repository.
     #[error(transparent)]
-    Read(#[from] git_reflector_policy::NoRuleError),
+    Read(#[from] gr_policy::NoRuleError),
 
     /// No rule lets the identity push to the repository.
     #[error(transparent)]
-    Write(#[from] git_reflector_policy::AuthorizeWriteError),
+    Write(#[from] gr_policy::AuthorizeWriteError),
 }
 
 /// Checks `command` from `identity` against the policy, noting in `entry` what it finds.
 /// Returns what to do, or why not.
 fn decide(
-    config: &git_reflector_config::Config,
-    identity: &git_reflector_policy::IdentityName,
+    config: &gr_config::Config,
+    identity: &gr_policy::IdentityName,
     command: &str,
-    entry: &mut git_reflector_audit::Entry,
+    entry: &mut gr_audit::Entry,
 ) -> Result<Plan, RefusalError> {
     let command: crate::Command = command.parse()?;
     entry.service = Some(command.service.to_string());
@@ -134,7 +134,7 @@ fn decide(
         let grant = config.policy.authorize_read(identity, &repo)?;
         (grant.index, &grant.rule.upstream_credential, None)
     };
-    entry.rule = Some(git_reflector_audit::AppliedRule {
+    entry.rule = Some(gr_audit::AppliedRule {
         repository_rule: index,
         upstream_credential: credential.name.to_string(),
         upstream_credential_index: None,
@@ -148,31 +148,30 @@ fn decide(
 }
 
 /// Writes `entry` to the log, and to `audit`.
-async fn record<L: git_reflector_audit::Log>(audit: &L, entry: git_reflector_audit::Entry) {
+async fn record<L: gr_audit::Log>(audit: &L, entry: gr_audit::Entry) {
     tracing::info!(target: "audit", "{}", entry.to_line());
     audit.append(entry).await;
 }
 
 /// Runs `plan` upstream and copies data both ways until the upstream is done, checking a push
 /// against its limits on the way.
-async fn relay<L: git_reflector_audit::Log>(
+async fn relay<L: gr_audit::Log>(
     client: russh::Channel<russh::server::Msg>,
     setup: &crate::Setup,
     audit: &L,
-    mut entry: git_reflector_audit::Entry,
+    mut entry: gr_audit::Entry,
     plan: Plan,
     git_protocol: Option<crate::GitProtocol>,
     abort: &tokio_util::sync::CancellationToken,
 ) {
-    let target = git_reflector_upstream::Target {
+    let target = gr_upstream::Target {
         address: &plan.repo.address,
         pinned_keys: setup.config.pinned_keys(&plan.repo.address),
         known_hosts: setup.known_hosts.as_ref(),
         agent: setup.config.agent.as_ref(),
         key_exchange: setup.config.key_exchange,
     };
-    let connecting =
-        git_reflector_upstream::connect(target, &plan.credential.credentials, &setup.key_files);
+    let connecting = gr_upstream::connect(target, &plan.credential.credentials, &setup.key_files);
     let connected = tokio::select! {
         connected = connecting => connected,
         () = abort.cancelled() => {
@@ -212,7 +211,7 @@ async fn relay<L: git_reflector_audit::Log>(
     if let Some(rule) = &mut entry.rule {
         rule.upstream_credential_index = Some(upstream.credential_index);
     }
-    entry.outcome = git_reflector_audit::Outcome::Allow;
+    entry.outcome = gr_audit::Outcome::Allow;
 
     let (mut up_rx, up_tx) = channel.split();
     let (mut client_rx, client_tx) = client.split();
@@ -248,7 +247,7 @@ async fn relay<L: git_reflector_audit::Log>(
     // Client to upstream, until the client closes, with a push held back until its ref
     // updates are checked.
     let up = async {
-        let mut inspector = git_reflector_push::Inspector::default();
+        let mut inspector = gr_push::Inspector::default();
         while let Some(msg) = client_rx.wait().await {
             match msg {
                 russh::ChannelMsg::Data { data } => {
@@ -277,7 +276,7 @@ async fn relay<L: git_reflector_audit::Log>(
                 _ => {}
             }
         }
-        Ok::<(), git_reflector_push::InspectError>(())
+        Ok::<(), gr_push::InspectError>(())
     };
 
     tokio::pin!(down);
@@ -314,10 +313,10 @@ async fn relay<L: git_reflector_audit::Log>(
         .map(|mut refs| std::mem::take(&mut *refs))
         .unwrap_or_default();
     let status = status.unwrap_or(match entry.outcome {
-        git_reflector_audit::Outcome::Allow => 0,
-        git_reflector_audit::Outcome::Pending
-        | git_reflector_audit::Outcome::Deny { .. }
-        | git_reflector_audit::Outcome::Error { .. } => 1,
+        gr_audit::Outcome::Allow => 0,
+        gr_audit::Outcome::Pending
+        | gr_audit::Outcome::Deny { .. }
+        | gr_audit::Outcome::Error { .. } => 1,
     });
     entry.exit_status = Some(status);
     // The client may have gone; the record below is what matters then.
@@ -334,7 +333,7 @@ async fn relay<L: git_reflector_audit::Log>(
 }
 
 /// Marks `entry` as failed for `reason`.
-fn mark_failed(entry: &mut git_reflector_audit::Entry, reason: String) {
-    entry.outcome = git_reflector_audit::Outcome::Error { reason };
+fn mark_failed(entry: &mut gr_audit::Entry, reason: String) {
+    entry.outcome = gr_audit::Outcome::Error { reason };
     entry.exit_status = Some(1);
 }

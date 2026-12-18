@@ -31,7 +31,7 @@ const POST_QUANTUM_KEX: [russh::kex::Name; 5] = [
 /// with every post-quantum hybrid key exchange first, and the classical ones after them or not
 /// at all. The markers russh lists among the key exchanges, for extension negotiation and strict
 /// key exchange, stay either way.
-pub fn preferred_algorithms(key_exchange: git_reflector_config::KeyExchange) -> russh::Preferred {
+pub fn preferred_algorithms(key_exchange: gr_config::KeyExchange) -> russh::Preferred {
     let is_marker = |name: &russh::kex::Name| {
         let name = name.as_ref();
         name.starts_with("ext-info-") || name.starts_with("kex-strict-")
@@ -41,8 +41,8 @@ pub fn preferred_algorithms(key_exchange: git_reflector_config::KeyExchange) -> 
         .iter()
         .filter(|name| !POST_QUANTUM_KEX.contains(name))
         .filter(|name| match key_exchange {
-            git_reflector_config::KeyExchange::PostQuantumFirst => true,
-            git_reflector_config::KeyExchange::PostQuantumOnly => is_marker(name),
+            gr_config::KeyExchange::PostQuantumFirst => true,
+            gr_config::KeyExchange::PostQuantumOnly => is_marker(name),
         })
         .copied();
     let kex: Vec<russh::kex::Name> = POST_QUANTUM_KEX.into_iter().chain(others).collect();
@@ -56,7 +56,7 @@ pub fn preferred_algorithms(key_exchange: git_reflector_config::KeyExchange) -> 
 #[derive(Debug, Clone, Copy)]
 pub struct Target<'a> {
     /// Where the repository lives.
-    pub address: &'a git_reflector_repo::Address,
+    pub address: &'a gr_repo::Address,
 
     /// The host keys pinned for the host, if any are.
     pub pinned_keys: Option<&'a Slice1<ssh_key::public::KeyData>>,
@@ -65,10 +65,10 @@ pub struct Target<'a> {
     pub known_hosts: Option<&'a std::sync::Arc<KnownHosts>>,
 
     /// The SSH agent, if not the platform's default.
-    pub agent: Option<&'a git_reflector_config::AgentLocation>,
+    pub agent: Option<&'a gr_config::AgentLocation>,
 
     /// Which key exchanges to take.
-    pub key_exchange: git_reflector_config::KeyExchange,
+    pub key_exchange: gr_config::KeyExchange,
 }
 
 /// A logged-in connection to an upstream host.
@@ -172,7 +172,7 @@ pub type KeyFiles =
 /// counts them all: GitHub, for one, gives up after about six keys.
 pub async fn connect(
     target: Target<'_>,
-    credentials: &Slice1<git_reflector_config::Credential>,
+    credentials: &Slice1<gr_config::Credential>,
     key_files: &KeyFiles,
 ) -> Result<Connection, ConnectError> {
     let address = target.address;
@@ -233,7 +233,7 @@ pub async fn connect(
 async fn login(
     handle: &mut russh::client::Handle<HostKeyChecker>,
     target: Target<'_>,
-    credential: &git_reflector_config::Credential,
+    credential: &gr_config::Credential,
     key_files: &KeyFiles,
 ) -> Result<(), LoginError> {
     let session = |error| LoginError::Session(Box::new(error));
@@ -245,7 +245,7 @@ async fn login(
         .map_err(session)?
         .flatten();
     match credential {
-        git_reflector_config::Credential::KeyFile(key_file) => {
+        gr_config::Credential::KeyFile(key_file) => {
             let key = key_files
                 .get(&key_file.path)
                 .ok_or_else(|| LoginError::KeyFileNotLoaded(key_file.path.clone()))?;
@@ -263,7 +263,7 @@ async fn login(
                 })
             }
         }
-        git_reflector_config::Credential::Agent(selector) => {
+        gr_config::Credential::Agent(selector) => {
             let mut agent = agent::connect(target.agent).await?;
             let keys = agent::keys(&mut agent, selector).await?;
             if keys.is_empty() {
@@ -316,7 +316,7 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     /// The key exchanges offered for `key_exchange`, by name.
-    fn offered(key_exchange: git_reflector_config::KeyExchange) -> Vec<String> {
+    fn offered(key_exchange: gr_config::KeyExchange) -> Vec<String> {
         super::preferred_algorithms(key_exchange)
             .kex
             .iter()
@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn post_quantum_first() {
-        let kex = offered(git_reflector_config::KeyExchange::PostQuantumFirst);
+        let kex = offered(gr_config::KeyExchange::PostQuantumFirst);
         let at = |name: &str| kex.iter().position(|offered| offered == name);
         assert_eq!(at("mlkem768x25519-sha256"), Some(0));
         let classical = at("curve25519-sha256").unwrap();
@@ -337,7 +337,7 @@ mod tests {
 
     #[test]
     fn post_quantum_only() {
-        let kex = offered(git_reflector_config::KeyExchange::PostQuantumOnly);
+        let kex = offered(gr_config::KeyExchange::PostQuantumOnly);
         let has = |name: &str| kex.iter().any(|offered| offered == name);
         assert_eq!(kex[0], "mlkem768x25519-sha256");
         for classical in [

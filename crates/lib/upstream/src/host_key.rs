@@ -191,7 +191,7 @@ mod tests {
         known_hosts: Option<&str>,
         presented: &str,
     ) -> Result<(), super::HostKeyError> {
-        let url: git_reflector_repo::Url = url.parse().unwrap();
+        let url: gr_repo::Url = url.parse().unwrap();
         let pinned: Vec<_> = pinned.iter().map(|k| key(k).key_data().clone()).collect();
         let known_hosts =
             known_hosts.map(|text| std::sync::Arc::new(crate::KnownHosts::parse(text).0));
@@ -200,7 +200,7 @@ mod tests {
             pinned_keys: Slice1::try_from_slice(&pinned).ok(),
             known_hosts: known_hosts.as_ref(),
             agent: None,
-            key_exchange: git_reflector_config::KeyExchange::default(),
+            key_exchange: gr_config::KeyExchange::default(),
         };
         let (check, _) = super::HostKeyChecker::new(&target);
         check.check(&russh::keys::PublicKeyOrCertificate::PublicKey {

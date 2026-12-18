@@ -120,8 +120,8 @@ repositories:
 }
 
 /// Paths that resolve relative paths against `/etc/x`, with no home directory.
-fn paths() -> git_reflector_config::Paths<'static> {
-    git_reflector_config::Paths {
+fn paths() -> gr_config::Paths<'static> {
+    gr_config::Paths {
         dir: std::path::Path::new("/etc/x"),
         home: None,
     }
@@ -140,7 +140,7 @@ fn every_format_reads_the_same_configuration() {
             .unwrap_or_else(|e| panic!("{format:?}: {e}"));
         assert_eq!(file, expected, "{format:?}");
     }
-    let config = git_reflector_config::Config::check(expected, paths()).unwrap();
+    let config = gr_config::Config::check(expected, paths()).unwrap();
     assert_eq!(config.policy.access.len(), 1);
 }
 
@@ -191,10 +191,7 @@ fn formats_from_extensions() {
 
 /// An empty directory of its own for a test.
 fn temp_dir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "git-reflector-config-loader-{}-{name}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("gr-config-loader-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -264,7 +261,7 @@ fn loads_by_extension() {
 #[test]
 fn starter_config() {
     let file = super::Format::Toml.parse(super::STARTER).unwrap();
-    let config = git_reflector_config::Config::check(file, paths()).unwrap();
+    let config = gr_config::Config::check(file, paths()).unwrap();
     assert_eq!(config.warnings(), []);
     assert_eq!(config.upstream_host_keys.len(), 3);
     assert_eq!(config.policy.hosts.len(), 3);
