@@ -54,8 +54,13 @@ impl KnownHosts {
     }
 
     /// What the entries say about `key` for the host `host` on `port`.
-    pub fn standing(&self, host: &str, port: u16, key: &ssh_key::PublicKey) -> KeyStanding {
-        let name = if port == 22 {
+    pub fn standing(
+        &self,
+        host: &str,
+        port: std::num::NonZeroU16,
+        key: &ssh_key::PublicKey,
+    ) -> KeyStanding {
+        let name = if port.get() == 22 {
             host.to_owned()
         } else {
             format!("[{host}]:{port}")
@@ -158,6 +163,7 @@ mod tests {
     fn standing(text: &str, host: &str, port: u16, presented: &str) -> super::KeyStanding {
         let (known_hosts, skipped) = super::KnownHosts::parse(text);
         assert!(skipped.is_empty(), "{skipped:?}");
+        let port = std::num::NonZeroU16::new(port).unwrap();
         known_hosts.standing(host, port, &key(presented))
     }
 
@@ -260,7 +266,11 @@ mod tests {
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].line, 1);
         assert_eq!(
-            known_hosts.standing("git.example", 22, &key(KEY)),
+            known_hosts.standing(
+                "git.example",
+                std::num::NonZeroU16::new(22).unwrap(),
+                &key(KEY)
+            ),
             super::KeyStanding::Known
         );
     }

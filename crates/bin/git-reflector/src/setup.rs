@@ -190,7 +190,11 @@ mod tests {
         );
         let known_hosts = setup.known_hosts.unwrap();
         assert_eq!(
-            known_hosts.standing("git.example", 22, key.public_key()),
+            known_hosts.standing(
+                "git.example",
+                std::num::NonZeroU16::new(22).unwrap(),
+                key.public_key()
+            ),
             git_reflector_upstream::KeyStanding::Known
         );
         // Past the configuration's own warnings, that `a` and `b` are used by no rule.

@@ -8,7 +8,7 @@ pub use self::agent::{AgentClient, AgentConnectError, AgentKeysError, AgentListE
 pub use self::host_key::HostKeyError;
 pub use self::known_hosts::{KeyStanding, KnownHosts, SkippedLine};
 
-use self::host_key::HostKeyCheck;
+use self::host_key::HostKeyChecker;
 
 /// How long to wait for an upstream host to accept the connection and finish the key exchange.
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
@@ -22,8 +22,7 @@ pub struct Target<'a> {
     /// Where the repository lives.
     pub address: &'a git_reflector_repo::Address,
 
-    /// The host keys pinned for the host, if any are. The host must present one of them then,
-    /// and `known_hosts` isn't consulted.
+    /// The host keys pinned for the host, if any are.
     pub pinned_keys: Option<&'a mitsein::slice1::Slice1<ssh_key::public::KeyData>>,
 
     /// The `known_hosts` entries for hosts without pinned keys.
@@ -36,7 +35,7 @@ pub struct Target<'a> {
 /// A logged-in connection to an upstream host.
 pub struct Connection {
     /// The russh client.
-    handle: russh::client::Handle<HostKeyCheck>,
+    handle: russh::client::Handle<HostKeyChecker>,
 
     /// The index, in the chain [`connect`] got, of the credential that logged in.
     pub credential_index: usize,
@@ -70,10 +69,10 @@ pub enum ConnectError {
 
 /// Describes why each credential failed: the one reason alone, or every reason numbered by
 /// the credential's place in the chain.
-fn describe_failures(failures: &[LoginError]) -> String {
-    match failures {
-        [failure] => failure.to_string(),
-        failures => {
+fn describe_failures(failures: &mitsein::slice1::Slice1<LoginError>) -> String {
+    match failures.split_first() {
+        (failure, []) => failure.to_string(),
+        _ => {
             let reasons: Vec<String> = failures
                 .iter()
                 .enumerate()
@@ -146,7 +145,7 @@ pub async fn connect(
         inactivity_timeout: Some(INACTIVITY_TIMEOUT),
         ..Default::default()
     });
-    let (check, rejection) = HostKeyCheck::new(&target);
+    let (check, rejection) = HostKeyChecker::new(&target);
     let connecting = russh::client::connect(config, (host, port), check);
     let mut handle = match tokio::time::timeout(CONNECT_TIMEOUT, connecting).await {
         Err(_) => return Err(ConnectError::Timeout(target_name)),
@@ -192,7 +191,7 @@ pub async fn connect(
 
 /// Logs in to the host `target` names with `credential`.
 async fn login(
-    handle: &mut russh::client::Handle<HostKeyCheck>,
+    handle: &mut russh::client::Handle<HostKeyChecker>,
     target: Target<'_>,
     credential: &git_reflector_config::Credential,
     key_files: &KeyFiles,

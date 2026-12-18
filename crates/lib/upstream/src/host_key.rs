@@ -54,8 +54,7 @@ pub enum HostKeyError {
     },
 }
 
-/// Why a host key was turned down, shared between the russh handler, which can't return it,
-/// and the code that waits for the connection.
+/// Why a host key was turned down, if one was; shareable between tasks.
 #[derive(Debug, Default)]
 pub struct RejectionSlot(std::sync::Mutex<Option<HostKeyError>>);
 
@@ -74,12 +73,12 @@ impl RejectionSlot {
 }
 
 /// The russh client handler: checks the host key, and records why it turned one down.
-pub struct HostKeyCheck {
+pub struct HostKeyChecker {
     /// The host to check against `known_hosts`, without IPv6 brackets.
     host: String,
 
     /// The port to check against `known_hosts`.
-    port: u16,
+    port: std::num::NonZeroU16,
 
     /// The keys pinned for the host, if any are.
     pinned: Option<mitsein::vec1::Vec1<ssh_key::public::KeyData>>,
@@ -91,13 +90,13 @@ pub struct HostKeyCheck {
     rejection: std::sync::Arc<RejectionSlot>,
 }
 
-impl HostKeyCheck {
+impl HostKeyChecker {
     /// A check for `target`'s host, and the slot it records rejections in.
     pub fn new(target: &crate::Target<'_>) -> (Self, std::sync::Arc<RejectionSlot>) {
         let rejection = std::sync::Arc::<RejectionSlot>::default();
         let check = Self {
             host: target.address.host.connect_name().to_owned(),
-            port: target.address.port.get(),
+            port: target.address.port,
             pinned: target.pinned_keys.map(mitsein::slice1::Slice1::to_vec1),
             known_hosts: target.known_hosts.cloned(),
             rejection: std::sync::Arc::clone(&rejection),
@@ -149,7 +148,7 @@ impl HostKeyCheck {
     }
 }
 
-impl russh::client::Handler for HostKeyCheck {
+impl russh::client::Handler for HostKeyChecker {
     type Error = russh::Error;
 
     async fn check_server_key(
@@ -198,7 +197,7 @@ mod tests {
             known_hosts: known_hosts.as_ref(),
             agent: None,
         };
-        let (check, _) = super::HostKeyCheck::new(&target);
+        let (check, _) = super::HostKeyChecker::new(&target);
         check.check(&russh::keys::PublicKeyOrCertificate::PublicKey {
             key: key(presented),
             hash_alg: None,
