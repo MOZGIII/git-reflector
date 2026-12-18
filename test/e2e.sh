@@ -315,6 +315,10 @@ A=$W/reflector/audit.jsonl
 if grep -q '"decision":"deny"' "$A" && grep -q '"refs":\["refs/heads/agent/x"\]' "$A" && grep -q '"upstream_credential":"fallback","upstream_credential_index":1' "$A"; then
   ok "audit log has allows, denies, refs and credentials ($(wc -l < "$A") entries)"
 else bad "audit log incomplete"; cat "$A"; fi
+# bob's rule for docs allows any ref, and the refs he pushed are recorded all the same.
+if grep '"identity":"bob"' "$A" | grep -q '"refs":\["refs/heads/tmp"\]'; then
+  ok "a push to a rule without ref limits records its refs too"
+else bad "the unrestricted push's refs aren't in the audit log"; grep '"identity":"bob"' "$A"; fi
 
 echo; echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ] || { echo "--- reflector log"; tail -30 "$W/reflector.log"; exit 1; }

@@ -91,11 +91,6 @@ impl PushRules {
             }
         }
     }
-
-    /// Whether every push needs its ref updates checked, or any push passes.
-    pub fn restricts(&self) -> bool {
-        !self.allow_delete || self.refs != RefFilter::Any
-    }
 }
 
 /// An access rule that allows pushing, where it stands in
@@ -174,20 +169,5 @@ mod tests {
                 .check(&r("refs/heads/main"), crate::RefChange::Delete)
                 .is_err()
         );
-    }
-
-    #[test]
-    fn restricts() {
-        assert!(agent_branches().restricts());
-        let open = crate::PushRules {
-            refs: crate::RefFilter::Any,
-            allow_delete: true,
-        };
-        assert!(!open.restricts());
-        let no_delete = crate::PushRules {
-            allow_delete: false,
-            ..open
-        };
-        assert!(no_delete.restricts());
     }
 }
