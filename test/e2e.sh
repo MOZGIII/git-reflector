@@ -127,8 +127,9 @@ REFLECTOR=$!; PIDS+=("$REFLECTOR")
 for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/2222) 2>/dev/null && break; sleep 0.1; done
 # How many times the reflector has logged the outcome of a reload.
 reloads() { grep -c 'reloaded the configuration\|keeping the one in use' "$W/reflector.log" || true; }
-# Has the reflector load its configuration again, and waits until it has.
-reload() { local before; before=$(reloads); kill -HUP "$REFLECTOR"
+# Waits for the reflector to reload after a change to its files, which it notices on its own;
+# called right after the change, well inside the time the reflector lets changes settle.
+reload() { local before; before=$(reloads)
   for _ in $(seq 50); do [ "$(reloads)" -gt "$before" ] && return; sleep 0.1; done; echo "  (the reload wasn't logged)"; }
 "$BIN" -c "$W/reflector/config.toml" host-key "[127.0.0.1]:2222" > "$W/client_known_hosts"
 
@@ -198,13 +199,16 @@ expect_deny "no port forwarding"         "prohibited\|failed"           ssh -i "
 expect_deny "no sftp"                    "subsystem request failed\|Connection closed" bash -c "echo ls | sftp -b - -i $W/alice -o IdentitiesOnly=yes -o UserKnownHostsFile=$W/client_known_hosts -o BatchMode=yes -P 2222 git@127.0.0.1"
 
 echo "== config reload"
+before=$(reloads); kill -HUP "$REFLECTOR"
+for _ in $(seq 50); do [ "$(reloads)" -gt "$before" ] && break; sleep 0.1; done
+if [ "$(reloads)" -gt "$before" ]; then ok "SIGHUP reloads the configuration"; else bad "SIGHUP didn't reload the configuration"; fi
 cp "$W/reflector/config.toml" "$W/reflector/config.toml.good"
 echo "this is not toml" >> "$W/reflector/config.toml"; reload
 if grep -q 'keeping the one in use' "$W/reflector.log"; then ok "a broken configuration is reported"; else bad "a broken configuration wasn't reported"; fi
 expect_ok   "the configuration in use stays after a failed reload" client bob ls-remote $GW/up/myorg/docs
 cp "$W/reflector/config.toml.good" "$W/reflector/config.toml"
 sed -i 's/^bob = .*/bob = []/' "$W/reflector/config.toml"; reload
-expect_deny "a removed key stops working after a reload" "Permission denied" client bob ls-remote $GW/up/myorg/docs
+expect_deny "a removed key stops working once the file changes" "Permission denied" client bob ls-remote $GW/up/myorg/docs
 
 echo "== shutdown"
 # A second reflector, so the first one's audit log stays as the checks below expect.

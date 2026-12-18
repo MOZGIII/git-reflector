@@ -20,6 +20,7 @@ envfury = "0.3"
 hmac = "0.13"
 jsonc-parser = { version = "0.34", default-features = false }
 mitsein = "0.10"
+notify = "9"
 rand = "0.10"
 # `ring` rather than the default `aws-lc-rs`, whose CMake build makes cross-compiling painful.
 russh = { version = "0.66", default-features = false, features = [

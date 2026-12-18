@@ -250,6 +250,10 @@ enum HostKeyFileError {
 /// Why `serve` failed.
 #[derive(Debug, thiserror::Error)]
 enum ServeError {
+    /// The configuration file's path couldn't be made absolute.
+    #[error("resolving the configuration path: {0}")]
+    ConfigPath(std::io::Error),
+
     /// The configuration, or a file it names, couldn't be loaded.
     #[error(transparent)]
     Setup(#[from] setup::LoadError),
@@ -584,6 +588,8 @@ fn serve(
     config_path: std::path::PathBuf,
     listen: Option<std::net::SocketAddr>,
 ) -> Result<std::process::ExitCode, ServeError> {
+    // Absolute, so the paths resolved from it are too, as change notifications name them.
+    let config_path = std::path::absolute(&config_path).map_err(ServeError::ConfigPath)?;
     let (setup, warnings) = setup::load(&config_path)?;
     for warning in warnings {
         tracing::warn!("{warning}");
@@ -603,12 +609,15 @@ fn serve(
             config_path,
             setup,
             audit_path,
+            reloading: tokio::sync::Mutex::default(),
         });
-        let reloads = tokio::spawn(reload::on_hangup(targets));
+        let hangups = tokio::spawn(reload::on_hangup(std::sync::Arc::clone(&targets)));
+        let changes = tokio::spawn(reload::on_changes(targets));
         let result =
             git_reflector_server::run(setup_receiver, keys, listen, limits, audit, shutdown).await;
         signals.abort();
-        reloads.abort();
+        hangups.abort();
+        changes.abort();
         // The writer stops once the server has let go of every copy of `audit`, with every entry
         // written.
         if let Err(error) = audit_writer.await {
