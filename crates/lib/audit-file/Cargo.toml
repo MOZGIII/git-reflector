@@ -1,0 +1,17 @@
+[package]
+name = "git-reflector-audit-file"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+git-reflector-audit = { workspace = true }
+
+tokio = { workspace = true, features = ["rt", "sync"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+[lints]
+workspace = true

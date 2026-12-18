@@ -1,5 +1,14 @@
 //! The audit log: one JSON object per line for each request a client makes.
 
+/// Where audit entries are kept.
+///
+/// Implementations may make the caller wait while they can't take more, so the requests that
+/// make entries slow down with the log rather than pile up in memory.
+pub trait Log: Clone + Send + Sync + 'static {
+    /// Keeps `entry`.
+    fn append(&self, entry: Entry) -> impl Future<Output = ()> + Send;
+}
+
 /// What happened to one request.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Entry {

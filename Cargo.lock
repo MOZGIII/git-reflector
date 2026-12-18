@@ -796,6 +796,7 @@ dependencies = [
  "clap",
  "dirs",
  "envfury",
+ "git-reflector-audit-file",
  "git-reflector-config-loader",
  "git-reflector-policy",
  "git-reflector-repo",
@@ -817,6 +818,15 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "git-reflector-audit-file"
+version = "0.1.0"
+dependencies = [
+ "git-reflector-audit",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -1,12 +1,10 @@
 //! The SSH server identities connect to: public-key login, git services only, each request
 //! checked against the policy and relayed to the upstream.
 
-mod audit_log;
 mod command;
 mod relay;
 mod slots;
 
-use self::audit_log::AuditLog;
 use self::slots::{IdentitySlot, IdentitySlots};
 
 pub use self::command::{Command, CommandError, GitService};
@@ -54,15 +52,16 @@ impl ShutdownTokens {
 }
 
 /// Serves clients on `listen` until `shutdown` says to stop, then waits for every connection
-/// to end.
+/// to end. Each request goes in `audit`.
 ///
 /// The configuration at `config_path` is read again for each connection, so edits apply to new
 /// connections without a restart.
-pub async fn run(
+pub async fn run<L: git_reflector_audit::Log>(
     config_path: std::path::PathBuf,
     host_keys: mitsein::vec1::Vec1<russh::keys::PrivateKey>,
     listen: std::net::SocketAddr,
     limits: git_reflector_config::Limits,
+    audit: L,
     shutdown: ShutdownTokens,
 ) -> std::io::Result<()> {
     let config = std::sync::Arc::new(russh::server::Config {
@@ -77,7 +76,6 @@ pub async fn run(
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("listening on {listen}");
 
-    let (audit, audit_writer) = AuditLog::start();
     let connections = std::sync::Arc::new(tokio::sync::Semaphore::new(limits.connections.get()));
     let identity_slots = IdentitySlots::new(limits.connections_per_identity);
     let sessions = tokio_util::task::TaskTracker::new();
@@ -134,21 +132,16 @@ pub async fn run(
     disconnect.cancel();
     sessions.close();
     sessions.wait().await;
-    // The writer stops once the last sender is gone, with every entry written.
-    drop(audit);
-    if let Err(error) = audit_writer.await {
-        tracing::warn!("the audit log writer failed: {error}");
-    }
     tracing::info!("stopped");
     Ok(())
 }
 
 /// Runs the SSH session on `stream` until it ends or `disconnect` says to end it. A client
 /// that hasn't logged in, as `login` reports, by `deadline` is disconnected.
-async fn serve(
+async fn serve<L: git_reflector_audit::Log>(
     config: std::sync::Arc<russh::server::Config>,
     stream: tokio::net::TcpStream,
-    connection: Connection,
+    connection: Connection<L>,
     login: tokio::sync::oneshot::Receiver<()>,
     deadline: tokio::time::Instant,
     disconnect: tokio_util::sync::CancellationToken,
@@ -217,7 +210,7 @@ async fn serve(
 }
 
 /// One client connection.
-struct Connection {
+struct Connection<L> {
     /// The configuration file.
     config_path: std::path::PathBuf,
 
@@ -240,7 +233,7 @@ struct Connection {
     relays: tokio_util::task::TaskTracker,
 
     /// Where audit entries go.
-    audit: AuditLog,
+    audit: L,
 
     /// The server's count of connections per identity.
     identity_slots: IdentitySlots,
@@ -268,7 +261,7 @@ enum Login {
     },
 }
 
-impl Connection {
+impl<L> Connection<L> {
     /// The configuration for this connection, read now if it hasn't been yet.
     fn config(&mut self) -> Option<std::sync::Arc<git_reflector_config::Config>> {
         if self.config.is_none() {
@@ -306,7 +299,7 @@ async fn finish(channel: &russh::Channel<russh::server::Msg>, status: u32) {
     let _ = channel.close().await;
 }
 
-impl russh::server::Handler for Connection {
+impl<L: git_reflector_audit::Log> russh::server::Handler for Connection<L> {
     type Error = russh::Error;
 
     async fn auth_publickey_offered(

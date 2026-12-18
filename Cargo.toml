@@ -4,6 +4,7 @@ members = ["crates/*/*"]
 
 [workspace.dependencies]
 git-reflector-audit = { path = "crates/lib/audit" }
+git-reflector-audit-file = { path = "crates/lib/audit-file" }
 git-reflector-config = { path = "crates/lib/config" }
 git-reflector-config-loader = { path = "crates/lib/config-loader" }
 git-reflector-policy = { path = "crates/lib/policy" }

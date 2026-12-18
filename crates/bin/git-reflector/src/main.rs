@@ -593,8 +593,16 @@ fn serve(
     runtime.block_on(async {
         let shutdown = git_reflector_server::ShutdownTokens::default();
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
-        let result = git_reflector_server::run(config_path, keys, listen, limits, shutdown).await;
+        let (_audit_path, audit_path_receiver) = tokio::sync::watch::channel(config.audit_log);
+        let (audit, audit_writer) = git_reflector_audit_file::Appender::start(audit_path_receiver);
+        let result =
+            git_reflector_server::run(config_path, keys, listen, limits, audit, shutdown).await;
         signals.abort();
+        // The writer stops once the server has let go of every copy of `audit`, with every entry
+        // written.
+        if let Err(error) = audit_writer.await {
+            tracing::warn!("the audit log writer failed: {error}");
+        }
         result.map_err(|error| ServeError::Server { listen, error })
     })?;
     Ok(std::process::ExitCode::SUCCESS)

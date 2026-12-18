@@ -1,34 +1,44 @@
-//! Writing audit entries to the audit log file, off the request path.
+//! An audit log kept in a file: the one place the reflector writes to disk once it is serving.
 
 /// How many entries may wait for the writer before requests wait for it in turn.
 const QUEUE_LEN: usize = 4096;
 
-/// Sends audit entries to a writer task that appends them to their log file.
+/// An audit log that hands entries to a writer task, which appends them to the file at the
+/// path `path` holds when each is appended. While it holds none, entries are dropped.
 ///
 /// The writer keeps the file open and writes what has queued up in one go, flushing once per
 /// batch. It notices when the file has been rotated away and opens a new one.
 #[derive(Debug, Clone)]
-pub struct AuditLog {
+pub struct Appender {
+    /// The log file's path, which can change while the reflector runs.
+    path: tokio::sync::watch::Receiver<Option<std::path::PathBuf>>,
+
     /// Where entries go to the writer, with the file each belongs in.
     sender: tokio::sync::mpsc::Sender<(std::path::PathBuf, git_reflector_audit::Entry)>,
 }
 
 /// The writer task; awaiting it waits until every entry sent is written.
-pub type AuditWriterTask = tokio::task::JoinHandle<()>;
+pub type WriterTask = tokio::task::JoinHandle<()>;
 
-impl AuditLog {
+impl Appender {
     /// Starts the writer.
-    pub fn start() -> (Self, AuditWriterTask) {
+    pub fn start(
+        path: tokio::sync::watch::Receiver<Option<std::path::PathBuf>>,
+    ) -> (Self, WriterTask) {
         let (sender, receiver) = tokio::sync::mpsc::channel(QUEUE_LEN);
         let writer = tokio::task::spawn_blocking(move || write_all(receiver));
-        (Self { sender }, writer)
+        (Self { path, sender }, writer)
     }
+}
 
-    /// Queues `entry` for the log file at `path`.
-    pub async fn append(&self, path: std::path::PathBuf, entry: git_reflector_audit::Entry) {
-        // The writer only stops once every sender is gone, so this can't fail while `self`
-        // exists.
-        let _ = self.sender.send((path, entry)).await;
+impl git_reflector_audit::Log for Appender {
+    async fn append(&self, entry: git_reflector_audit::Entry) {
+        let path = self.path.borrow().clone();
+        if let Some(path) = path {
+            // The writer only stops once every sender is gone, so this can't fail while `self`
+            // exists.
+            let _ = self.sender.send((path, entry)).await;
+        }
     }
 }
 
@@ -135,6 +145,8 @@ fn flush(log: &mut OpenLog) {
 
 #[cfg(test)]
 mod tests {
+    use git_reflector_audit::Log as _;
+
     /// An entry for `command`.
     fn entry(command: &str) -> git_reflector_audit::Entry {
         git_reflector_audit::Entry::new(
@@ -160,9 +172,10 @@ mod tests {
     async fn writes_every_entry_before_stopping() {
         let dir = temp_dir("all");
         let path = dir.join("audit.jsonl");
-        let (log, writer) = super::AuditLog::start();
+        let (_path, path_receiver) = tokio::sync::watch::channel(Some(path.clone()));
+        let (log, writer) = super::Appender::start(path_receiver);
         for i in 0..100 {
-            log.append(path.clone(), entry(&i.to_string())).await;
+            log.append(entry(&i.to_string())).await;
         }
         drop(log);
         writer.await.unwrap();
@@ -179,14 +192,15 @@ mod tests {
         let dir = temp_dir("rotation");
         let path = dir.join("audit.jsonl");
         let rotated = dir.join("audit.jsonl.1");
-        let (log, writer) = super::AuditLog::start();
-        log.append(path.clone(), entry("before")).await;
+        let (_path, path_receiver) = tokio::sync::watch::channel(Some(path.clone()));
+        let (log, writer) = super::Appender::start(path_receiver);
+        log.append(entry("before")).await;
         // Give the writer time to write and flush the first entry.
         while !std::fs::read_to_string(&path).is_ok_and(|text| text.ends_with('\n')) {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         std::fs::rename(&path, &rotated).unwrap();
-        log.append(path.clone(), entry("after")).await;
+        log.append(entry("after")).await;
         drop(log);
         writer.await.unwrap();
         assert_eq!(
@@ -203,9 +217,13 @@ mod tests {
     #[tokio::test]
     async fn follows_a_new_path() {
         let dir = temp_dir("paths");
-        let (log, writer) = super::AuditLog::start();
-        log.append(dir.join("a.jsonl"), entry("a")).await;
-        log.append(dir.join("b.jsonl"), entry("b")).await;
+        let (path, path_receiver) = tokio::sync::watch::channel(Some(dir.join("a.jsonl")));
+        let (log, writer) = super::Appender::start(path_receiver);
+        log.append(entry("a")).await;
+        path.send_replace(Some(dir.join("b.jsonl")));
+        log.append(entry("b")).await;
+        path.send_replace(None);
+        log.append(entry("dropped")).await;
         drop(log);
         writer.await.unwrap();
         assert!(
@@ -218,6 +236,7 @@ mod tests {
                 .unwrap()
                 .contains("\"b\"")
         );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

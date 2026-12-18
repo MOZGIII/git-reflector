@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+git-reflector-audit-file = { workspace = true }
 git-reflector-config-loader = { workspace = true }
 git-reflector-policy = { workspace = true }
 git-reflector-repo = { workspace = true }
@@ -19,7 +20,7 @@ rand = { workspace = true, features = ["thread_rng"] }
 ssh-key = { workspace = true, features = ["ed25519", "p256", "rand_core", "rsa", "sha2"] }
 strum = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 

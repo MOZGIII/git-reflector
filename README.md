@@ -168,7 +168,8 @@ configuration it found or the one `--config` names, and starts it; `service stat
 | `crates/lib/push` | Push inspection: holds a push back until every ref update is allowed. |
 | `crates/lib/upstream` | The SSH client to upstreams: host key checks, agent and key-file logins. |
 | `crates/lib/server` | The SSH server for identities, and the relay to the upstream. |
-| `crates/lib/audit` | Audit log entries. |
+| `crates/lib/audit` | Audit log entries, and the interface an audit log implements. |
+| `crates/lib/audit-file` | The audit log kept in a file, which follows log rotation. |
 
 ## Build
 
