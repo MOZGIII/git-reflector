@@ -183,8 +183,6 @@ and quote injection, live config reload and the audit log. It needs root and add
 ## Scope and limits
 
 - SSH only; HTTPS remotes are out of scope for now.
-- Force-push protection is left to the upstream (branch protection). The reflector never sees the
-  object graph.
 - Signed pushes (`git push --signed`) are refused on repositories with ref rules.
 - Upstream host certificates aren't supported, only plain host keys.
 - If the agent asks for confirmation on every use (1Password, `ssh-add -c`, hardware keys), every
