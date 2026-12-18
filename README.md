@@ -147,8 +147,10 @@ can be ML-DSA-44 with Ed25519 (`ssh-mldsa44-ed25519`) or ML-DSA-87 with P-384.
 ### Reload
 
 The reflector loads its config again, with the key files and `known_hosts` it names, when one of
-those files changes or on SIGHUP. Keys, rewrites and rules change without a restart; `listen`,
-`host_keys` and `limits` take one. A config that fails to load leaves the one in use.
+those files changes or on SIGHUP. A file that is a symlink is followed, so a change behind it
+counts too, as does a swap of a symlink on the way, as when Kubernetes updates a mounted
+ConfigMap. Keys, rewrites and rules change without a restart; `listen`, `host_keys` and `limits`
+take one. A config that fails to load leaves the one in use.
 
 ### Limits and the audit log
 
