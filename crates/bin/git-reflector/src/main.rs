@@ -38,23 +38,23 @@ struct Cli {
 /// What to do.
 #[derive(Debug, clap::Subcommand)]
 enum Subcommand {
-    /// Run the reflector.
+    /// Runs the reflector.
     Serve {
-        /// Listen here instead of on the configured address.
+        /// The address to listen on, instead of the configured one.
         #[arg(long)]
         listen: Option<std::net::SocketAddr>,
     },
 
-    /// Write a starter configuration, unless one exists, and generate the host key.
+    /// Writes a starter configuration, unless one exists, and generates the host keys.
     Init,
 
-    /// Check the configuration and report likely mistakes.
+    /// Checks the configuration and reports likely mistakes.
     Validate,
 
-    /// Show what the policy does when IDENTITY asks for PATH, as a client would send it.
+    /// Shows what the policy does when IDENTITY asks for PATH, as a client would send it.
     Check {
         /// The identity that asks.
-        identity: String,
+        identity: gr_policy::IdentityName,
 
         /// The request path, such as /github/myorg/backend.git.
         path: String,
@@ -62,50 +62,50 @@ enum Subcommand {
         /// Whether it fetches or pushes.
         operation: Operation,
 
-        /// Also check a push to this ref, such as refs/heads/main.
+        /// A ref to check a push to as well, such as refs/heads/main.
         #[arg(long = "ref")]
         refname: Option<gr_policy::RefName>,
     },
 
-    /// Print the reflector's host key as a known_hosts line, for clients.
+    /// Prints the reflector's host keys as known_hosts lines, for clients.
     HostKey {
         /// The host name or address clients reach the reflector at, such as "[192.0.2.10]:2222".
         #[arg(default_value = "git-reflector")]
         name: String,
     },
 
-    /// List the keys in the SSH agent, with the fingerprints credentials refer to them by.
+    /// Lists the keys in the SSH agent, with the fingerprints credentials refer to them by.
     AgentKeys,
 
-    /// Run the reflector as a service of this user's service manager: a systemd user unit on
-    /// Linux, a launchd agent on macOS.
+    /// Manages the reflector as a service of this user's service manager: a systemd user unit
+    /// on Linux, a launchd agent on macOS.
     Service {
         /// What to do.
         #[command(subcommand)]
         command: ServiceCommand,
     },
 
-    /// Manage identities in the configuration.
+    /// Manages identities in the configuration.
     Identities {
         /// What to do.
         #[command(subcommand)]
         command: IdentitiesCommand,
     },
 
-    /// Print git commands for a client that send upstream URLs to the reflector instead, by
+    /// Prints git commands for a client that send upstream URLs to the reflector instead, by
     /// `insteadOf` rules that reverse the rewrites.
     ClientGitConfig {
         /// The host or address the client reaches the reflector at, such as 192.0.2.10 [default:
         /// the configured listen address, unless it is 0.0.0.0 or ::].
-        #[arg(long)]
-        host: Option<String>,
+        #[arg(long, value_parser = parse_reflector_host)]
+        host: Option<gr_repo::Host>,
 
         /// The port the client reaches the reflector at [default: the configured listen port].
         #[arg(long)]
         port: Option<std::num::NonZeroU16>,
 
-        /// Also send `https://host/…` URLs of upstreams on SSH's default port to the reflector.
-        /// This assumes the host serves the same paths over HTTPS as over SSH, as GitHub,
+        /// Whether `https://host/…` URLs of upstreams on SSH's default port go to the reflector
+        /// too. This assumes the host serves the same paths over HTTPS as over SSH, as GitHub,
         /// GitLab and Bitbucket do.
         #[arg(long)]
         https: bool,
@@ -115,11 +115,11 @@ enum Subcommand {
 /// What to do with identities.
 #[derive(Debug, clap::Subcommand)]
 enum IdentitiesCommand {
-    /// Add a client's public key to an identity, creating the identity if needed. The rest of
+    /// Adds a client's public key to an identity, creating the identity if needed. The rest of
     /// the configuration file, comments included, stays as it is.
     Add {
         /// The identity.
-        name: String,
+        name: gr_policy::IdentityName,
 
         /// The public key file, such as ~/.ssh/id_ed25519.pub, or - to read the key from stdin.
         key: std::path::PathBuf,
@@ -129,14 +129,14 @@ enum IdentitiesCommand {
 /// What to do with the service.
 #[derive(Debug, Clone, Copy, clap::Subcommand)]
 enum ServiceCommand {
-    /// Install the service for this binary and configuration, and start it. Running it again
+    /// Installs the service for this binary and configuration, and starts it. Running it again
     /// updates the service and restarts it.
     Install,
 
-    /// Stop the service and remove it.
+    /// Stops the service and removes it.
     Uninstall,
 
-    /// Show the service manager's view of the service.
+    /// Shows the service manager's view of the service.
     Status,
 }
 
@@ -322,10 +322,6 @@ enum CheckCommandError {
     #[error(transparent)]
     Config(#[from] gr_config_loader::LoadError),
 
-    /// The identity's name is invalid.
-    #[error(transparent)]
-    IdentityName(#[from] gr_policy::ParseIdentityNameError),
-
     /// The identity isn't in the configuration.
     #[error("unknown identity {0}")]
     UnknownIdentity(gr_policy::IdentityName),
@@ -453,10 +449,6 @@ enum UserIdError {
 /// Why `identities add` failed.
 #[derive(Debug, thiserror::Error)]
 enum IdentitiesAddError {
-    /// The identity's name is invalid.
-    #[error(transparent)]
-    IdentityName(#[from] gr_policy::ParseIdentityNameError),
-
     /// The key couldn't be read.
     #[error("reading {origin}: {error}")]
     ReadKey {
@@ -581,7 +573,7 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
             )?,
             Subcommand::HostKey { name } => host_key(&find_config(config)?, &name)?,
             Subcommand::ClientGitConfig { host, port, https } => {
-                client_git_config(&find_config(config)?, host.as_deref(), port, https)?
+                client_git_config(&find_config(config)?, host, port, https)?
             }
             // The agent's keys are worth listing without a configuration, too.
             Subcommand::AgentKeys => agent_keys(find_config(config).ok().as_deref())?,
@@ -783,29 +775,37 @@ enum DenialError {
     Ref(#[from] gr_policy::RefUpdateError),
 }
 
+/// The host or address a client reaches the reflector at, from `--host`: a host as URLs spell
+/// it, or a bare IPv6 address, which gets its brackets.
+fn parse_reflector_host(s: &str) -> Result<gr_repo::Host, gr_repo::ParseHostError> {
+    match s.parse::<std::net::Ipv6Addr>() {
+        Ok(ip) => format!("[{ip}]").parse(),
+        Err(_) => s.parse(),
+    }
+}
+
 /// The `check` command.
 fn check(
     config_path: &std::path::Path,
-    identity: &str,
+    identity: &gr_policy::IdentityName,
     path: &str,
     operation: Operation,
     refname: Option<&gr_policy::RefName>,
 ) -> Result<std::process::ExitCode, CheckCommandError> {
     let config = gr_config_loader::load(config_path)?;
-    let identity: gr_policy::IdentityName = identity.parse()?;
-    if !config.identities.contains(&identity) {
-        return Err(CheckCommandError::UnknownIdentity(identity));
+    if !config.identities.contains(identity) {
+        return Err(CheckCommandError::UnknownIdentity(identity.clone()));
     }
     let policy = &config.policy;
     let decision = (|| {
         let repo = policy.resolve(path)?;
         let (index, rule) = match operation {
             Operation::Read => {
-                let grant = policy.authorize_read(&identity, &repo)?;
+                let grant = policy.authorize_read(identity, &repo)?;
                 (grant.index, grant.rule)
             }
             Operation::Write => {
-                let grant = policy.authorize_write(&identity, &repo)?;
+                let grant = policy.authorize_write(identity, &repo)?;
                 if let Some(refname) = refname {
                     grant.push.check(refname, gr_policy::RefChange::Set)?;
                 }
@@ -862,17 +862,13 @@ fn host_key(
 /// The `client-git-config` command.
 fn client_git_config(
     config_path: &std::path::Path,
-    host: Option<&str>,
+    host: Option<gr_repo::Host>,
     port: Option<std::num::NonZeroU16>,
     https: bool,
 ) -> Result<std::process::ExitCode, ClientGitConfigError> {
     let config = gr_config_loader::load(config_path)?;
     let host: gr_repo::Host = match host {
-        // A bare IPv6 address goes in brackets, as in URLs.
-        Some(host) => match host.parse::<std::net::Ipv6Addr>() {
-            Ok(ip) => format!("[{ip}]").parse()?,
-            Err(_) => host.parse()?,
-        },
+        Some(host) => host,
         None => {
             let ip = config.listen.ip();
             if ip.is_unspecified() {
@@ -892,7 +888,7 @@ fn client_git_config(
     let base = format!("ssh://git@{host}:{port}/");
     println!("# Sends upstream git URLs to git-reflector at {base}, for the client's user.");
     println!(
-        "# The client must also trust the reflector's host key: see `git-reflector host-key`."
+        "# The client must also trust the reflector's host keys: see `git-reflector host-key`."
     );
     for rule in client::instead_of(&config.policy, &base, https) {
         println!("{}", rule.command());
@@ -1084,7 +1080,7 @@ fn user_id() -> Result<u32, UserIdError> {
 /// The `identities add` command.
 fn identities_add(
     config_path: &std::path::Path,
-    name: &str,
+    identity: &gr_policy::IdentityName,
     key_path: &std::path::Path,
 ) -> Result<std::process::ExitCode, IdentitiesAddError> {
     let io = |error| IdentitiesAddError::Io {
@@ -1098,7 +1094,6 @@ fn identities_add(
         }
     })?;
     let config = gr_config_loader::load_text(config_path, &old)?;
-    let identity: gr_policy::IdentityName = name.parse()?;
 
     let (origin, text) = if key_path == std::path::Path::new("-") {
         let mut text = String::new();
@@ -1127,7 +1122,7 @@ fn identities_add(
     let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
 
     match config.policy.identify(key.key_data()) {
-        Some(owner) if *owner == identity => {
+        Some(owner) if owner == identity => {
             println!("{identity} has key {fingerprint} already");
             return Ok(std::process::ExitCode::SUCCESS);
         }
@@ -1136,7 +1131,7 @@ fn identities_add(
     }
 
     let new =
-        gr_config_loader::add_identity_key(format, &old, &identity, line).map_err(|error| {
+        gr_config_loader::add_identity_key(format, &old, identity, line).map_err(|error| {
             IdentitiesAddError::Edit {
                 error,
                 identity: identity.clone(),
@@ -1200,7 +1195,8 @@ fn load_or_create_host_keys(
 }
 
 /// The type of key a host key file's name says, as OpenSSH names them: `ssh_host_ed25519_key`,
-/// `ssh_host_ecdsa_key`, `ssh_host_rsa_key`.
+/// `ssh_host_ecdsa_key`, `ssh_host_rsa_key`, and for ML-DSA `ssh_host_mldsa44-ed25519_key` and
+/// `ssh_host_mldsa87_key`.
 fn host_key_algorithm(path: &std::path::Path) -> Option<ssh_key::Algorithm> {
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
     // The ML-DSA composites first: their names hold the classical half's name too.

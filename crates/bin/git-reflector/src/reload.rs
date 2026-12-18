@@ -10,10 +10,10 @@ pub struct Targets {
     /// The configuration file, as an absolute path.
     pub config_path: std::path::PathBuf,
 
-    /// The server's setup.
+    /// Where the server gets its setup.
     pub setup: tokio::sync::watch::Sender<std::sync::Arc<gr_server::Setup>>,
 
-    /// The audit log's path.
+    /// Where the audit log gets its path.
     pub audit_path: tokio::sync::watch::Sender<Option<std::path::PathBuf>>,
 
     /// Held while a reload runs, so reloads finish in the order they started.
@@ -34,7 +34,7 @@ pub async fn on_hangup(targets: std::sync::Arc<Targets>) {
         };
         while hangup.recv().await.is_some() {
             tracing::info!("SIGHUP: reloading the configuration");
-            reload(&targets).await;
+            once(&targets).await;
         }
     }
     #[cfg(not(unix))]
@@ -45,7 +45,7 @@ pub async fn on_hangup(targets: std::sync::Arc<Targets>) {
 
 /// Loads the setup again and hands it to `targets`, or keeps the one in use if it fails to
 /// load.
-pub async fn reload(targets: &Targets) {
+pub async fn once(targets: &Targets) {
     let _reloading = targets.reloading.lock().await;
     let config_path = targets.config_path.clone();
     let loaded = tokio::task::spawn_blocking(move || crate::setup::load(&config_path)).await;
@@ -143,7 +143,7 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
             }
         }
         tracing::info!("the configuration changed: reloading it");
-        reload(&targets).await;
+        once(&targets).await;
     }
 }
 

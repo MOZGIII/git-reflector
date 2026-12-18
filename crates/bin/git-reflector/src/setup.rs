@@ -1,4 +1,4 @@
-//! Reading the configuration and the files it names, so the server needs no disk once it serves.
+//! Reading the configuration and the files it names.
 
 /// Why the setup couldn't be loaded.
 #[derive(Debug, thiserror::Error)]
@@ -25,7 +25,7 @@ pub enum Warning {
     #[error(transparent)]
     Config(#[from] gr_config::Warning),
 
-    /// A credential's key file couldn't be loaded; logging in with the credential fails.
+    /// A credential's key file couldn't be loaded.
     #[error("upstream_credentials.{name}[{index}]: key file {}: {error}", path.display())]
     KeyFile {
         /// The chain the credential is in.
@@ -41,7 +41,7 @@ pub enum Warning {
         error: KeyFileError,
     },
 
-    /// The `known_hosts` file doesn't exist; only pinned host keys are trusted.
+    /// The `known_hosts` file doesn't exist.
     #[error("known_hosts {} does not exist; only host keys pinned under [hosts] are trusted", .0.display())]
     NoKnownHosts(std::path::PathBuf),
 
