@@ -196,6 +196,7 @@ mod tests {
             pinned_keys: mitsein::slice1::Slice1::try_from_slice(&pinned).ok(),
             known_hosts: known_hosts.as_ref(),
             agent: None,
+            key_exchange: git_reflector_config::KeyExchange::default(),
         };
         let (check, _) = super::HostKeyChecker::new(&target);
         check.check(&russh::keys::PublicKeyOrCertificate::PublicKey {

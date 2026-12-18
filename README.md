@@ -37,9 +37,10 @@ git clone ssh://git@gw:2222/github/myorg/backend
   bitbucket.org; other hosts can use a `known_hosts` file.
 - **Post-quantum.** Every SSH connection, client to reflector and reflector to upstream, prefers
   a post-quantum hybrid key exchange: `mlkem768x25519-sha256`, as OpenSSH 10 does by default, or
-  `sntrup761x25519-sha512` for older OpenSSH. Host keys, client keys and upstream keys can be
-  ML-DSA-44 with Ed25519 (`ssh-mldsa44-ed25519`, which OpenSSH 10.6 and later support) or ML-DSA-87
-  with P-384.
+  `sntrup761x25519-sha512` for older OpenSSH. With `key_exchange = "post-quantum-only"` it takes
+  nothing else, so a peer without a post-quantum key exchange can't connect. Host keys, client keys
+  and upstream keys can be ML-DSA-44 with Ed25519 (`ssh-mldsa44-ed25519`, which OpenSSH 10.6 and
+  later support) or ML-DSA-87 with P-384.
 - **Live config.** The reflector loads its config again, with the key files and `known_hosts` it
   names, when one of those files changes or on SIGHUP. So keys, rewrites and rules change without
   a restart; `listen`, `host_keys` and `limits` take one. A config that fails to load leaves the

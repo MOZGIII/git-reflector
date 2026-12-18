@@ -73,16 +73,7 @@ pub async fn run<L: git_reflector_audit::Log>(
     audit: L,
     shutdown: ShutdownTokens,
 ) -> std::io::Result<()> {
-    let config = std::sync::Arc::new(russh::server::Config {
-        methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]),
-        keys: host_keys.into(),
-        auth_rejection_time: AUTH_REJECTION_TIME,
-        auth_rejection_time_initial: Some(std::time::Duration::ZERO),
-        inactivity_timeout: Some(INACTIVITY_TIMEOUT),
-        nodelay: true,
-        preferred: git_reflector_upstream::preferred_algorithms(),
-        ..Default::default()
-    });
+    let configs = SessionConfigs::new(host_keys.into());
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("listening on {listen}");
 
@@ -108,9 +99,12 @@ pub async fn run<L: git_reflector_audit::Log>(
             tracing::warn!(%peer, "refusing a connection: {} are open already", limits.connections);
             continue;
         };
+        // The setup the connection works from, from login to its last request.
+        let current = std::sync::Arc::clone(&setup.borrow());
+        let config = configs.for_key_exchange(current.config.key_exchange);
         let (logged_in, login) = tokio::sync::oneshot::channel();
         let connection = Connection {
-            setup: std::sync::Arc::clone(&setup.borrow()),
+            setup: current,
             peer,
             channels: std::collections::HashMap::new(),
             git_protocol: std::collections::HashMap::new(),
@@ -121,7 +115,6 @@ pub async fn run<L: git_reflector_audit::Log>(
             login: Login::Pending(logged_in),
         };
         let deadline = tokio::time::Instant::now() + limits.login_timeout.get();
-        let config = std::sync::Arc::clone(&config);
         let disconnect = disconnect.clone();
         sessions.spawn(async move {
             serve(config, stream, connection, login, deadline, disconnect).await;
@@ -143,6 +136,49 @@ pub async fn run<L: git_reflector_audit::Log>(
     sessions.wait().await;
     tracing::info!("stopped");
     Ok(())
+}
+
+/// The russh server configuration for each [`git_reflector_config::KeyExchange`] setting, so a
+/// connection can take the one the setup it works from asks for.
+struct SessionConfigs {
+    /// For [`git_reflector_config::KeyExchange::PostQuantumFirst`].
+    post_quantum_first: std::sync::Arc<russh::server::Config>,
+
+    /// For [`git_reflector_config::KeyExchange::PostQuantumOnly`].
+    post_quantum_only: std::sync::Arc<russh::server::Config>,
+}
+
+impl SessionConfigs {
+    /// The configurations for a server with `host_keys`.
+    fn new(host_keys: Vec<russh::keys::PrivateKey>) -> Self {
+        let config = |key_exchange| {
+            std::sync::Arc::new(russh::server::Config {
+                methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]),
+                keys: host_keys.clone(),
+                auth_rejection_time: AUTH_REJECTION_TIME,
+                auth_rejection_time_initial: Some(std::time::Duration::ZERO),
+                inactivity_timeout: Some(INACTIVITY_TIMEOUT),
+                nodelay: true,
+                preferred: git_reflector_upstream::preferred_algorithms(key_exchange),
+                ..Default::default()
+            })
+        };
+        Self {
+            post_quantum_first: config(git_reflector_config::KeyExchange::PostQuantumFirst),
+            post_quantum_only: config(git_reflector_config::KeyExchange::PostQuantumOnly),
+        }
+    }
+
+    /// The configuration for `key_exchange`.
+    fn for_key_exchange(
+        &self,
+        key_exchange: git_reflector_config::KeyExchange,
+    ) -> std::sync::Arc<russh::server::Config> {
+        std::sync::Arc::clone(match key_exchange {
+            git_reflector_config::KeyExchange::PostQuantumFirst => &self.post_quantum_first,
+            git_reflector_config::KeyExchange::PostQuantumOnly => &self.post_quantum_only,
+        })
+    }
 }
 
 /// Runs the SSH session on `stream` until it ends or `disconnect` says to end it. A client

@@ -22,6 +22,10 @@ pub struct Config {
     /// The SSH agent: a socket, a Windows named pipe, or `pageant`.
     pub agent: Option<String>,
 
+    /// Which SSH key exchanges the reflector takes.
+    #[serde(default)]
+    pub key_exchange: crate::KeyExchange,
+
     /// Limits on clients.
     #[serde(default)]
     pub limits: Limits,

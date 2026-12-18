@@ -212,6 +212,15 @@ expect_deny "no quote injection"         "invalid"                      client_s
 expect_deny "no port forwarding"         "prohibited\|failed"           ssh -i "$W/alice" -o IdentitiesOnly=yes -o UserKnownHostsFile="$W/client_known_hosts" -o BatchMode=yes -W 127.0.0.1:2201 -p 2222 git@127.0.0.1
 expect_deny "no sftp"                    "subsystem request failed\|Connection closed" bash -c "echo ls | sftp -b - -i $W/alice -o IdentitiesOnly=yes -o UserKnownHostsFile=$W/client_known_hosts -o BatchMode=yes -P 2222 git@127.0.0.1"
 
+echo "== post-quantum key exchange only"
+cp "$W/reflector/config.toml" "$W/reflector/config.toml.mixed"
+sed -i '0,/^listen = /s//key_exchange = "post-quantum-only"\nlisten = /' "$W/reflector/config.toml"; reload
+expect_ok   "stock ssh still gets in, and the reflector still reaches the upstream" client alice ls-remote $GW/up/myorg/backend
+expect_deny "a client without a post-quantum key exchange is turned away" "no matching key exchange" \
+  client_ssh alice -o KexAlgorithms=curve25519-sha256
+cp "$W/reflector/config.toml.mixed" "$W/reflector/config.toml"; reload
+expect_deny "with post-quantum first, it gets in again" "no shell access" client_ssh alice -o KexAlgorithms=curve25519-sha256
+
 echo "== config reload"
 before=$(reloads); kill -HUP "$REFLECTOR"
 for _ in $(seq 50); do [ "$(reloads)" -gt "$before" ] && break; sleep 0.1; done

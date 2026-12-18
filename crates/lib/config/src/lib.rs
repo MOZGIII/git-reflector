@@ -28,6 +28,9 @@ pub struct Config {
     /// The SSH agent, if not the platform's default.
     pub agent: Option<AgentLocation>,
 
+    /// Which SSH key exchanges the reflector takes, from clients and with upstreams.
+    pub key_exchange: KeyExchange,
+
     /// Limits on clients.
     pub limits: Limits,
 
@@ -45,6 +48,18 @@ pub struct Config {
 
     /// Who may reach what, and with which credential.
     pub policy: git_reflector_policy::Policy<std::sync::Arc<CredentialChain>>,
+}
+
+/// Which SSH key exchanges the reflector takes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeyExchange {
+    /// Post-quantum hybrids first, then classical ones for peers without them.
+    #[default]
+    PostQuantumFirst,
+
+    /// Post-quantum hybrids only: a peer without one can't connect.
+    PostQuantumOnly,
 }
 
 /// Limits on clients.
@@ -414,6 +429,7 @@ impl Config {
                 "pageant" => AgentLocation::Pageant,
                 path => AgentLocation::Path(paths.resolve(path)),
             }),
+            key_exchange: raw.key_exchange,
             identities,
             credentials,
             upstream_host_keys,

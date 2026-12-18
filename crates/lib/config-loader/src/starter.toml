@@ -21,6 +21,9 @@ listen = "127.0.0.1:2222"
 # ssh_host_<type>_key. Clients pick a type they know; ones that know only RSA, for example, need
 # an RSA key here too.
 host_keys = ["host_mldsa44-ed25519_key", "host_ed25519_key"]
+# SSH key exchange, with clients and with upstreams: "post-quantum-first" takes classical ones
+# from peers without a post-quantum hybrid; "post-quantum-only" turns those peers away.
+key_exchange = "post-quantum-first"
 audit_log = "audit.jsonl"
 # known_hosts = "~/.ssh/known_hosts"  # host keys for upstreams not pinned under [hosts]
 # agent = "/path/to/agent.sock"       # default: $SSH_AUTH_SOCK; on Windows the OpenSSH pipe, or "pageant"

@@ -169,6 +169,7 @@ async fn relay<L: git_reflector_audit::Log>(
         pinned_keys: setup.config.pinned_keys(&plan.repo.address),
         known_hosts: setup.known_hosts.as_ref(),
         agent: setup.config.agent.as_ref(),
+        key_exchange: setup.config.key_exchange,
     };
     let connecting =
         git_reflector_upstream::connect(target, &plan.credential.credentials, &setup.key_files);
