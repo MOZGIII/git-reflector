@@ -142,8 +142,7 @@ pub async fn run<L: gr_audit::Log>(
     Ok(())
 }
 
-/// The russh server configuration for each [`gr_config::KeyExchangePolicy`] setting, so a
-/// connection can take the one the setup it works from asks for.
+/// The russh server configuration for each [`gr_config::KeyExchangePolicy`] setting.
 struct SessionConfigs {
     /// For [`gr_config::KeyExchangePolicy::PostQuantumFirst`].
     post_quantum_first: std::sync::Arc<russh::server::Config>,

@@ -1,15 +1,15 @@
-//! An audit log kept in a file: the one place the reflector writes to disk once it is serving.
+//! An audit log kept in a file.
 
 /// How many entries may wait for the writer before requests wait for it in turn.
 const QUEUE_LEN: usize = 4096;
 
-/// An audit log that hands entries to a writer task, which appends them to the file at the
-/// path `path` holds when each is appended. While it holds none, entries are dropped.
-///
-/// It follows log rotation: once the file is renamed away, entries go to a new file at the path.
+/// An audit log kept in the file at the path its `start` gets, as that path is when each entry
+/// is appended; while there is no path, entries are dropped. Entries are written off the
+/// caller's task. Log rotation is followed: once the file is renamed away, entries go to a new
+/// file at the path.
 #[derive(Debug, Clone)]
 pub struct Appender {
-    /// The log file's path, which can change while the reflector runs.
+    /// The log file's path, if there is one.
     path: tokio::sync::watch::Receiver<Option<std::path::PathBuf>>,
 
     /// Where entries go to the writer, with the file each belongs in.
@@ -185,7 +185,7 @@ mod tests {
         let (_path, path_receiver) = tokio::sync::watch::channel(Some(path.clone()));
         let (log, writer) = super::Appender::start(path_receiver);
         log.append(entry("before")).await;
-        // Give the writer time to write and flush the first entry.
+        // Waits until the writer has written and flushed the first entry.
         while !std::fs::read_to_string(&path).is_ok_and(|text| text.ends_with('\n')) {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }

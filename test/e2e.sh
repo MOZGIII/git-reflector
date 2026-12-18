@@ -6,7 +6,7 @@
 #   usage: test/e2e.sh [path/to/git-reflector]
 set -euo pipefail
 . "$(dirname "$0")/sandbox.sh"
-unset GIT_CONFIG_COUNT   # ignore URL rewrites some environments inject
+unset GIT_CONFIG_COUNT   # drops the URL rewrites some environments inject
 
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 BIN=${1:-$HERE/target/debug/git-reflector}
