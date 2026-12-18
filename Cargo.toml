@@ -29,8 +29,11 @@ russh = { version = "0.66", default-features = false, features = [
   "hash-sha1",
   "kex-ecdh",
   "kex-mlkem",
+  "kex-mlkem-nistp",
+  "kex-sntrup",
   "key-ecdsa",
   "key-encryption",
+  "key-mldsa",
   "key-rsa",
   "ring",
 ] }
@@ -38,7 +41,7 @@ serde = "1"
 serde-saphyr = { version = "3", default-features = false }
 serde_json = "1"
 sha1 = "0.11"
-ssh-key = { version = "0.7", default-features = false, features = ["ecdsa", "std"] }
+ssh-key = { version = "0.7", default-features = false, features = ["ecdsa", "ed25519", "mldsa", "std"] }
 strum = { version = "0.28", features = ["derive"] }
 thiserror = "2"
 tokio = "1"

@@ -228,7 +228,7 @@ enum HostKeyFileError {
     /// A missing key's file name doesn't say what type of key to generate.
     #[error(
         "host key {} doesn't exist, and its name doesn't say what type of key to generate: \
-         put ed25519, ecdsa or rsa in it, as in ssh_host_ed25519_key",
+         put mldsa44, mldsa87, ed25519, ecdsa or rsa in it, as in ssh_host_ed25519_key",
         path.display()
     )]
     UnknownType {
@@ -1203,7 +1203,12 @@ fn load_or_create_host_keys(
 /// `ssh_host_ecdsa_key`, `ssh_host_rsa_key`.
 fn host_key_algorithm(path: &std::path::Path) -> Option<ssh_key::Algorithm> {
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-    if name.contains("ed25519") {
+    // The ML-DSA composites first: their names hold the classical half's name too.
+    if name.contains("mldsa44") {
+        Some(ssh_key::Algorithm::MlDsa44Ed25519)
+    } else if name.contains("mldsa87") {
+        Some(ssh_key::Algorithm::MlDsa87P384)
+    } else if name.contains("ed25519") {
         Some(ssh_key::Algorithm::Ed25519)
     } else if name.contains("ecdsa") {
         Some(ssh_key::Algorithm::Ecdsa {
@@ -1290,6 +1295,14 @@ mod tests {
         assert_eq!(
             algorithm("host_rsa_key"),
             Some(ssh_key::Algorithm::Rsa { hash: None })
+        );
+        assert_eq!(
+            algorithm("ssh_host_mldsa44-ed25519_key"),
+            Some(ssh_key::Algorithm::MlDsa44Ed25519)
+        );
+        assert_eq!(
+            algorithm("ssh_host_mldsa87_key"),
+            Some(ssh_key::Algorithm::MlDsa87P384)
         );
         assert_eq!(algorithm("rsa/host_key"), None, "only the file name counts");
         assert_eq!(algorithm("host_key"), None);

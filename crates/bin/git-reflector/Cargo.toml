@@ -20,7 +20,7 @@ mitsein = { workspace = true }
 notify = { workspace = true }
 rand = { workspace = true, features = ["thread_rng"] }
 russh = { workspace = true }
-ssh-key = { workspace = true, features = ["ed25519", "p256", "rand_core", "rsa", "sha2"] }
+ssh-key = { workspace = true, features = ["ed25519", "mldsa", "p256", "rand_core", "rsa", "sha2"] }
 strum = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }

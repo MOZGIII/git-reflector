@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Post-quantum interop with OpenSSH 10.6 or later, both ways: stock ssh and git log in to the
+# reflector with ML-DSA keys, and the reflector logs in to a stock sshd with them. Every hop uses
+# a post-quantum hybrid key exchange, and sshd, which warns about any other, doesn't warn.
+# Needs root, and adds a user `up`; test/pq-interop-in-docker.sh runs it in a throwaway container.
+#   usage: test/pq-interop.sh path/to/git-reflector
+set -euo pipefail
+BIN=$(realpath "$1")
+W=$(mktemp -d); mkdir -p "$W/reflector"
+PASS=0; FAIL=0
+ok() { echo "  ok   $*"; PASS=$((PASS+1)); }
+bad() { echo "  FAIL $*"; FAIL=$((FAIL+1)); }
+PIDS=()
+cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done; [ -f "$W/up.pid" ] && kill "$(cat "$W/up.pid")" 2>/dev/null; true; }
+trap cleanup EXIT
+ssh -V
+
+echo "== the upstream: stock sshd with an ML-DSA host key, and an ML-DSA key for the reflector"
+id up >/dev/null 2>&1 || useradd -m -s /usr/bin/git-shell up
+passwd -d up >/dev/null
+ssh-keygen -q -t mldsa44-ed25519 -N '' -f "$W/up_hostkey"
+ssh-keygen -q -t mldsa44-ed25519 -N '' -f "$W/reflector/upstream_key"
+install -d -o up -m 700 /home/up/.ssh
+install -o up -m 600 "$W/reflector/upstream_key.pub" /home/up/.ssh/authorized_keys
+rm -rf /srv/pq; git init -q -b main "$W/seed"
+git -C "$W/seed" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init
+git init -q --bare -b main /srv/pq/repo.git; git -C "$W/seed" push -q /srv/pq/repo.git main
+chown -R up /srv/pq
+mkdir -p /run/sshd
+cat > "$W/up_sshd" <<EOF
+Port 2201
+ListenAddress 127.0.0.1
+HostKey $W/up_hostkey
+PidFile $W/up.pid
+AllowUsers up
+PasswordAuthentication no
+LogLevel VERBOSE
+EOF
+/usr/sbin/sshd -f "$W/up_sshd" -E "$W/up_sshd.log"
+
+echo "== the reflector: an ML-DSA host key only, and a client whose key is ML-DSA"
+ssh-keygen -q -t mldsa44-ed25519 -N '' -f "$W/client" -C client
+cat > "$W/reflector/config.toml" <<EOF
+listen = "127.0.0.1:2222"
+host_keys = ["ssh_host_mldsa44-ed25519_key"]
+
+[identities]
+alice = ["$(cat "$W/client.pub")"]
+
+[upstream_credentials]
+key = [{ key_file = "upstream_key" }]
+
+[hosts."127.0.0.1"]
+keys = ["$(cut -d' ' -f1,2 "$W/up_hostkey.pub")"]
+
+[[rewrites]]
+path = "/up/*"
+url = "ssh://up@127.0.0.1:2201/srv/pq/*"
+
+[[repositories]]
+identities = ["alice"]
+url = "ssh://up@127.0.0.1:2201/srv/pq/*"
+allow = "ro"
+upstream_credential = "key"
+EOF
+"$BIN" -c "$W/reflector/config.toml" serve > "$W/reflector.log" 2>&1 & PIDS+=("$!")
+for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/2222) 2>/dev/null && break; sleep 0.1; done
+"$BIN" -c "$W/reflector/config.toml" host-key "[127.0.0.1]:2222" > "$W/known_hosts"
+
+# Stock settings: nothing here names an algorithm.
+SSH="ssh -i $W/client -o IdentitiesOnly=yes -o UserKnownHostsFile=$W/known_hosts -o BatchMode=yes -p 2222"
+
+echo "== ssh to the reflector"
+out=$($SSH -v git@127.0.0.1 2>&1 || true)
+if grep -q 'hi alice, you are logged in' <<<"$out"; then ok "ssh checks the reflector's ML-DSA host key, and logs in with an ML-DSA key"; else bad "ssh to the reflector"; tail -20 <<<"$out"; fi
+if grep -q 'kex: algorithm: mlkem768x25519-sha256' <<<"$out"; then ok "ssh and the reflector agree on ML-KEM"; else bad "key exchange: $(grep -o 'kex: algorithm: [^ ]*' <<<"$out")"; fi
+out=$($SSH -o KexAlgorithms=sntrup761x25519-sha512 git@127.0.0.1 2>&1 || true)
+if grep -q 'hi alice' <<<"$out"; then ok "the reflector takes sntrup761x25519 from older clients"; else bad "sntrup761x25519"; tail -5 <<<"$out"; fi
+
+echo "== git through the reflector to the upstream"
+if out=$(GIT_SSH_COMMAND="$SSH" git ls-remote ssh://git@127.0.0.1:2222/up/repo.git 2>&1) && grep -q refs/heads/main <<<"$out"; then
+  ok "git fetches through the reflector"
+else
+  bad "git through the reflector"; echo "$out"; tail -5 "$W/reflector.log"
+fi
+if grep -q 'Accepted publickey for up .*MLDSA44-ED25519' "$W/up_sshd.log"; then ok "the reflector checks sshd's pinned ML-DSA host key, and logs in with an ML-DSA key file"; else bad "no ML-DSA login in the sshd log"; tail -5 "$W/up_sshd.log"; fi
+if grep -qi 'post-quantum' "$W/up_sshd.log"; then bad "sshd warns about the reflector's key exchange"; grep -i 'post-quantum' "$W/up_sshd.log"; else ok "sshd doesn't warn about the reflector's key exchange"; fi
+
+echo "passed: $PASS  failed: $FAIL"
+[ "$FAIL" -eq 0 ] || { echo "--- reflector log"; tail -30 "$W/reflector.log"; exit 1; }

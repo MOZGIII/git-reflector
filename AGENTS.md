@@ -41,4 +41,5 @@ cargo deny check
 
 Changes to the server, the upstream client, the configuration or the command line also need the
 end-to-end test, which runs stock `git` and `ssh` against an OpenSSH upstream in a throwaway
-container: `test/e2e-in-docker.sh` (Docker required).
+container: `test/e2e-in-docker.sh` (Docker required). Changes to SSH algorithms or keys also need
+the post-quantum interop test against OpenSSH 10.6 or later: `test/pq-interop-in-docker.sh`.

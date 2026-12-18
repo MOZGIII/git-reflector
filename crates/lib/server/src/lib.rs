@@ -80,6 +80,7 @@ pub async fn run<L: git_reflector_audit::Log>(
         auth_rejection_time_initial: Some(std::time::Duration::ZERO),
         inactivity_timeout: Some(INACTIVITY_TIMEOUT),
         nodelay: true,
+        preferred: git_reflector_upstream::preferred_algorithms(),
         ..Default::default()
     });
     let listener = tokio::net::TcpListener::bind(listen).await?;

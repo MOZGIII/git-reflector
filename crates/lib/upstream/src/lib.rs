@@ -16,6 +16,28 @@ const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 /// How long an upstream connection may stay idle before it is dropped.
 const INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
 
+/// The algorithms the reflector offers, on both sides: russh's defaults, which put the
+/// post-quantum hybrid key exchanges first, with the NIST-curve ML-KEM hybrids added ahead of
+/// the classical ones.
+pub fn preferred_algorithms() -> russh::Preferred {
+    let mut kex = russh::Preferred::DEFAULT.kex.to_vec();
+    let classical = kex
+        .iter()
+        .position(|name| *name == russh::kex::CURVE25519)
+        .unwrap_or(kex.len());
+    kex.splice(
+        classical..classical,
+        [
+            russh::kex::MLKEM768NISTP256_SHA256,
+            russh::kex::MLKEM1024NISTP384_SHA384,
+        ],
+    );
+    russh::Preferred {
+        kex: kex.into(),
+        ..russh::Preferred::DEFAULT
+    }
+}
+
 /// What to connect to, and how to tell it is the right host.
 #[derive(Debug, Clone, Copy)]
 pub struct Target<'a> {
@@ -143,6 +165,7 @@ pub async fn connect(
 
     let config = std::sync::Arc::new(russh::client::Config {
         inactivity_timeout: Some(INACTIVITY_TIMEOUT),
+        preferred: preferred_algorithms(),
         ..Default::default()
     });
     let (check, rejection) = HostKeyChecker::new(&target);

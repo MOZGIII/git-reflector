@@ -35,6 +35,11 @@ git clone ssh://git@gw:2222/github/myorg/backend
 - **Upstream hosts are configured, not built in.** Each entry under `[hosts]` pins a host's SSH keys and
   says how it treats paths. The starter config has entries for github.com, gitlab.com and
   bitbucket.org; other hosts can use a `known_hosts` file.
+- **Post-quantum.** Every SSH connection, client to reflector and reflector to upstream, prefers
+  a post-quantum hybrid key exchange: `mlkem768x25519-sha256`, as OpenSSH 10 does by default, or
+  `sntrup761x25519-sha512` for older OpenSSH. Host keys, client keys and upstream keys can be
+  ML-DSA-44 with Ed25519 (`ssh-mldsa44-ed25519`, which OpenSSH 10.6 and later support) or ML-DSA-87
+  with P-384.
 - **Live config.** The reflector loads its config again, with the key files and `known_hosts` it
   names, when one of those files changes or on SIGHUP. So keys, rewrites and rules change without
   a restart; `listen`, `host_keys` and `limits` take one. A config that fails to load leaves the
@@ -120,10 +125,11 @@ keys is checked against the `known_hosts` file, if one is configured, and refuse
 A `[hosts]` key is a host, or a host and port: `[hosts."git.example:2222"]` applies to that port
 only, and wins over `[hosts."git.example"]` there.
 
-The reflector's own SSH host keys are `host_keys`: by default one Ed25519 key, generated on first
-run. List several to serve clients that need another key type, or to rotate keys without breaking
-clients' `known_hosts`. A missing key is generated, of the type its file name says, as in
-OpenSSH's `ssh_host_ed25519_key`, `ssh_host_ecdsa_key` and `ssh_host_rsa_key`.
+The reflector's own SSH host keys are `host_keys`: in the starter config an ML-DSA-44 key for
+clients with OpenSSH 10.6 or later, and an Ed25519 key for the rest, generated on first run. List
+others to serve clients that need another key type, or to rotate keys without breaking clients'
+`known_hosts`. A missing key is generated, of the type its file name says, as in OpenSSH's
+`ssh_host_ed25519_key`: `mldsa44`, `mldsa87`, `ed25519`, `ecdsa` or `rsa`.
 
 ## Running as a service
 
@@ -181,6 +187,10 @@ protocol v0 and v2, shallow clones, pushes, ref rules, deletions, key-file crede
 key, known_hosts and pinned host keys, case-sensitive paths, no shell, exec, forwarding or sftp, path
 and quote injection, live config reload and the audit log. It needs root and adds a user `up`, so
 `test/e2e-in-docker.sh [binary]` runs it in a throwaway Debian container.
+
+`test/pq-interop.sh [binary]` checks post-quantum interop with OpenSSH 10.6 or later, both ways:
+ML-DSA host and login keys, and ML-KEM key exchange. `test/pq-interop-in-docker.sh [binary]` runs
+it in Debian sid.
 
 ## Scope and limits
 

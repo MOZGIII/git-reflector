@@ -16,9 +16,11 @@
 
 listen = "127.0.0.1:2222"
 # The reflector's own SSH host keys. A missing one is generated, of the type its file name says:
-# ed25519, ecdsa (P-256) or rsa (4096 bits), as in OpenSSH's ssh_host_<type>_key. Clients that
-# know only RSA, for example, need an RSA key here too.
-host_keys = ["host_ed25519_key"]
+# mldsa44 (ML-DSA-44 with Ed25519, post-quantum, which OpenSSH 10.6 and later use), mldsa87
+# (ML-DSA-87 with P-384), ed25519, ecdsa (P-256) or rsa (4096 bits), as in OpenSSH's
+# ssh_host_<type>_key. Clients pick a type they know; ones that know only RSA, for example, need
+# an RSA key here too.
+host_keys = ["host_mldsa44-ed25519_key", "host_ed25519_key"]
 audit_log = "audit.jsonl"
 # known_hosts = "~/.ssh/known_hosts"  # host keys for upstreams not pinned under [hosts]
 # agent = "/path/to/agent.sock"       # default: $SSH_AUTH_SOCK; on Windows the OpenSSH pipe, or "pageant"
