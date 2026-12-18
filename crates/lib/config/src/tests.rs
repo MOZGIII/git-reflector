@@ -159,14 +159,14 @@ fn full_config() {
         dep.as_slice(),
         [crate::Credential::KeyFile(crate::KeyFile {
             path: "/nonexistent/key".into(),
-            passphrase_env: super::EnvVarName::parse("DEP_PASS"),
+            passphrase_env: Some("DEP_PASS".parse().unwrap()),
         })]
     );
     let me = &c.credentials[&"me".parse().unwrap()].credentials;
     assert_eq!(me.len().get(), 2);
     assert_eq!(
         me[1],
-        crate::Credential::Agent(crate::AgentKey::Any),
+        crate::Credential::Agent(crate::AgentKeySelector::Any),
         "credentials keep their order"
     );
 }

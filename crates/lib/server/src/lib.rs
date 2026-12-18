@@ -9,7 +9,9 @@ use mitsein::prelude::*;
 
 use self::slots::{IdentitySlot, IdentitySlots};
 
-pub use self::command::{Command, CommandError, GitProtocol, GitService, RequestPath};
+pub use self::command::{
+    Command, CommandError, GitProtocol, GitService, ParseGitProtocolError, RequestPath,
+};
 
 /// How long a client gets between a failed login attempt and the next.
 const AUTH_REJECTION_TIME: std::time::Duration = std::time::Duration::from_millis(500);
@@ -75,7 +77,7 @@ pub async fn run<L: gr_audit::Log>(
     audit: L,
     shutdown: ShutdownTokens,
 ) -> std::io::Result<()> {
-    let configs = SessionConfigs::new(host_keys.into());
+    let configs = SessionConfigs::new(&host_keys);
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("listening on {listen}");
 
@@ -114,7 +116,7 @@ pub async fn run<L: gr_audit::Log>(
             relays: relays.clone(),
             audit: audit.clone(),
             identity_slots: identity_slots.clone(),
-            login: Login::Pending(logged_in),
+            login: LoginState::Pending(logged_in),
         };
         let deadline = tokio::time::Instant::now() + limits.login_timeout.get();
         let disconnect = disconnect.clone();
@@ -140,23 +142,23 @@ pub async fn run<L: gr_audit::Log>(
     Ok(())
 }
 
-/// The russh server configuration for each [`gr_config::KeyExchange`] setting, so a
+/// The russh server configuration for each [`gr_config::KeyExchangePolicy`] setting, so a
 /// connection can take the one the setup it works from asks for.
 struct SessionConfigs {
-    /// For [`gr_config::KeyExchange::PostQuantumFirst`].
+    /// For [`gr_config::KeyExchangePolicy::PostQuantumFirst`].
     post_quantum_first: std::sync::Arc<russh::server::Config>,
 
-    /// For [`gr_config::KeyExchange::PostQuantumOnly`].
+    /// For [`gr_config::KeyExchangePolicy::PostQuantumOnly`].
     post_quantum_only: std::sync::Arc<russh::server::Config>,
 }
 
 impl SessionConfigs {
     /// The configurations for a server with `host_keys`.
-    fn new(host_keys: Vec<russh::keys::PrivateKey>) -> Self {
+    fn new(host_keys: &Slice1<russh::keys::PrivateKey>) -> Self {
         let config = |key_exchange| {
             std::sync::Arc::new(russh::server::Config {
                 methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]),
-                keys: host_keys.clone(),
+                keys: host_keys.to_vec(),
                 auth_rejection_time: AUTH_REJECTION_TIME,
                 auth_rejection_time_initial: Some(std::time::Duration::ZERO),
                 inactivity_timeout: Some(INACTIVITY_TIMEOUT),
@@ -166,19 +168,19 @@ impl SessionConfigs {
             })
         };
         Self {
-            post_quantum_first: config(gr_config::KeyExchange::PostQuantumFirst),
-            post_quantum_only: config(gr_config::KeyExchange::PostQuantumOnly),
+            post_quantum_first: config(gr_config::KeyExchangePolicy::PostQuantumFirst),
+            post_quantum_only: config(gr_config::KeyExchangePolicy::PostQuantumOnly),
         }
     }
 
     /// The configuration for `key_exchange`.
     fn for_key_exchange(
         &self,
-        key_exchange: gr_config::KeyExchange,
+        key_exchange: gr_config::KeyExchangePolicy,
     ) -> std::sync::Arc<russh::server::Config> {
         std::sync::Arc::clone(match key_exchange {
-            gr_config::KeyExchange::PostQuantumFirst => &self.post_quantum_first,
-            gr_config::KeyExchange::PostQuantumOnly => &self.post_quantum_only,
+            gr_config::KeyExchangePolicy::PostQuantumFirst => &self.post_quantum_first,
+            gr_config::KeyExchangePolicy::PostQuantumOnly => &self.post_quantum_only,
         })
     }
 }
@@ -283,11 +285,11 @@ struct Connection<L> {
     identity_slots: IdentitySlots,
 
     /// Whether the client has logged in.
-    login: Login,
+    login: LoginState,
 }
 
 /// Whether a client has logged in.
-enum Login {
+enum LoginState {
     /// Not yet; the sender is told when it does.
     Pending(tokio::sync::oneshot::Sender<()>),
 
@@ -357,11 +359,11 @@ impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
                     return Ok(russh::server::Auth::reject());
                 };
                 tracing::debug!(peer = %self.peer, %identity, "logged in");
-                let logged_in = Login::LoggedIn {
+                let logged_in = LoginState::LoggedIn {
                     identity,
                     _slot: slot,
                 };
-                if let Login::Pending(notify) = std::mem::replace(&mut self.login, logged_in) {
+                if let LoginState::Pending(notify) = std::mem::replace(&mut self.login, logged_in) {
                     // The session's task waits for this; if it's gone, so is the session.
                     let _ = notify.send(());
                 }
@@ -393,7 +395,11 @@ impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
         value: &str,
         session: &mut russh::server::Session,
     ) -> Result<(), Self::Error> {
-        match GitProtocol::parse(value).filter(|_| name == "GIT_PROTOCOL") {
+        match value
+            .parse::<GitProtocol>()
+            .ok()
+            .filter(|_| name == "GIT_PROTOCOL")
+        {
             Some(protocol) => {
                 self.git_protocol.insert(channel, protocol);
                 session.channel_success(channel)
@@ -432,8 +438,8 @@ impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
     ) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
         let identity = match &self.login {
-            Login::LoggedIn { identity, .. } => Some(identity.clone()),
-            Login::Pending(_) => None,
+            LoginState::LoggedIn { identity, .. } => Some(identity.clone()),
+            LoginState::Pending(_) => None,
         };
         if let Some(channel) = self.channels.remove(&channel) {
             tokio::spawn(async move {
@@ -456,7 +462,7 @@ impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
             return session.channel_failure(channel);
         };
         session.channel_success(channel)?;
-        let Login::LoggedIn { identity, .. } = &self.login else {
+        let LoginState::LoggedIn { identity, .. } = &self.login else {
             return Ok(());
         };
         let identity = identity.clone();

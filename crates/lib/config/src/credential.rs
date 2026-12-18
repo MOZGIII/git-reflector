@@ -57,7 +57,7 @@ pub struct CredentialChain {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Credential {
     /// With a key held by the SSH agent.
-    Agent(AgentKey),
+    Agent(AgentKeySelector),
 
     /// With a private key file.
     KeyFile(KeyFile),
@@ -65,7 +65,7 @@ pub enum Credential {
 
 /// Which keys in the SSH agent to try.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AgentKey {
+pub enum AgentKeySelector {
     /// Every key, in the agent's order.
     Any,
 
@@ -87,15 +87,27 @@ pub struct KeyFile {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EnvVarName(String);
 
-impl EnvVarName {
-    /// Checks `s` and wraps it, or returns `None` if it isn't a valid name.
-    pub fn parse(s: &str) -> Option<Self> {
+/// A string that isn't a valid environment variable name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid environment variable name {0:?}")]
+pub struct ParseEnvVarNameError(pub String);
+
+impl std::str::FromStr for EnvVarName {
+    type Err = ParseEnvVarNameError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         let valid = !s.is_empty()
             && !s.starts_with(|c: char| c.is_ascii_digit())
             && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        valid.then(|| Self(s.to_owned()))
+        if valid {
+            Ok(Self(s.to_owned()))
+        } else {
+            Err(ParseEnvVarNameError(s.to_owned()))
+        }
     }
+}
 
+impl EnvVarName {
     /// The name.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -133,7 +145,7 @@ pub fn parse(
                 return Err(CredentialError::PassphraseWithoutKeyFile);
             }
             let key = if agent == "*" {
-                AgentKey::Any
+                AgentKeySelector::Any
             } else {
                 // Only SHA-256 fingerprints: they are what `ssh-add -l` prints by default.
                 let fingerprint = agent
@@ -141,14 +153,17 @@ pub fn parse(
                     .ok()
                     .filter(|f| f.is_sha256())
                     .ok_or_else(|| CredentialError::Fingerprint(agent.clone()))?;
-                AgentKey::Fingerprint(fingerprint)
+                AgentKeySelector::Fingerprint(fingerprint)
             };
             Ok(Credential::Agent(key))
         }
         (None, Some(path)) => {
             let passphrase_env = raw
                 .passphrase_env
-                .map(|name| EnvVarName::parse(&name).ok_or(CredentialError::EnvName(name)))
+                .map(|name| {
+                    name.parse::<EnvVarName>()
+                        .map_err(|error| CredentialError::EnvName(error.0))
+                })
                 .transpose()?;
             Ok(Credential::KeyFile(KeyFile {
                 path: paths.resolve(&path),

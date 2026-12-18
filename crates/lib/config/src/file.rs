@@ -24,7 +24,7 @@ pub struct Config {
 
     /// Which SSH key exchanges the reflector takes.
     #[serde(default)]
-    pub key_exchange: crate::KeyExchange,
+    pub key_exchange: crate::KeyExchangePolicy,
 
     /// Limits on clients.
     #[serde(default)]

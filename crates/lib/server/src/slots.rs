@@ -4,8 +4,11 @@
 #[derive(Debug, Clone)]
 pub struct IdentitySlots {
     /// The open connections of each identity that has any.
-    counts:
-        std::sync::Arc<std::sync::Mutex<std::collections::HashMap<gr_policy::IdentityName, usize>>>,
+    counts: std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<gr_policy::IdentityName, std::num::NonZeroUsize>,
+        >,
+    >,
 
     /// How many connections one identity may have open.
     limit: std::num::NonZeroUsize,
@@ -36,11 +39,14 @@ impl IdentitySlots {
             .counts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let count = counts.entry(identity.clone()).or_default();
-        if *count >= self.limit.get() {
+        let open = counts.get(identity).map_or(0, |count| count.get());
+        if open >= self.limit.get() {
             return None;
         }
-        *count += 1;
+        counts.insert(
+            identity.clone(),
+            std::num::NonZeroUsize::MIN.saturating_add(open),
+        );
         Some(IdentitySlot {
             slots: self.clone(),
             identity: identity.clone(),
@@ -55,10 +61,14 @@ impl Drop for IdentitySlot {
             .counts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(count) = counts.get_mut(&self.identity) {
-            *count -= 1;
-            if *count == 0 {
-                counts.remove(&self.identity);
+        if let Some(count) = counts.get(&self.identity).copied() {
+            match std::num::NonZeroUsize::new(count.get() - 1) {
+                Some(left) => {
+                    counts.insert(self.identity.clone(), left);
+                }
+                None => {
+                    counts.remove(&self.identity);
+                }
             }
         }
     }

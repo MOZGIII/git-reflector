@@ -31,7 +31,7 @@ const POST_QUANTUM_KEX: [russh::kex::Name; 5] = [
 /// with every post-quantum hybrid key exchange first, and the classical ones after them or not
 /// at all. The markers russh lists among the key exchanges, for extension negotiation and strict
 /// key exchange, stay either way.
-pub fn preferred_algorithms(key_exchange: gr_config::KeyExchange) -> russh::Preferred {
+pub fn preferred_algorithms(key_exchange: gr_config::KeyExchangePolicy) -> russh::Preferred {
     let is_marker = |name: &russh::kex::Name| {
         let name = name.as_ref();
         name.starts_with("ext-info-") || name.starts_with("kex-strict-")
@@ -41,8 +41,8 @@ pub fn preferred_algorithms(key_exchange: gr_config::KeyExchange) -> russh::Pref
         .iter()
         .filter(|name| !POST_QUANTUM_KEX.contains(name))
         .filter(|name| match key_exchange {
-            gr_config::KeyExchange::PostQuantumFirst => true,
-            gr_config::KeyExchange::PostQuantumOnly => is_marker(name),
+            gr_config::KeyExchangePolicy::PostQuantumFirst => true,
+            gr_config::KeyExchangePolicy::PostQuantumOnly => is_marker(name),
         })
         .copied();
     let kex: Vec<russh::kex::Name> = POST_QUANTUM_KEX.into_iter().chain(others).collect();
@@ -93,7 +93,7 @@ pub struct Target<'a> {
     pub agent: Option<&'a gr_config::AgentLocation>,
 
     /// Which key exchanges to take.
-    pub key_exchange: gr_config::KeyExchange,
+    pub key_exchange: gr_config::KeyExchangePolicy,
 }
 
 /// A logged-in connection to an upstream host.
@@ -352,7 +352,7 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     /// The key exchanges offered for `key_exchange`, by name.
-    fn offered(key_exchange: gr_config::KeyExchange) -> Vec<String> {
+    fn offered(key_exchange: gr_config::KeyExchangePolicy) -> Vec<String> {
         super::preferred_algorithms(key_exchange)
             .kex
             .iter()
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn post_quantum_first() {
-        let kex = offered(gr_config::KeyExchange::PostQuantumFirst);
+        let kex = offered(gr_config::KeyExchangePolicy::PostQuantumFirst);
         let at = |name: &str| kex.iter().position(|offered| offered == name);
         assert_eq!(at("mlkem768x25519-sha256"), Some(0));
         let classical = at("curve25519-sha256").unwrap();
@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn post_quantum_only() {
-        let kex = offered(gr_config::KeyExchange::PostQuantumOnly);
+        let kex = offered(gr_config::KeyExchangePolicy::PostQuantumOnly);
         let has = |name: &str| kex.iter().any(|offered| offered == name);
         assert_eq!(kex[0], "mlkem768x25519-sha256");
         for classical in [

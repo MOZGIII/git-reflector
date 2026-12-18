@@ -8,8 +8,8 @@ pub mod file;
 use mitsein::prelude::*;
 
 pub use self::credential::{
-    AgentKey, Credential, CredentialChain, CredentialError, CredentialName, EnvVarName, KeyFile,
-    ParseCredentialNameError,
+    AgentKeySelector, Credential, CredentialChain, CredentialError, CredentialName, EnvVarName,
+    KeyFile, ParseCredentialNameError, ParseEnvVarNameError,
 };
 
 /// A checked configuration.
@@ -31,7 +31,7 @@ pub struct Config {
     pub agent: Option<AgentLocation>,
 
     /// Which SSH key exchanges the reflector takes, from clients and with upstreams.
-    pub key_exchange: KeyExchange,
+    pub key_exchange: KeyExchangePolicy,
 
     /// Limits on clients.
     pub limits: Limits,
@@ -53,7 +53,7 @@ pub struct Config {
 /// Which SSH key exchanges the reflector takes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum KeyExchange {
+pub enum KeyExchangePolicy {
     /// Post-quantum hybrids first, then classical ones for peers without them.
     #[default]
     PostQuantumFirst,

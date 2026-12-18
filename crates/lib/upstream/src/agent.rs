@@ -106,15 +106,15 @@ pub async fn connect(
 /// The agent's keys that `selector` picks, in the agent's order.
 pub async fn keys(
     agent: &mut AgentClient,
-    selector: &gr_config::AgentKey,
+    selector: &gr_config::AgentKeySelector,
 ) -> Result<Vec<ssh_key::PublicKey>, AgentListError> {
     Ok(list(agent)
         .await?
         .into_iter()
         .map(|(key, _)| key)
         .filter(|key| match selector {
-            gr_config::AgentKey::Any => true,
-            gr_config::AgentKey::Fingerprint(fingerprint) => {
+            gr_config::AgentKeySelector::Any => true,
+            gr_config::AgentKeySelector::Fingerprint(fingerprint) => {
                 key.fingerprint(ssh_key::HashAlg::Sha256) == *fingerprint
             }
         })

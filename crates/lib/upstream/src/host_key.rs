@@ -219,7 +219,7 @@ mod tests {
                 known_hosts.as_ref(),
             ),
             agent: None,
-            key_exchange: gr_config::KeyExchange::default(),
+            key_exchange: gr_config::KeyExchangePolicy::default(),
         };
         let (check, _) = super::HostKeyChecker::new(&target);
         check.check(&russh::keys::PublicKeyOrCertificate::PublicKey {

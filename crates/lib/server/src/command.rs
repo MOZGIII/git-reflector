@@ -57,17 +57,29 @@ impl RequestPath {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitProtocol(String);
 
-impl GitProtocol {
-    /// The longest value allowed.
-    const MAX_LEN: usize = 64;
+/// A string that isn't a `GIT_PROTOCOL` value a client may pass on.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid GIT_PROTOCOL value {0:?}")]
+pub struct ParseGitProtocolError(pub String);
 
-    /// Checks `s` and wraps it, or returns `None` if it isn't allowed.
-    pub fn parse(s: &str) -> Option<Self> {
+impl std::str::FromStr for GitProtocol {
+    type Err = ParseGitProtocolError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         let valid = s.len() <= Self::MAX_LEN
             && s.chars()
                 .all(|c| c.is_ascii_alphanumeric() || "=:.,_-".contains(c));
-        valid.then(|| Self(s.to_owned()))
+        if valid {
+            Ok(Self(s.to_owned()))
+        } else {
+            Err(ParseGitProtocolError(s.to_owned()))
+        }
     }
+}
+
+impl GitProtocol {
+    /// The longest value allowed.
+    const MAX_LEN: usize = 64;
 
     /// The value.
     pub fn as_str(&self) -> &str {
@@ -163,9 +175,10 @@ mod tests {
 
     #[test]
     fn git_protocol() {
-        assert!(super::GitProtocol::parse("version=2").is_some());
-        assert!(super::GitProtocol::parse("version=2:object-format=sha256").is_some());
-        assert!(super::GitProtocol::parse("a b").is_none());
-        assert!(super::GitProtocol::parse(&"x".repeat(65)).is_none());
+        let parse = |s: &str| s.parse::<super::GitProtocol>();
+        assert!(parse("version=2").is_ok());
+        assert!(parse("version=2:object-format=sha256").is_ok());
+        assert!(parse("a b").is_err());
+        assert!(parse(&"x".repeat(65)).is_err());
     }
 }

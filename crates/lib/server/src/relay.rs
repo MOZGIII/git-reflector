@@ -42,7 +42,7 @@ struct Plan {
     repo: gr_repo::Url,
 
     /// The credentials to log in to the upstream with, in order.
-    credential: std::sync::Arc<gr_config::CredentialChain>,
+    credentials: std::sync::Arc<gr_config::CredentialChain>,
 
     /// The limits to check a push against, if it has any.
     push: Option<gr_policy::PushRules>,
@@ -142,7 +142,7 @@ fn decide(
     Ok(Plan {
         service: command.service,
         repo,
-        credential: std::sync::Arc::clone(credential),
+        credentials: std::sync::Arc::clone(credential),
         push,
     })
 }
@@ -173,7 +173,7 @@ async fn relay<L: gr_audit::Log>(
         agent: setup.config.agent.as_ref(),
         key_exchange: setup.config.key_exchange,
     };
-    let connecting = gr_upstream::connect(target, &plan.credential.credentials, &setup.key_files);
+    let connecting = gr_upstream::connect(target, &plan.credentials.credentials, &setup.key_files);
     let connected = tokio::select! {
         connected = connecting => connected,
         () = abort.cancelled() => {
