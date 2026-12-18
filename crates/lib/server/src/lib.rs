@@ -5,6 +5,8 @@ mod command;
 mod relay;
 mod slots;
 
+use mitsein::prelude::*;
+
 use self::slots::{IdentitySlot, IdentitySlots};
 
 pub use self::command::{Command, CommandError, GitProtocol, GitService, RequestPath};
@@ -67,7 +69,7 @@ impl ShutdownTokens {
 /// applies to the connections after it.
 pub async fn run<L: git_reflector_audit::Log>(
     setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
-    host_keys: mitsein::vec1::Vec1<russh::keys::PrivateKey>,
+    host_keys: Vec1<russh::keys::PrivateKey>,
     listen: std::net::SocketAddr,
     limits: git_reflector_config::Limits,
     audit: L,

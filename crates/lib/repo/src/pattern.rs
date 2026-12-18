@@ -1,5 +1,7 @@
 //! Patterns over repository URLs.
 
+use mitsein::prelude::*;
+
 /// A pattern over repository URLs, written like a URL whose path segments may hold globs.
 ///
 /// `*` and `?` match within one path segment; a final `**` segment matches one or more
@@ -47,7 +49,7 @@ pub enum LeadingSlash {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathPattern {
     /// Matches paths with exactly as many segments, each matching its glob.
-    Exact(mitsein::vec1::Vec1<SegmentGlob>),
+    Exact(Vec1<SegmentGlob>),
 
     /// `prefix/**`: matches paths that start with segments matching these globs and have at
     /// least one more.

@@ -1,5 +1,7 @@
 //! Upstream credentials.
 
+use mitsein::prelude::*;
+
 /// The name an access rule refers to a credential by.
 ///
 /// Letters, digits, `.`, `_` and `-`, starting with a letter, a digit or `_`.
@@ -48,7 +50,7 @@ pub struct CredentialChain {
     pub name: CredentialName,
 
     /// The credentials, in the order to try them.
-    pub credentials: mitsein::vec1::Vec1<Credential>,
+    pub credentials: Vec1<Credential>,
 }
 
 /// How to log in to an upstream host.

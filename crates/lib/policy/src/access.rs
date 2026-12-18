@@ -1,10 +1,12 @@
 //! Access rules and the limits they put on pushes.
 
+use mitsein::prelude::*;
+
 /// Who may use which repositories, how, and with which upstream credential.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessRule<C> {
     /// The identities the rule is for.
-    pub identities: mitsein::vec1::Vec1<crate::IdentityName>,
+    pub identities: Vec1<crate::IdentityName>,
 
     /// A pattern over the URLs of the repositories the rule is for.
     pub url: git_reflector_repo::Pattern,
@@ -43,7 +45,7 @@ pub enum RefFilter {
     Any,
 
     /// Refs that match one of these globs, such as `refs/heads/agent/*`.
-    Matching(mitsein::vec1::Vec1<String>),
+    Matching(Vec1<String>),
 }
 
 /// What a push does to a ref.
@@ -112,12 +114,12 @@ pub struct WriteGrant<'a, C> {
 
 #[cfg(test)]
 mod tests {
+    use mitsein::prelude::*;
+
     /// Rules that allow pushing to agent branches, without deletes.
     fn agent_branches() -> crate::PushRules {
         crate::PushRules {
-            refs: crate::RefFilter::Matching(mitsein::vec1::Vec1::from_one(
-                "refs/heads/agent/*".to_owned(),
-            )),
+            refs: crate::RefFilter::Matching(Vec1::from_one("refs/heads/agent/*".to_owned())),
             allow_delete: false,
         }
     }

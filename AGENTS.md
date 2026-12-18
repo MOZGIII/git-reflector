@@ -18,6 +18,9 @@ On top of the guide:
 - Data types do no I/O. Types that hold data, such as those in `git-reflector-config`,
   `-policy`, `-repo` and `-audit`, don't touch the file system, the clock, the environment or the
   network; the code that uses them does, and passes in what they need.
+- A crate's prelude is imported whole, as preludes are meant to be, an exception to R-USE-1:
+  `use mitsein::prelude::*;` in each module that needs it, then `Vec1` and `Slice1` by their bare
+  names, not `mitsein::vec1::Vec1` or `mitsein::prelude::Vec1`.
 - Nothing is specific to VMs. The reflector serves clients, which log in as identities; a client
   can be another host, a container, a VM or a CI job.
 - Comments, docs and commit messages describe in the indicative mood: "Maps the path", not "Map

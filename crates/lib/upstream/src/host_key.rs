@@ -1,5 +1,7 @@
 //! Checking upstream host keys.
 
+use mitsein::prelude::*;
+
 /// Why an upstream host key isn't trusted.
 #[derive(Debug, thiserror::Error)]
 pub enum HostKeyError {
@@ -81,7 +83,7 @@ pub struct HostKeyChecker {
     port: std::num::NonZeroU16,
 
     /// The keys pinned for the host, if any are.
-    pinned: Option<mitsein::vec1::Vec1<ssh_key::public::KeyData>>,
+    pinned: Option<Vec1<ssh_key::public::KeyData>>,
 
     /// The `known_hosts` entries, if any.
     known_hosts: Option<std::sync::Arc<crate::KnownHosts>>,
@@ -97,7 +99,7 @@ impl HostKeyChecker {
         let check = Self {
             host: target.address.host.connect_name().to_owned(),
             port: target.address.port,
-            pinned: target.pinned_keys.map(mitsein::slice1::Slice1::to_vec1),
+            pinned: target.pinned_keys.map(Slice1::to_vec1),
             known_hosts: target.known_hosts.cloned(),
             rejection: std::sync::Arc::clone(&rejection),
         };
@@ -167,6 +169,8 @@ impl russh::client::Handler for HostKeyChecker {
 
 #[cfg(test)]
 mod tests {
+    use mitsein::prelude::*;
+
     /// A host key.
     const KEY: &str =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
@@ -193,7 +197,7 @@ mod tests {
             known_hosts.map(|text| std::sync::Arc::new(crate::KnownHosts::parse(text).0));
         let target = crate::Target {
             address: &url.address,
-            pinned_keys: mitsein::slice1::Slice1::try_from_slice(&pinned).ok(),
+            pinned_keys: Slice1::try_from_slice(&pinned).ok(),
             known_hosts: known_hosts.as_ref(),
             agent: None,
             key_exchange: git_reflector_config::KeyExchange::default(),

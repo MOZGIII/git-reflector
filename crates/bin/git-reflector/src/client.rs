@@ -1,6 +1,8 @@
 //! Git configuration for clients: `insteadOf` rules that undo the reflector's rewrites, so that
 //! upstream URLs on a client go to the reflector.
 
+use mitsein::prelude::*;
+
 /// A git `insteadOf` rule: URLs that start with `upstream` go to `reflector` instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InsteadOfRule {
@@ -96,7 +98,7 @@ fn spellings(
     address: &git_reflector_repo::Address,
     leading_slash: git_reflector_repo::LeadingSlash,
     https: bool,
-) -> mitsein::vec1::Vec1<String> {
+) -> Vec1<String> {
     let mut spellings = address.spellings(leading_slash);
     if https && address.port == git_reflector_repo::DEFAULT_PORT {
         spellings.push(format!("https://{}/", address.host));

@@ -6,6 +6,8 @@ mod reload;
 mod service;
 mod setup;
 
+use mitsein::prelude::*;
+
 use self::service::Service;
 
 /// The command line.
@@ -1189,10 +1191,10 @@ fn agent_keys(
 
 /// Loads the host keys at `paths`, generating any that are missing.
 fn load_or_create_host_keys(
-    paths: &mitsein::slice1::Slice1<std::path::PathBuf>,
-) -> Result<mitsein::vec1::Vec1<ssh_key::PrivateKey>, HostKeyFileError> {
+    paths: &Slice1<std::path::PathBuf>,
+) -> Result<Vec1<ssh_key::PrivateKey>, HostKeyFileError> {
     let (first, rest) = paths.split_first();
-    let mut keys = mitsein::vec1::Vec1::from_one(load_or_create_host_key(first)?);
+    let mut keys = Vec1::from_one(load_or_create_host_key(first)?);
     for path in rest {
         keys.push(load_or_create_host_key(path)?);
     }

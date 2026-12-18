@@ -1,6 +1,8 @@
 //! The part of a repository URL that names the SSH endpoint: user, host, port, and where the
 //! path starts from.
 
+use mitsein::prelude::*;
+
 /// The port SSH uses when a URL names none.
 pub const DEFAULT_PORT: std::num::NonZeroU16 = std::num::NonZeroU16::new(22).unwrap();
 
@@ -157,7 +159,7 @@ impl Address {
     /// form on the default port, and the `ssh://` form. When `leading_slash` says the root
     /// doesn't matter, the spellings for the other root name the same repositories, so they are
     /// in too.
-    pub fn spellings(&self, leading_slash: crate::LeadingSlash) -> mitsein::vec1::Vec1<String> {
+    pub fn spellings(&self, leading_slash: crate::LeadingSlash) -> Vec1<String> {
         match leading_slash {
             crate::LeadingSlash::Significant => self.root_spellings(self.root),
             crate::LeadingSlash::Ignored => {
@@ -169,7 +171,7 @@ impl Address {
     }
 
     /// Every way a git remote can spell this address with paths starting from `root`.
-    fn root_spellings(&self, root: Root) -> mitsein::vec1::Vec1<String> {
+    fn root_spellings(&self, root: Root) -> Vec1<String> {
         let Self {
             user, host, port, ..
         } = self;
@@ -178,11 +180,11 @@ impl Address {
             Root::Absolute => ("/", ""),
         };
         if *port == DEFAULT_PORT {
-            let mut spellings = mitsein::vec1::Vec1::from_one(format!("{user}@{host}:{scp_root}"));
+            let mut spellings = Vec1::from_one(format!("{user}@{host}:{scp_root}"));
             spellings.push(format!("ssh://{user}@{host}/{ssh_root}"));
             spellings
         } else {
-            mitsein::vec1::Vec1::from_one(format!("ssh://{user}@{host}:{port}/{ssh_root}"))
+            Vec1::from_one(format!("ssh://{user}@{host}:{port}/{ssh_root}"))
         }
     }
 }

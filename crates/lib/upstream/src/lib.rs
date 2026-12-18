@@ -4,6 +4,8 @@ mod agent;
 mod host_key;
 mod known_hosts;
 
+use mitsein::prelude::*;
+
 pub use self::agent::{AgentClient, AgentConnectError, AgentKeysError, AgentListError, agent_keys};
 pub use self::host_key::HostKeyError;
 pub use self::known_hosts::{KeyStanding, KnownHosts, SkippedLine};
@@ -57,7 +59,7 @@ pub struct Target<'a> {
     pub address: &'a git_reflector_repo::Address,
 
     /// The host keys pinned for the host, if any are.
-    pub pinned_keys: Option<&'a mitsein::slice1::Slice1<ssh_key::public::KeyData>>,
+    pub pinned_keys: Option<&'a Slice1<ssh_key::public::KeyData>>,
 
     /// The `known_hosts` entries for hosts without pinned keys.
     pub known_hosts: Option<&'a std::sync::Arc<KnownHosts>>,
@@ -101,12 +103,12 @@ pub enum ConnectError {
 
     /// Every credential failed to log in, each for its reason, in the order they were tried.
     #[error("{}", describe_failures(.0))]
-    Login(mitsein::vec1::Vec1<LoginError>),
+    Login(Vec1<LoginError>),
 }
 
 /// Describes why each credential failed: the one reason alone, or every reason numbered by
 /// the credential's place in the chain.
-fn describe_failures(failures: &mitsein::slice1::Slice1<LoginError>) -> String {
+fn describe_failures(failures: &Slice1<LoginError>) -> String {
     match failures.split_first() {
         (failure, []) => failure.to_string(),
         _ => {
@@ -170,7 +172,7 @@ pub type KeyFiles =
 /// counts them all: GitHub, for one, gives up after about six keys.
 pub async fn connect(
     target: Target<'_>,
-    credentials: &mitsein::slice1::Slice1<git_reflector_config::Credential>,
+    credentials: &Slice1<git_reflector_config::Credential>,
     key_files: &KeyFiles,
 ) -> Result<Connection, ConnectError> {
     let address = target.address;
@@ -207,7 +209,7 @@ pub async fn connect(
                 credential_index: 0,
             });
         }
-        Err(failure) => mitsein::vec1::Vec1::from_one(failure),
+        Err(failure) => Vec1::from_one(failure),
     };
     for (index, credential) in (1..).zip(rest) {
         // A session that broke down won't take another login.

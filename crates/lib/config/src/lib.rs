@@ -5,6 +5,8 @@
 mod credential;
 pub mod file;
 
+use mitsein::prelude::*;
+
 pub use self::credential::{
     AgentKey, Credential, CredentialChain, CredentialError, CredentialName, EnvVarName, KeyFile,
     ParseCredentialNameError,
@@ -17,7 +19,7 @@ pub struct Config {
     pub listen: std::net::SocketAddr,
 
     /// The reflector's own SSH host keys.
-    pub host_keys: mitsein::vec1::Vec1<std::path::PathBuf>,
+    pub host_keys: Vec1<std::path::PathBuf>,
 
     /// Where to append the audit log, if anywhere.
     pub audit_log: Option<std::path::PathBuf>,
@@ -41,10 +43,8 @@ pub struct Config {
     pub credentials: std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
 
     /// The SSH host keys pinned for each upstream host, or port of one.
-    pub upstream_host_keys: std::collections::HashMap<
-        git_reflector_repo::HostSelector,
-        mitsein::vec1::Vec1<ssh_key::public::KeyData>,
-    >,
+    pub upstream_host_keys:
+        std::collections::HashMap<git_reflector_repo::HostSelector, Vec1<ssh_key::public::KeyData>>,
 
     /// Who may reach what, and with which credential.
     pub policy: git_reflector_policy::Policy<std::sync::Arc<CredentialChain>>,
@@ -387,7 +387,7 @@ impl Config {
                     selector: host,
                 });
             }
-            if let Ok(keys) = mitsein::vec1::Vec1::try_from(keys) {
+            if let Ok(keys) = Vec1::try_from(keys) {
                 upstream_host_keys.insert(host, keys);
             }
         }
@@ -449,9 +449,9 @@ impl Config {
     pub fn pinned_keys(
         &self,
         address: &git_reflector_repo::Address,
-    ) -> Option<&mitsein::slice1::Slice1<ssh_key::public::KeyData>> {
+    ) -> Option<&Slice1<ssh_key::public::KeyData>> {
         git_reflector_repo::HostSelector::lookup(&self.upstream_host_keys, address)
-            .map(mitsein::vec1::Vec1::as_slice1)
+            .map(Vec1::as_slice1)
     }
 
     /// What in the configuration is allowed but likely a mistake, as far as the configuration

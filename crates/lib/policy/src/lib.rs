@@ -137,6 +137,8 @@ impl<C> Policy<C> {
 
 #[cfg(test)]
 mod tests {
+    use mitsein::prelude::*;
+
     /// A client key.
     const K1: &str =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
@@ -188,10 +190,10 @@ mod tests {
             ],
             access: vec![
                 crate::AccessRule {
-                    identities: mitsein::vec1::Vec1::from_one(id("alice")),
+                    identities: Vec1::from_one(id("alice")),
                     url: "git@github.com:myorg/backend".parse().unwrap(),
                     permission: crate::Permission::Write(crate::PushRules {
-                        refs: crate::RefFilter::Matching(mitsein::vec1::Vec1::from_one(
+                        refs: crate::RefFilter::Matching(Vec1::from_one(
                             "refs/heads/agent/*".to_owned(),
                         )),
                         allow_delete: false,
