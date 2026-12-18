@@ -141,8 +141,9 @@ others to serve clients that need another key type, or to rotate keys without br
 Every SSH connection, client to reflector and reflector to upstream, prefers a post-quantum hybrid
 key exchange: `mlkem768x25519-sha256`, as OpenSSH 10 does by default, or `sntrup761x25519-sha512`
 for older OpenSSH. With `key_exchange = "post-quantum-only"` the reflector takes nothing else, so a
-peer without a post-quantum key exchange can't connect. Host keys, client keys and upstream keys
-can be ML-DSA-44 with Ed25519 (`ssh-mldsa44-ed25519`) or ML-DSA-87 with P-384.
+peer without a post-quantum key exchange can't connect. Host keys, client keys and upstream keys,
+in key files or in the SSH agent, can be ML-DSA-44 with Ed25519 (`ssh-mldsa44-ed25519`) or
+ML-DSA-87 with P-384.
 
 ### Reload
 
@@ -218,7 +219,8 @@ shell, exec, forwarding or sftp, path and quote injection, live config reload, p
 exchange and the audit log.
 
 `test/pq-interop-in-docker.sh [binary]` checks post-quantum interop with OpenSSH 10.6 or later,
-both ways: ML-DSA host and login keys, and ML-KEM key exchange.
+both ways: ML-DSA host and login keys, upstream logins from a key file and from `ssh-agent`, and
+ML-KEM key exchange.
 
 Both run their tests in a throwaway Debian container. The scripts inside, `test/e2e.sh` and
 `test/pq-interop.sh`, run as root and add a user, so they refuse to run anywhere else.
