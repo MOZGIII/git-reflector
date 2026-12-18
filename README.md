@@ -11,64 +11,54 @@ only the git services (fetch, clone, archive, push), checks each request against
 relays the git protocol to the upstream over a connection of its own.
 
 ```
-identity (client)                   git-reflector (host)                          upstream
-─────────────────                   ────────────────────                          ────────
+identity (client)              git-reflector (host)                        upstream
+─────────────────              ────────────────────                        ────────
 git clone ssh://git@gw:2222/github/myorg/backend
-  └─ own key ──────────────────────▶ 1. key → identity            [identities]
-                                     2. path → upstream repo      [[rewrites]]
-                                     3. identity × repo → allowed? which credential?   [[repositories]]
-                                     4. on push: check refs (push_refs, allow_delete)
-                                     5. connect with credential ──▶ git@github.com:myorg/backend
-                                        (agent key / key file)      host key checked per [hosts]
+  └─ own key ─────────────────▶ 1. key → identity         [identities]
+                                2. path → upstream repo   [[rewrites]]
+                                3. allowed? credential?   [[repositories]]
+                                4. on push: check refs    push_refs, allow_delete
+                                5. connect ───────────────▶ git@github.com:myorg/backend
+                                   with the credential      host key checked per [hosts]
 ```
 
 - **Unmodified tooling.** To a client the reflector is an ordinary git-over-SSH host: `git`, shell
-  aliases, libgit2- and Go-based clients, SSH built into agent apps. Nothing is installed or patched on
-  the identity side; its remotes point at the reflector.
+  aliases, libgit2- and Go-based clients, SSH built into agent apps. Nothing is installed or
+  patched on the identity side; its remotes point at the reflector.
 - **One self-contained binary**, with its own SSH server and client: no dependency on the system
   `sshd` or `ssh`, or on `~/.ssh/config`.
-- **Host credentials stay on the host.** The SSH agent (`SSH_AUTH_SOCK`; on Windows the OpenSSH agent
-  pipe or Pageant) only signs the upstream login, and is never exposed to identities.
-- **Policy:** read-only or read-write per repository, ref patterns a push may change, no ref
-  deletion unless allowed. The first matching rule wins, and nothing is allowed unless a rule allows
-  it. A push with one refused ref update is refused whole.
-- **Upstream hosts are configured, not built in.** Each entry under `[hosts]` pins a host's SSH keys and
-  says how it treats paths. The starter config has entries for github.com, gitlab.com and
-  bitbucket.org; other hosts can use a `known_hosts` file.
-- **Post-quantum.** Every SSH connection, client to reflector and reflector to upstream, prefers
-  a post-quantum hybrid key exchange: `mlkem768x25519-sha256`, as OpenSSH 10 does by default, or
-  `sntrup761x25519-sha512` for older OpenSSH. With `key_exchange = "post-quantum-only"` it takes
-  nothing else, so a peer without a post-quantum key exchange can't connect. Host keys, client keys
-  and upstream keys can be ML-DSA-44 with Ed25519 (`ssh-mldsa44-ed25519`, which OpenSSH 10.6 and
-  later support) or ML-DSA-87 with P-384.
-- **Live config.** The reflector loads its config again, with the key files and `known_hosts` it
-  names, when one of those files changes or on SIGHUP. So keys, rewrites and rules change without
-  a restart; `listen`, `host_keys` and `limits` take one. A config that fails to load leaves the
-  one in use. Between reloads, the reflector reads nothing from disk.
-- **Limits.** `[limits]` caps the open connections in total (512) and per identity (64), and
-  disconnects a client that hasn't logged in within 30 seconds.
-- **Audit log.** One JSON line per request: identity, repository, rule, credential, decision, refs
-  pushed, exit status. It can be rotated by renaming it, as logrotate does by default: the
-  reflector notices and starts a new file.
+- **Host credentials stay on the host.** The SSH agent only signs the upstream login, and is never
+  exposed to identities.
+- **Policy.** Read-only or read-write per repository, the refs a push may change, no ref deletion
+  unless allowed. Nothing is allowed unless a rule allows it, and a push with one refused ref
+  update is refused whole.
+- **Post-quantum.** Hybrid ML-KEM key exchange on every connection, and ML-DSA keys, working with
+  OpenSSH 10.6 and later.
+- **Live config.** Edits apply without a restart, and the reflector reads nothing from disk
+  between reloads.
+- **Audit log.** One JSON line per request.
 
 ## Quick start
 
 ```bash
-git-reflector init                  # writes a starter config and generates the reflector's host keys
+git-reflector init                  # writes a starter config and generates the host keys
 git-reflector agent-keys            # fingerprints of the keys in your SSH agent
 git-reflector identities add dev-box dev-box.pub   # a client's public key, as identity dev-box
-$EDITOR ~/.config/git-reflector/config.toml   # add identities, credentials, rewrites and repositories
+$EDITOR ~/.config/git-reflector/config.toml        # credentials, rewrites and repositories
 git-reflector validate
 git-reflector check dev-box /github/myorg/backend write --ref refs/heads/main
 git-reflector serve                 # or just `git-reflector`
 ```
 
+## Configuration
+
 The config can be JSONC (JSON with comments and trailing commas, in a `.json` or `.jsonc` file),
-TOML (`.toml`) or YAML (`.yaml` or `.yml`); the file's extension says which. It lives in the OS config
-directory (`~/.config/git-reflector/` on Linux, `~/Library/Application Support/git-reflector/` on
-macOS, `%APPDATA%\git-reflector\` on Windows), where the first of `config.json`, `config.toml`,
-`config.yaml`, `config.yml` and `config.jsonc` is used, with a warning about any later ones.
-`-c FILE` or `GIT_REFLECTOR_CONFIG` names a file instead. `init` writes a TOML starter config.
+TOML (`.toml`) or YAML (`.yaml` or `.yml`); the file's extension says which. It lives in the OS
+config directory: `~/.config/git-reflector/` on Linux,
+`~/Library/Application Support/git-reflector/` on macOS and `%APPDATA%\git-reflector\` on
+Windows. There the first of `config.json`, `config.toml`, `config.yaml`, `config.yml` and
+`config.jsonc` is used, with a warning about any later ones. `-c FILE` or `GIT_REFLECTOR_CONFIG`
+names a file instead. `init` writes a TOML starter config.
 
 For example, in TOML:
 
@@ -109,28 +99,65 @@ allow = "ro"
 upstream_credential = "lib-deploy"
 ```
 
+### Upstream credentials
+
 Each credential name maps to a list, tried in order on one upstream connection until a login
 works. Hosts limit the attempts per connection (GitHub gives up after about six keys), and
-`agent = "*"` counts every key in the agent.
+`agent = "*"` counts every key in the agent. The agent is `SSH_AUTH_SOCK`, or on Windows the
+OpenSSH agent pipe or Pageant, unless `agent` names another.
 
-Repository patterns: `*` and `?` match within one path segment, and a final `**` matches any depth
-(for GitLab subgroups). `push_refs` globs match across `/`.
+### Repositories and paths
 
-Paths match exactly, case and leading `/` included, unless the host's entry under `[hosts]` says otherwise. Set
-`case = "insensitive"` for every host that ignores case: with exact matching, a client that spells a
-path in another case slips past the rules written for that path and may hit a broader one.
+The first `[[repositories]]` rule that matches decides. In repository patterns, `*` and `?` match
+within one path segment, and a final `**` matches any depth (for GitLab subgroups). `push_refs`
+globs match across `/`.
 
-A host with `keys` must present one of them, and `known_hosts` doesn't count for it. A host without
-keys is checked against the `known_hosts` file, if one is configured, and refused otherwise.
+Paths match exactly, case and leading `/` included, unless the host's entry under `[hosts]` says
+otherwise. Set `case = "insensitive"` for every host that ignores case: with exact matching, a
+client that spells a path in another case slips past the rules written for that path and may hit
+a broader one.
+
+### Upstream hosts
+
+Nothing about any host is built in: each entry under `[hosts]` pins the host's SSH keys and says
+how it treats paths. The starter config has entries for github.com, gitlab.com and bitbucket.org.
+A host with `keys` must present one of them, and `known_hosts` doesn't count for it. A host
+without keys is checked against the `known_hosts` file, if one is configured, and refused
+otherwise.
 
 A `[hosts]` key is a host, or a host and port: `[hosts."git.example:2222"]` applies to that port
 only, and wins over `[hosts."git.example"]` there.
+
+### Host keys
 
 The reflector's own SSH host keys are `host_keys`: in the starter config an ML-DSA-44 key for
 clients with OpenSSH 10.6 or later, and an Ed25519 key for the rest, generated on first run. List
 others to serve clients that need another key type, or to rotate keys without breaking clients'
 `known_hosts`. A missing key is generated, of the type its file name says, as in OpenSSH's
 `ssh_host_ed25519_key`: `mldsa44`, `mldsa87`, `ed25519`, `ecdsa` or `rsa`.
+
+### Key exchange
+
+Every SSH connection, client to reflector and reflector to upstream, prefers a post-quantum hybrid
+key exchange: `mlkem768x25519-sha256`, as OpenSSH 10 does by default, or `sntrup761x25519-sha512`
+for older OpenSSH. With `key_exchange = "post-quantum-only"` the reflector takes nothing else, so a
+peer without a post-quantum key exchange can't connect. Host keys, client keys and upstream keys
+can be ML-DSA-44 with Ed25519 (`ssh-mldsa44-ed25519`) or ML-DSA-87 with P-384.
+
+### Reload
+
+The reflector loads its config again, with the key files and `known_hosts` it names, when one of
+those files changes or on SIGHUP. Keys, rewrites and rules change without a restart; `listen`,
+`host_keys` and `limits` take one. A config that fails to load leaves the one in use.
+
+### Limits and the audit log
+
+`[limits]` caps the open connections in total (512) and per identity (64), and disconnects a
+client that hasn't logged in within 30 seconds.
+
+`audit_log` gets one JSON line per request: identity, repository, rule, credential, decision, refs
+pushed, exit status. It can be rotated by renaming it, as logrotate does by default: the reflector
+notices and starts a new file.
 
 ## Running as a service
 
@@ -177,8 +204,7 @@ cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.17
 
 CI installs the Zig and cargo-zigbuild versions pinned in `build-utils/zig-release-asset` and
 `build-utils/cargo-zigbuild-release-asset`, and checks each download against the SHA-256 pinned
-there.
-macOS and Windows build for the runner's own target.
+there. macOS and Windows build for the runner's own target.
 
 ## Test
 
@@ -186,12 +212,14 @@ macOS and Windows build for the runner's own target.
 `git` and `ssh` → reflector → an OpenSSH upstream, logged in through a real `ssh-agent`. It covers
 clone, fetch, protocol v0 and v2, shallow clones, pushes, signed pushes, ref rules, deletions,
 key-file credentials, a wrong agent key, known_hosts and pinned host keys, case-sensitive paths, no
-shell, exec, forwarding or sftp, path and quote injection, live config reload and the audit log. It runs `test/e2e.sh` in a throwaway
-Debian container; that script runs as root and adds a user, so it refuses to run anywhere else.
+shell, exec, forwarding or sftp, path and quote injection, live config reload, post-quantum-only key
+exchange and the audit log.
 
 `test/pq-interop-in-docker.sh [binary]` checks post-quantum interop with OpenSSH 10.6 or later,
-both ways: ML-DSA host and login keys, and ML-KEM key exchange. It runs `test/pq-interop.sh` in
-Debian sid, and that script too refuses to run anywhere else.
+both ways: ML-DSA host and login keys, and ML-KEM key exchange.
+
+Both run their tests in a throwaway Debian container. The scripts inside, `test/e2e.sh` and
+`test/pq-interop.sh`, run as root and add a user, so they refuse to run anywhere else.
 
 ## Scope and limits
 
