@@ -1,8 +1,8 @@
 # git-reflector
 
 A git proxy for git over SSH: clients log in with their own keys, and the reflector reaches the
-upstream with credentials only its host holds. `README.md` describes what it does and how it is
-laid out.
+upstream with credentials only its host holds. `README.md` describes what it does, and each
+crate's top doc comment what the crate is for.
 
 ## Code style
 
