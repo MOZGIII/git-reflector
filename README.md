@@ -182,16 +182,16 @@ macOS and Windows build for the runner's own target.
 
 ## Test
 
-`cargo test` runs the unit tests. `test/e2e.sh [binary]` runs the whole path: stock `git` and `ssh` →
-reflector → an OpenSSH upstream, logged in through a real `ssh-agent`. It covers clone, fetch,
-protocol v0 and v2, shallow clones, pushes, ref rules, deletions, key-file credentials, a wrong agent
-key, known_hosts and pinned host keys, case-sensitive paths, no shell, exec, forwarding or sftp, path
-and quote injection, live config reload and the audit log. It needs root and adds a user `up`, so
-`test/e2e-in-docker.sh [binary]` runs it in a throwaway Debian container.
+`cargo test` runs the unit tests. `test/e2e-in-docker.sh [binary]` runs the whole path: stock
+`git` and `ssh` → reflector → an OpenSSH upstream, logged in through a real `ssh-agent`. It covers
+clone, fetch, protocol v0 and v2, shallow clones, pushes, signed pushes, ref rules, deletions,
+key-file credentials, a wrong agent key, known_hosts and pinned host keys, case-sensitive paths, no
+shell, exec, forwarding or sftp, path and quote injection, live config reload and the audit log. It runs `test/e2e.sh` in a throwaway
+Debian container; that script runs as root and adds a user, so it refuses to run anywhere else.
 
-`test/pq-interop.sh [binary]` checks post-quantum interop with OpenSSH 10.6 or later, both ways:
-ML-DSA host and login keys, and ML-KEM key exchange. `test/pq-interop-in-docker.sh [binary]` runs
-it in Debian sid.
+`test/pq-interop-in-docker.sh [binary]` checks post-quantum interop with OpenSSH 10.6 or later,
+both ways: ML-DSA host and login keys, and ML-KEM key exchange. It runs `test/pq-interop.sh` in
+Debian sid, and that script too refuses to run anywhere else.
 
 ## Scope and limits
 

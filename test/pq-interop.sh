@@ -2,9 +2,11 @@
 # Post-quantum interop with OpenSSH 10.6 or later, both ways: stock ssh and git log in to the
 # reflector with ML-DSA keys, and the reflector logs in to a stock sshd with them. Every hop uses
 # a post-quantum hybrid key exchange, and sshd, which warns about any other, doesn't warn.
-# Needs root, and adds a user `up`; test/pq-interop-in-docker.sh runs it in a throwaway container.
+# Needs root, and adds a user `up`: it runs only in the throwaway container
+# test/pq-interop-in-docker.sh starts, and refuses to run anywhere else.
 #   usage: test/pq-interop.sh path/to/git-reflector
 set -euo pipefail
+. "$(dirname "$0")/sandbox.sh"
 BIN=$(realpath "$1")
 W=$(mktemp -d); mkdir -p "$W/reflector"
 PASS=0; FAIL=0

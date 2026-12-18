@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # End-to-end test: stock git + OpenSSH clients -> git-reflector -> an OpenSSH "upstream"
 # (sshd on 127.0.0.1:2201, user "up" with git-shell), authenticated through a real ssh-agent.
-# Needs root, openssh-server and git; adds a user "up", so run it in a throwaway container.
+# Needs root, openssh-server and git, and adds a user "up": it runs only in the throwaway Debian
+# container test/e2e-in-docker.sh starts, and refuses to run anywhere else.
 #   usage: test/e2e.sh [path/to/git-reflector]
-# test/e2e-in-docker.sh runs it in a throwaway Debian container.
 set -euo pipefail
+. "$(dirname "$0")/sandbox.sh"
 unset GIT_CONFIG_COUNT   # ignore URL rewrites some environments inject
 
 HERE=$(cd "$(dirname "$0")/.." && pwd)

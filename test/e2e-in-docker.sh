@@ -10,6 +10,8 @@ exec docker run --rm \
   -v "$BIN:/usr/local/bin/git-reflector:ro" \
   debian:trixie bash -c '
     set -e
+    printf "%s" "git-reflector test sandbox: this system may be changed and thrown away" \
+      > /run/git-reflector-test-sandbox
     apt-get update -qq >/dev/null
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
       git openssh-server openssh-client openssh-sftp-server ca-certificates >/dev/null
