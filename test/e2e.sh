@@ -38,6 +38,12 @@ for r in myorg/backend myorg/docs otherorg/secret; do
   git init -q --bare -b main "/srv/git/$r.git"
   git -C "$seed" -c push.negotiate=false push -q "/srv/git/$r.git" main
 done
+# backend asks for signed pushes, and keeps the certificate of the last one.
+git -C /srv/git/myorg/backend.git config receive.certNonceSeed e2e
+printf '%s\n' '#!/bin/sh' \
+  '[ -z "$GIT_PUSH_CERT" ] || git cat-file blob "$GIT_PUSH_CERT" > "$GIT_DIR/last-push-cert"' \
+  > /srv/git/myorg/backend.git/hooks/pre-receive
+chmod 755 /srv/git/myorg/backend.git/hooks/pre-receive
 chown -R up /srv/git
 cat > "$W/up_sshd" <<EOF
 Port 2201
@@ -188,6 +194,14 @@ client bob clone -q $GW/up/myorg/docs "$W/c3"; client bob -C "$W/c3" commit -q -
 expect_ok   "bob pushes to main, falling back to a key file"   client bob -C "$W/c3" push -q origin HEAD:main
 expect_ok   "bob creates and deletes a branch"                 bash -c "$(declare -f client); W=$W; client bob -C $W/c3 push -q origin HEAD:tmp && client bob -C $W/c3 push -q origin :tmp"
 expect_ok   "nothing-to-push is fine"                          client alice -C "$W/c1" push -q origin HEAD:refs/heads/agent/x
+
+echo "== signed push"
+ssh-keygen -q -t ed25519 -N '' -f "$W/signer" -C "signer"
+signed() { client alice -C "$W/c1" -c gpg.format=ssh -c user.signingkey="$W/signer" push -q --signed "$@"; }
+client alice -C "$W/c1" commit -q --allow-empty -m "signed work"
+expect_ok   "a signed push to an allowed ref goes through"          signed origin HEAD:refs/heads/agent/signed
+if grep -q 'refs/heads/agent/signed' /srv/git/myorg/backend.git/last-push-cert 2>/dev/null; then ok "the upstream got the push certificate"; else bad "the upstream got no push certificate"; fi
+expect_deny "a signed push to a refused ref is refused" "refs/heads/main is not allowed" signed origin HEAD:main
 
 echo "== abuse"
 expect_deny "no shell"                   "no shell access"              client_ssh alice

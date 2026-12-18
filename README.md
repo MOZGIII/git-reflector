@@ -185,7 +185,8 @@ and quote injection, live config reload and the audit log. It needs root and add
 ## Scope and limits
 
 - SSH only; HTTPS remotes are out of scope for now.
-- Signed pushes (`git push --signed`) are refused on repositories with ref rules.
+- A signed push (`git push --signed`) goes through with its certificate, but the certificate's
+  `pushee` names the reflector, where the client pushed, not the upstream.
 - Upstream host certificates aren't supported, only plain host keys.
 - If the agent asks for confirmation on every use (1Password, `ssh-add -c`, hardware keys), every
   fetch and push through the reflector prompts.

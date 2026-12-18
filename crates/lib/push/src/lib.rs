@@ -4,6 +4,11 @@
 //! `<old-oid> <new-oid> <refname>`, the first followed by `\0` and capabilities, optionally after
 //! `shallow <oid>` lines, and ends the list with a flush packet (`0000`). What follows, push
 //! options and the pack, passes through untouched.
+//!
+//! A signed push (`git push --signed`) sends its commands inside a push certificate instead:
+//! a `push-cert` line, then the certificate's lines up to `push-cert-end`. The certificate has a
+//! header, a blank line, the commands, and the signature. The commands are read from it the way
+//! `git-receive-pack` reads them, so the ones checked are the ones the upstream runs.
 
 /// The most command-list bytes held back before the push is refused.
 const MAX_COMMAND_BYTES: usize = 4 << 20;
@@ -32,6 +37,9 @@ enum State {
 
         /// How far into `held` the commands are read.
         read: usize,
+
+        /// The push certificate, if the push is signed.
+        cert: Cert,
     },
 
     /// The command list is complete and allowed, so everything passes from now on.
@@ -43,9 +51,36 @@ impl Default for State {
         Self::Reading {
             held: Vec::new(),
             read: 0,
+            cert: Cert::Absent,
         }
     }
 }
+
+/// Where a push certificate stands.
+#[derive(Debug, Default)]
+enum Cert {
+    /// None has started: the push is unsigned, so far.
+    #[default]
+    Absent,
+
+    /// One is coming in.
+    Reading(
+        /// Its lines so far, as sent, each with its newline if it has one.
+        Vec<u8>,
+    ),
+
+    /// One has ended, and its commands are checked.
+    Read,
+}
+
+/// How the signatures git knows begin: a line starting with one of these starts the signature
+/// of a push certificate.
+const SIGNATURE_STARTS: [&[u8]; 4] = [
+    b"-----BEGIN PGP SIGNATURE-----",
+    b"-----BEGIN PGP MESSAGE-----",
+    b"-----BEGIN SIGNED MESSAGE-----",
+    b"-----BEGIN SSH SIGNATURE-----",
+];
 
 /// Why a push is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -66,10 +101,9 @@ pub enum InspectError {
     #[error("protocol error: bad ref-update command")]
     Command,
 
-    /// The push is signed. Its certificate covers the refs, and inspecting them separately
-    /// isn't supported.
-    #[error("signed pushes are not supported")]
-    Signed,
+    /// A push certificate is malformed, unfinished, or mixed with unsigned commands.
+    #[error("protocol error: bad push certificate")]
+    Certificate,
 
     /// The rules refuse a ref update.
     #[error(transparent)]
@@ -84,7 +118,7 @@ impl Inspector {
         data: &[u8],
         rules: &git_reflector_policy::PushRules,
     ) -> Result<Vec<u8>, InspectError> {
-        let State::Reading { held, read } = &mut self.state else {
+        let State::Reading { held, read, cert } = &mut self.state else {
             return Ok(data.to_vec());
         };
         held.extend_from_slice(data);
@@ -102,6 +136,8 @@ impl Inspector {
                 .and_then(|h| usize::from_str_radix(h, 16).ok())
                 .ok_or(InspectError::Header)?;
             match len {
+                // A flush inside a certificate ends the list without finishing it.
+                0 if matches!(cert, Cert::Reading(_)) => return Err(InspectError::Certificate),
                 0 => {
                     let held = std::mem::take(held);
                     self.state = State::Passing;
@@ -113,15 +149,37 @@ impl Inspector {
             let Some(payload) = rest.get(4..len) else {
                 return Ok(Vec::new());
             };
+            *read += len;
+            if let Cert::Reading(text) = cert {
+                if payload == b"push-cert-end\n" {
+                    for line in cert_commands(text).ok_or(InspectError::Certificate)? {
+                        let (refname, change) = parse_command(line).ok_or(InspectError::Command)?;
+                        rules.check(refname, change)?;
+                        self.refs.push(refname.to_owned());
+                    }
+                    *cert = Cert::Read;
+                } else {
+                    text.extend_from_slice(payload);
+                }
+                continue;
+            }
             let line = payload.split(|&b| b == 0).next().unwrap_or_default();
             let line = line.strip_suffix(b"\n").unwrap_or(line);
             let line = std::str::from_utf8(line).map_err(|_| InspectError::Command)?;
-            *read += len;
             if line.starts_with("shallow ") {
                 continue;
             }
-            if line.starts_with("push-cert") {
-                return Err(InspectError::Signed);
+            if line == "push-cert" {
+                // As in git, a certificate can't come after unsigned commands, nor twice.
+                if !matches!(cert, Cert::Absent) || !self.refs.is_empty() {
+                    return Err(InspectError::Certificate);
+                }
+                *cert = Cert::Reading(Vec::new());
+                continue;
+            }
+            // Nor can unsigned commands come after a certificate.
+            if matches!(cert, Cert::Read) {
+                return Err(InspectError::Certificate);
             }
             let (refname, change) = parse_command(line).ok_or(InspectError::Command)?;
             rules.check(refname, change)?;
@@ -142,6 +200,32 @@ impl Inspector {
     pub fn refs(&self) -> &[String] {
         &self.refs
     }
+}
+
+/// The commands in the push certificate `cert`, as `git-receive-pack` finds them: the lines after
+/// the first blank line, up to the last line that starts a signature, or to the end if none
+/// does. `None` if the certificate has no blank line, or a command line isn't UTF-8.
+fn cert_commands(cert: &[u8]) -> Option<Vec<&str>> {
+    let start = cert.windows(2).position(|pair| pair == b"\n\n")? + 2;
+    let mut end = cert.len();
+    let mut line = 0;
+    while line < cert.len() {
+        let rest = &cert[line..];
+        if SIGNATURE_STARTS.iter().any(|sig| rest.starts_with(sig)) {
+            end = line;
+        }
+        line += rest
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(rest.len(), |eol| eol + 1);
+    }
+    let Some(body) = cert.get(start..end).filter(|body| !body.is_empty()) else {
+        return Some(Vec::new());
+    };
+    let body = body.strip_suffix(b"\n").unwrap_or(body);
+    body.split(|&b| b == b'\n')
+        .map(|line| std::str::from_utf8(line).ok())
+        .collect()
 }
 
 /// Parses `<old-oid> <new-oid> <refname>`, if `line` is one.
@@ -299,11 +383,102 @@ mod tests {
             pkt(&command(Z, A, "HEAD")),
             pkt(&command(Z, A, "refs/heads/a/../../x")),
             pkt(&command(Z, A, "refs/heads/a b")),
-            pkt("push-cert\0caps\n"),
         ];
         for data in bad {
             assert!(
                 super::Inspector::default().feed(&data, &r).is_err(),
+                "{}",
+                String::from_utf8_lossy(&data)
+            );
+        }
+    }
+
+    /// A signed push's command list: a certificate with these command lines, then a flush.
+    fn signed(commands: &[String], signature: &str) -> Vec<u8> {
+        let mut data = pkt("push-cert\0report-status\n");
+        for line in [
+            "certificate version 0.1\n",
+            "pusher SHA256:x 1 +0000\n",
+            "pushee ssh://reflector/x\n",
+            "nonce 1-ab\n",
+            "\n",
+        ] {
+            data.extend(pkt(line));
+        }
+        for command in commands {
+            data.extend(pkt(&format!("{command}\n")));
+        }
+        for line in signature.lines() {
+            data.extend(pkt(&format!("{line}\n")));
+        }
+        data.extend(pkt("push-cert-end\n"));
+        data.extend(b"0000");
+        data
+    }
+
+    /// An SSH signature, as `git push --signed` sends it.
+    const SIGNATURE: &str = "-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----";
+
+    #[test]
+    fn signed_pushes() {
+        let r = rules(Some(&["refs/heads/agent/*"]), false);
+        let allowed = command(Z, A, "refs/heads/agent/x");
+        let data = signed(std::slice::from_ref(&allowed), SIGNATURE);
+        let mut inspector = super::Inspector::default();
+        // Held back until the flush, then let through unchanged.
+        assert_eq!(inspector.feed(&data[..data.len() - 4], &r), Ok(Vec::new()));
+        assert_eq!(
+            inspector.feed(b"0000PACK", &r),
+            Ok([data, b"PACK".to_vec()].concat())
+        );
+        assert_eq!(inspector.refs(), ["refs/heads/agent/x"]);
+
+        let refused = command(Z, A, "refs/heads/main");
+        let data = signed(&[allowed.clone(), refused.clone()], SIGNATURE);
+        assert!(matches!(
+            super::Inspector::default().feed(&data, &r),
+            Err(super::InspectError::Refused(_))
+        ));
+    }
+
+    #[test]
+    fn signed_push_commands_end_at_the_last_signature() {
+        // git reads commands up to the last line that starts a signature, so to git a fake one
+        // earlier is a malformed command, not the end of the commands. Read that way, it is
+        // refused; read up to the first signature line, the command after it would get through.
+        let r = rules(Some(&["refs/heads/agent/*"]), false);
+        let hidden = format!(
+            "-----BEGIN SSH SIGNATURE-----\n{}\n{SIGNATURE}",
+            command(Z, A, "refs/heads/main")
+        );
+        let data = signed(&[command(Z, A, "refs/heads/agent/x")], &hidden);
+        assert!(matches!(
+            super::Inspector::default().feed(&data, &r),
+            Err(super::InspectError::Command)
+        ));
+    }
+
+    #[test]
+    fn bad_certificates() {
+        let r = rules(None, true);
+        let cmd = command(Z, A, "refs/heads/x");
+        let unfinished = [pkt("push-cert\n"), pkt("nonce 1\n"), b"0000".to_vec()].concat();
+        let no_blank_line = [
+            pkt("push-cert\n"),
+            pkt("nonce 1\n"),
+            pkt(&cmd),
+            pkt("push-cert-end\n"),
+            b"0000".to_vec(),
+        ]
+        .concat();
+        let after_unsigned = [pkt(&cmd), signed(std::slice::from_ref(&cmd), SIGNATURE)].concat();
+        let mut then_unsigned = signed(std::slice::from_ref(&cmd), SIGNATURE);
+        then_unsigned.truncate(then_unsigned.len() - 4);
+        then_unsigned.extend(pkt(&cmd));
+        for data in [unfinished, no_blank_line, after_unsigned, then_unsigned] {
+            assert_eq!(
+                super::Inspector::default().feed(&data, &r),
+                Err(super::InspectError::Certificate),
                 "{}",
                 String::from_utf8_lossy(&data)
             );
