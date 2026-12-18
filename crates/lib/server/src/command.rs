@@ -30,7 +30,49 @@ pub struct Command {
     pub service: GitService,
 
     /// The repository path, unquoted.
-    pub path: String,
+    pub path: RequestPath,
+}
+
+/// A repository path as a client asks for it: not empty, and without quotes, backslashes,
+/// spaces or control characters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestPath(String);
+
+impl RequestPath {
+    /// Checks `s` and wraps it, or returns `None` if it isn't a valid path.
+    fn parse(s: &str) -> Option<Self> {
+        let valid = !s.is_empty()
+            && !s.contains(|c: char| c.is_control() || matches!(c, '\'' | '"' | '\\' | ' '));
+        valid.then(|| Self(s.to_owned()))
+    }
+
+    /// The path.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A `GIT_PROTOCOL` value a client may pass on: at most 64 characters, of letters, digits and
+/// `=:.,_-`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitProtocol(String);
+
+impl GitProtocol {
+    /// The longest value allowed.
+    const MAX_LEN: usize = 64;
+
+    /// Checks `s` and wraps it, or returns `None` if it isn't allowed.
+    pub fn parse(s: &str) -> Option<Self> {
+        let valid = s.len() <= Self::MAX_LEN
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "=:.,_-".contains(c));
+        valid.then(|| Self(s.to_owned()))
+    }
+
+    /// The value.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// Why a command isn't allowed.
@@ -67,15 +109,8 @@ impl std::str::FromStr for Command {
             .strip_prefix('\'')
             .and_then(|a| a.strip_suffix('\''))
             .unwrap_or(arg);
-        if path.is_empty()
-            || path.contains(|c: char| c.is_control() || matches!(c, '\'' | '"' | '\\' | ' '))
-        {
-            return Err(CommandError::Path);
-        }
-        Ok(Self {
-            service,
-            path: path.to_owned(),
-        })
+        let path = RequestPath::parse(path).ok_or(CommandError::Path)?;
+        Ok(Self { service, path })
     }
 }
 
@@ -92,13 +127,13 @@ mod tests {
             parse("git-upload-pack '/github/a/b.git'"),
             Ok(super::Command {
                 service: super::GitService::UploadPack,
-                path: "/github/a/b.git".to_owned(),
+                path: super::RequestPath("/github/a/b.git".to_owned()),
             })
         );
         let push = parse("git receive-pack 'x/y'").unwrap();
         assert_eq!(push.service, super::GitService::ReceivePack);
         assert!(push.service.writes());
-        assert_eq!(parse("git-upload-pack x/y").unwrap().path, "x/y");
+        assert_eq!(parse("git-upload-pack x/y").unwrap().path.as_str(), "x/y");
         assert_eq!(
             parse("git-upload-archive '/a'").unwrap().service,
             super::GitService::UploadArchive
@@ -124,5 +159,13 @@ mod tests {
         ] {
             assert_eq!(parse(path), Err(super::CommandError::Path), "{path}");
         }
+    }
+
+    #[test]
+    fn git_protocol() {
+        assert!(super::GitProtocol::parse("version=2").is_some());
+        assert!(super::GitProtocol::parse("version=2:object-format=sha256").is_some());
+        assert!(super::GitProtocol::parse("a b").is_none());
+        assert!(super::GitProtocol::parse(&"x".repeat(65)).is_none());
     }
 }

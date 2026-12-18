@@ -6,8 +6,7 @@ const QUEUE_LEN: usize = 4096;
 /// An audit log that hands entries to a writer task, which appends them to the file at the
 /// path `path` holds when each is appended. While it holds none, entries are dropped.
 ///
-/// The writer keeps the file open and writes what has queued up in one go, flushing once per
-/// batch. It notices when the file has been rotated away and opens a new one.
+/// It follows log rotation: once the file is renamed away, entries go to a new file at the path.
 #[derive(Debug, Clone)]
 pub struct Appender {
     /// The log file's path, which can change while the reflector runs.

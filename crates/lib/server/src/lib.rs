@@ -7,16 +7,13 @@ mod slots;
 
 use self::slots::{IdentitySlot, IdentitySlots};
 
-pub use self::command::{Command, CommandError, GitService};
+pub use self::command::{Command, CommandError, GitProtocol, GitService, RequestPath};
 
 /// How long a client gets between a failed login attempt and the next.
 const AUTH_REJECTION_TIME: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// How long a client connection may stay idle before it is dropped.
 const INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
-
-/// The longest `GIT_PROTOCOL` value passed on upstream.
-const MAX_GIT_PROTOCOL_LEN: usize = 64;
 
 /// How long to wait before accepting again after `accept` fails, such as when the process is
 /// out of file descriptors.
@@ -38,8 +35,7 @@ pub struct Setup {
 /// How the server is told to stop.
 ///
 /// Cancelling `drain` stops it gracefully: no new connections and no new commands, while
-/// transfers in progress finish. Cancelling `abort` cuts those transfers off too. Either way
-/// [`run`] returns once every connection is gone.
+/// transfers in progress finish. Cancelling `abort` cuts those transfers off too.
 #[derive(Debug, Clone, Default)]
 pub struct ShutdownTokens {
     /// Cancelled to stop taking work and let what is running finish.
@@ -233,7 +229,7 @@ struct Connection<L> {
     channels: std::collections::HashMap<russh::ChannelId, russh::Channel<russh::server::Msg>>,
 
     /// The `GIT_PROTOCOL` each channel asked for.
-    git_protocol: std::collections::HashMap<russh::ChannelId, String>,
+    git_protocol: std::collections::HashMap<russh::ChannelId, GitProtocol>,
 
     /// How the server is told to stop.
     shutdown: ShutdownTokens,
@@ -358,16 +354,12 @@ impl<L: git_reflector_audit::Log> russh::server::Handler for Connection<L> {
         value: &str,
         session: &mut russh::server::Session,
     ) -> Result<(), Self::Error> {
-        let allowed = name == "GIT_PROTOCOL"
-            && value.len() <= MAX_GIT_PROTOCOL_LEN
-            && value
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "=:.,_-".contains(c));
-        if allowed {
-            self.git_protocol.insert(channel, value.to_owned());
-            session.channel_success(channel)
-        } else {
-            session.channel_failure(channel)
+        match GitProtocol::parse(value).filter(|_| name == "GIT_PROTOCOL") {
+            Some(protocol) => {
+                self.git_protocol.insert(channel, protocol);
+                session.channel_success(channel)
+            }
+            None => session.channel_failure(channel),
         }
     }
 

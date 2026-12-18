@@ -68,8 +68,7 @@ pub struct AppliedRule {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "decision", rename_all = "lowercase")]
 pub enum Outcome {
-    /// Not decided yet. An entry recorded like this is for a request the reflector didn't
-    /// finish handling.
+    /// Not decided yet.
     Pending,
 
     /// The policy allowed it, and it went upstream.

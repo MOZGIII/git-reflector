@@ -18,7 +18,7 @@ pub struct Request<L> {
     pub command: String,
 
     /// The `GIT_PROTOCOL` the client asked for.
-    pub git_protocol: Option<String>,
+    pub git_protocol: Option<crate::GitProtocol>,
 
     /// How the server is told to stop.
     pub shutdown: crate::ShutdownTokens,
@@ -62,7 +62,7 @@ pub async fn handle<L: git_reflector_audit::Log>(request: Request<L>) {
     } = request;
     if shutdown.is_stopping() {
         let reason = "the reflector is shutting down".to_owned();
-        refuse(&mut entry, reason.clone());
+        mark_denied(&mut entry, reason.clone());
         record(&audit, entry).await;
         crate::refuse(&client, reason).await;
         return;
@@ -81,7 +81,7 @@ pub async fn handle<L: git_reflector_audit::Log>(request: Request<L>) {
             .await;
         }
         Err(refusal) => {
-            refuse(&mut entry, refusal.to_string());
+            mark_denied(&mut entry, refusal.to_string());
             record(&audit, entry).await;
             crate::refuse(&client, format!("access denied: {refusal}")).await;
         }
@@ -89,7 +89,7 @@ pub async fn handle<L: git_reflector_audit::Log>(request: Request<L>) {
 }
 
 /// Marks `entry` as refused for `reason`.
-fn refuse(entry: &mut git_reflector_audit::Entry, reason: String) {
+fn mark_denied(entry: &mut git_reflector_audit::Entry, reason: String) {
     entry.outcome = git_reflector_audit::Outcome::Deny { reason };
     entry.exit_status = Some(1);
 }
@@ -124,7 +124,7 @@ fn decide(
 ) -> Result<Plan, RefusalError> {
     let command: crate::Command = command.parse()?;
     entry.service = Some(command.service.to_string());
-    let repo = config.policy.resolve(&command.path)?;
+    let repo = config.policy.resolve(command.path.as_str())?;
     entry.url = Some(repo.to_string());
     let (index, credential, push) = if command.service.writes() {
         let grant = config.policy.authorize_write(identity, &repo)?;
@@ -161,7 +161,7 @@ async fn relay<L: git_reflector_audit::Log>(
     audit: &L,
     mut entry: git_reflector_audit::Entry,
     plan: Plan,
-    git_protocol: Option<String>,
+    git_protocol: Option<crate::GitProtocol>,
     abort: &tokio_util::sync::CancellationToken,
 ) {
     let target = git_reflector_upstream::Target {
@@ -175,7 +175,7 @@ async fn relay<L: git_reflector_audit::Log>(
     let connected = tokio::select! {
         connected = connecting => connected,
         () = abort.cancelled() => {
-            fail(&mut entry, ABORTED.to_owned());
+            mark_failed(&mut entry, ABORTED.to_owned());
             record(audit, entry).await;
             crate::refuse(&client, ABORTED.to_owned()).await;
             return;
@@ -185,17 +185,23 @@ async fn relay<L: git_reflector_audit::Log>(
         Ok(upstream) => upstream,
         Err(error) => {
             tracing::warn!("upstream {}: {error}", plan.repo);
-            fail(&mut entry, error.to_string());
+            mark_failed(&mut entry, error.to_string());
             record(audit, entry).await;
             crate::refuse(&client, format!("upstream error: {error}")).await;
             return;
         }
     };
     let command = format!("{} '{}'", plan.service, plan.repo.upstream_path());
-    let channel = match upstream.exec(&command, git_protocol.as_deref()).await {
+    let channel = match upstream
+        .exec(
+            &command,
+            git_protocol.as_ref().map(crate::GitProtocol::as_str),
+        )
+        .await
+    {
         Ok(channel) => channel,
         Err(error) => {
-            fail(&mut entry, format!("running {command}: {error}"));
+            mark_failed(&mut entry, format!("running {command}: {error}"));
             record(audit, entry).await;
             crate::refuse(&client, "the upstream refused the request".to_owned()).await;
             upstream.disconnect().await;
@@ -285,7 +291,7 @@ async fn relay<L: git_reflector_audit::Log>(
                 let _ = up_tx.close().await;
                 let message = format!("git-reflector: {ABORTED}\n");
                 let _ = client_tx.extended_data_bytes(1, message.into_bytes()).await;
-                fail(&mut entry, ABORTED.to_owned());
+                mark_failed(&mut entry, ABORTED.to_owned());
                 break Some(1);
             }
             result = &mut up, if !up_done => {
@@ -295,7 +301,7 @@ async fn relay<L: git_reflector_audit::Log>(
                     let _ = up_tx.close().await;
                     let message = format!("git-reflector: access denied: {error}\n");
                     let _ = client_tx.extended_data_bytes(1, message.into_bytes()).await;
-                    refuse(&mut entry, error.to_string());
+                    mark_denied(&mut entry, error.to_string());
                     break Some(1);
                 }
             }
@@ -327,7 +333,7 @@ async fn relay<L: git_reflector_audit::Log>(
 }
 
 /// Marks `entry` as failed for `reason`.
-fn fail(entry: &mut git_reflector_audit::Entry, reason: String) {
+fn mark_failed(entry: &mut git_reflector_audit::Entry, reason: String) {
     entry.outcome = git_reflector_audit::Outcome::Error { reason };
     entry.exit_status = Some(1);
 }
