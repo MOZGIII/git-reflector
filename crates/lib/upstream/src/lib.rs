@@ -2,9 +2,11 @@
 
 mod agent;
 mod host_key;
+mod known_hosts;
 
 pub use self::agent::{AgentClient, AgentConnectError, AgentKeysError, AgentListError, agent_keys};
 pub use self::host_key::HostKeyError;
+pub use self::known_hosts::{KeyStanding, KnownHosts, SkippedLine};
 
 use self::host_key::HostKeyCheck;
 
@@ -24,8 +26,8 @@ pub struct Target<'a> {
     /// and `known_hosts` isn't consulted.
     pub pinned_keys: Option<&'a mitsein::slice1::Slice1<ssh_key::public::KeyData>>,
 
-    /// A `known_hosts` file for hosts without pinned keys.
-    pub known_hosts: Option<&'a std::path::Path>,
+    /// The `known_hosts` entries for hosts without pinned keys.
+    pub known_hosts: Option<&'a std::sync::Arc<KnownHosts>>,
 
     /// The SSH agent, if not the platform's default.
     pub agent: Option<&'a git_reflector_config::AgentLocation>,
@@ -85,19 +87,10 @@ fn describe_failures(failures: &[LoginError]) -> String {
 /// Why logging in to an upstream host failed.
 #[derive(Debug, thiserror::Error)]
 pub enum LoginError {
-    /// The key file couldn't be read or decrypted.
-    #[error("loading key file {}: {error}", path.display())]
-    KeyFile {
-        /// The key file.
-        path: std::path::PathBuf,
-
-        /// What failed.
-        error: Box<russh::keys::Error>,
-    },
-
-    /// The passphrase variable couldn't be read.
-    #[error(transparent)]
-    Passphrase(#[from] envfury::Error<envfury::ValueError<std::convert::Infallible>>),
+    /// The key file isn't among those loaded with the configuration, as when it couldn't be
+    /// read or decrypted then.
+    #[error("key file {} isn't loaded", .0.display())]
+    KeyFileNotLoaded(std::path::PathBuf),
 
     /// The SSH agent couldn't be reached.
     #[error(transparent)]
@@ -130,14 +123,19 @@ pub enum LoginError {
     Session(Box<russh::Error>),
 }
 
+/// Private keys read in advance from key files, by the path they were read from.
+pub type KeyFiles =
+    std::collections::HashMap<std::path::PathBuf, std::sync::Arc<russh::keys::PrivateKey>>;
+
 /// Connects to the host `target` names, checks its host key, and logs in with the first of
-/// `credentials` that works.
+/// `credentials` that works, taking the keys of key-file credentials from `key_files`.
 ///
 /// Every credential is tried on the same connection, so a host that limits login attempts
 /// counts them all: GitHub, for one, gives up after about six keys.
 pub async fn connect(
     target: Target<'_>,
     credentials: &mitsein::slice1::Slice1<git_reflector_config::Credential>,
+    key_files: &KeyFiles,
 ) -> Result<Connection, ConnectError> {
     let address = target.address;
     let host = address.host.connect_name();
@@ -165,7 +163,7 @@ pub async fn connect(
     };
 
     let (first, rest) = credentials.split_first();
-    let mut failures = match login(&mut handle, target, first).await {
+    let mut failures = match login(&mut handle, target, first, key_files).await {
         Ok(()) => {
             return Ok(Connection {
                 handle,
@@ -179,7 +177,7 @@ pub async fn connect(
         if matches!(failures.last(), LoginError::Session(_)) {
             break;
         }
-        match login(&mut handle, target, credential).await {
+        match login(&mut handle, target, credential, key_files).await {
             Ok(()) => {
                 return Ok(Connection {
                     handle,
@@ -197,6 +195,7 @@ async fn login(
     handle: &mut russh::client::Handle<HostKeyCheck>,
     target: Target<'_>,
     credential: &git_reflector_config::Credential,
+    key_files: &KeyFiles,
 ) -> Result<(), LoginError> {
     let session = |error| LoginError::Session(Box::new(error));
     let address = target.address;
@@ -208,17 +207,10 @@ async fn login(
         .flatten();
     match credential {
         git_reflector_config::Credential::KeyFile(key_file) => {
-            let passphrase = match &key_file.passphrase_env {
-                Some(name) => envfury::maybe::<String>(name.as_str().to_owned())?,
-                None => None,
-            };
-            let key = russh::keys::load_secret_key(&key_file.path, passphrase.as_deref()).map_err(
-                |error| LoginError::KeyFile {
-                    path: key_file.path.clone(),
-                    error: Box::new(error),
-                },
-            )?;
-            let key = russh::keys::PrivateKeyWithHashAlg::new(std::sync::Arc::new(key), hash);
+            let key = key_files
+                .get(&key_file.path)
+                .ok_or_else(|| LoginError::KeyFileNotLoaded(key_file.path.clone()))?;
+            let key = russh::keys::PrivateKeyWithHashAlg::new(std::sync::Arc::clone(key), hash);
             let result = handle
                 .authenticate_publickey(user, key)
                 .await

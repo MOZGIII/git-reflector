@@ -797,6 +797,7 @@ dependencies = [
  "dirs",
  "envfury",
  "git-reflector-audit-file",
+ "git-reflector-config",
  "git-reflector-config-loader",
  "git-reflector-policy",
  "git-reflector-repo",
@@ -804,6 +805,7 @@ dependencies = [
  "git-reflector-upstream",
  "mitsein",
  "rand",
+ "russh",
  "ssh-key",
  "strum",
  "thiserror",
@@ -889,7 +891,6 @@ version = "0.1.0"
 dependencies = [
  "git-reflector-audit",
  "git-reflector-config",
- "git-reflector-config-loader",
  "git-reflector-policy",
  "git-reflector-push",
  "git-reflector-repo",
@@ -907,11 +908,14 @@ dependencies = [
 name = "git-reflector-upstream"
 version = "0.1.0"
 dependencies = [
+ "base64ct",
  "envfury",
  "git-reflector-config",
  "git-reflector-repo",
+ "hmac",
  "mitsein",
  "russh",
+ "sha1",
  "ssh-key",
  "thiserror",
  "tokio",

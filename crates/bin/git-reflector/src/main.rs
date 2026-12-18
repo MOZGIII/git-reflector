@@ -2,7 +2,9 @@
 //! policy-controlled access to upstream repositories, using credentials only the host holds.
 
 mod client;
+mod reload;
 mod service;
+mod setup;
 
 use self::service::Service;
 
@@ -162,9 +164,9 @@ enum CliError {
     #[error(transparent)]
     Init(#[from] InitError),
 
-    /// `validate` found the configuration invalid.
+    /// `validate` found the configuration, or a file it names, invalid.
     #[error(transparent)]
-    Validate(#[from] git_reflector_config_loader::LoadError),
+    Validate(#[from] setup::LoadError),
 
     /// `check` failed.
     #[error(transparent)]
@@ -248,9 +250,9 @@ enum HostKeyFileError {
 /// Why `serve` failed.
 #[derive(Debug, thiserror::Error)]
 enum ServeError {
-    /// The configuration couldn't be loaded.
+    /// The configuration, or a file it names, couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] git_reflector_config_loader::LoadError),
+    Setup(#[from] setup::LoadError),
 
     /// The host key couldn't be loaded or generated.
     #[error(transparent)]
@@ -582,22 +584,31 @@ fn serve(
     config_path: std::path::PathBuf,
     listen: Option<std::net::SocketAddr>,
 ) -> Result<std::process::ExitCode, ServeError> {
-    let config = git_reflector_config_loader::load(&config_path)?;
-    for warning in git_reflector_config_loader::warnings(&config) {
+    let (setup, warnings) = setup::load(&config_path)?;
+    for warning in warnings {
         tracing::warn!("{warning}");
     }
-    let keys = load_or_create_host_keys(&config.host_keys)?;
-    let listen = listen.unwrap_or(config.listen);
-    let limits = config.limits;
+    let keys = load_or_create_host_keys(&setup.config.host_keys)?;
+    let listen = listen.unwrap_or(setup.config.listen);
+    let limits = setup.config.limits;
     let runtime = tokio::runtime::Runtime::new().map_err(ServeError::Runtime)?;
     runtime.block_on(async {
         let shutdown = git_reflector_server::ShutdownTokens::default();
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
-        let (_audit_path, audit_path_receiver) = tokio::sync::watch::channel(config.audit_log);
+        let (audit_path, audit_path_receiver) =
+            tokio::sync::watch::channel(setup.config.audit_log.clone());
         let (audit, audit_writer) = git_reflector_audit_file::Appender::start(audit_path_receiver);
+        let (setup, setup_receiver) = tokio::sync::watch::channel(std::sync::Arc::new(setup));
+        let targets = std::sync::Arc::new(reload::Targets {
+            config_path,
+            setup,
+            audit_path,
+        });
+        let reloads = tokio::spawn(reload::on_hangup(targets));
         let result =
-            git_reflector_server::run(config_path, keys, listen, limits, audit, shutdown).await;
+            git_reflector_server::run(setup_receiver, keys, listen, limits, audit, shutdown).await;
         signals.abort();
+        reloads.abort();
         // The writer stops once the server has let go of every copy of `audit`, with every entry
         // written.
         if let Err(error) = audit_writer.await {
@@ -697,10 +708,9 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
 }
 
 /// The `validate` command.
-fn validate(
-    config_path: &std::path::Path,
-) -> Result<std::process::ExitCode, git_reflector_config_loader::LoadError> {
-    let config = git_reflector_config_loader::load(config_path)?;
+fn validate(config_path: &std::path::Path) -> Result<std::process::ExitCode, setup::LoadError> {
+    let (setup, warnings) = setup::load(config_path)?;
+    let config = &setup.config;
     println!(
         "ok: {} identities, {} upstream credentials, {} hosts, {} rewrites, {} repository rules",
         config.identities.len(),
@@ -709,7 +719,7 @@ fn validate(
         config.policy.rewrites.len(),
         config.policy.access.len(),
     );
-    for warning in git_reflector_config_loader::warnings(&config) {
+    for warning in warnings {
         println!("warning: {warning}");
     }
     Ok(std::process::ExitCode::SUCCESS)

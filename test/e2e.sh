@@ -122,8 +122,14 @@ allow = "ro"
 upstream_credential = "host-agent"
 EOF
 "$BIN" -c "$W/reflector/config.toml" validate
-env -u SSH_AUTH_SOCK "$BIN" -c "$W/reflector/config.toml" serve > "$W/reflector.log" 2>&1 & PIDS+=("$!")
+env -u SSH_AUTH_SOCK "$BIN" -c "$W/reflector/config.toml" serve > "$W/reflector.log" 2>&1 &
+REFLECTOR=$!; PIDS+=("$REFLECTOR")
 for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/2222) 2>/dev/null && break; sleep 0.1; done
+# How many times the reflector has logged the outcome of a reload.
+reloads() { grep -c 'reloaded the configuration\|keeping the one in use' "$W/reflector.log" || true; }
+# Has the reflector load its configuration again, and waits until it has.
+reload() { local before; before=$(reloads); kill -HUP "$REFLECTOR"
+  for _ in $(seq 50); do [ "$(reloads)" -gt "$before" ] && return; sleep 0.1; done; echo "  (the reload wasn't logged)"; }
 "$BIN" -c "$W/reflector/config.toml" host-key "[127.0.0.1]:2222" > "$W/client_known_hosts"
 
 # ---------------------------------------------------------------- the client side: stock git + ssh
@@ -147,17 +153,19 @@ expect_deny "path without a rewrite is refused"       "not a known repository pa
 expect_deny "unknown key is refused by SSH"           "Permission denied"          client rogue ls-remote $GW/up/myorg/backend
 expect_deny "wrong agent key is rejected upstream"    "rejected the SSH agent key" client bob ls-remote $GW/up/otherorg/secret
 echo "[127.0.0.1]:2201 $(cut -d' ' -f1,2 "$W/alice.pub")" > "$W/reflector/known_hosts"   # wrong key for the upstream
+reload
 expect_deny "untrusted upstream host key is refused"  "host key"                   client alice ls-remote $GW/backend
 echo "[127.0.0.1]:2201 $(cut -d' ' -f1,2 "$W/up_hostkey.pub")" > "$W/reflector/known_hosts"
+reload
 cp "$W/reflector/config.toml" "$W/reflector/config.toml.orig"
 # A key pinned under [hosts] decides on its own: known_hosts no longer counts for the host.
 pin() { cp "$W/reflector/config.toml.orig" "$W/reflector/config.toml"
-  printf '\n[hosts."127.0.0.1"]\nkeys = ["%s"]\n' "$(cut -d' ' -f1,2 "$1")" >> "$W/reflector/config.toml"; }
+  printf '\n[hosts."127.0.0.1"]\nkeys = ["%s"]\n' "$(cut -d' ' -f1,2 "$1")" >> "$W/reflector/config.toml"; reload; }
 pin "$W/up_hostkey.pub"
 expect_ok   "a pinned upstream host key is trusted"            client alice ls-remote $GW/backend
 pin "$W/alice.pub"
 expect_deny "a host key other than the pinned one is refused" "not one pinned"     client alice ls-remote $GW/backend
-cp "$W/reflector/config.toml.orig" "$W/reflector/config.toml"
+cp "$W/reflector/config.toml.orig" "$W/reflector/config.toml"; reload
 
 echo "== client git config"
 "$BIN" -c "$W/reflector/config.toml" client-git-config > "$W/client.sh"
@@ -190,8 +198,13 @@ expect_deny "no port forwarding"         "prohibited\|failed"           ssh -i "
 expect_deny "no sftp"                    "subsystem request failed\|Connection closed" bash -c "echo ls | sftp -b - -i $W/alice -o IdentitiesOnly=yes -o UserKnownHostsFile=$W/client_known_hosts -o BatchMode=yes -P 2222 git@127.0.0.1"
 
 echo "== config reload"
-sed -i 's/^bob = .*/bob = []/' "$W/reflector/config.toml"
-expect_deny "removed key stops working without restart" "Permission denied" client bob ls-remote $GW/up/myorg/docs
+cp "$W/reflector/config.toml" "$W/reflector/config.toml.good"
+echo "this is not toml" >> "$W/reflector/config.toml"; reload
+if grep -q 'keeping the one in use' "$W/reflector.log"; then ok "a broken configuration is reported"; else bad "a broken configuration wasn't reported"; fi
+expect_ok   "the configuration in use stays after a failed reload" client bob ls-remote $GW/up/myorg/docs
+cp "$W/reflector/config.toml.good" "$W/reflector/config.toml"
+sed -i 's/^bob = .*/bob = []/' "$W/reflector/config.toml"; reload
+expect_deny "a removed key stops working after a reload" "Permission denied" client bob ls-remote $GW/up/myorg/docs
 
 echo "== shutdown"
 # A second reflector, so the first one's audit log stays as the checks below expect.

@@ -10,7 +10,7 @@
 #   3. identity + upstream repository -> allowed? with which credential?   [[repositories]]
 #   4. connect upstream with that credential                               [upstream_credentials]
 #
-# The config is read again for every new connection, so edits apply without a restart.
+# SIGHUP makes the reflector load this file again; listen, host_keys and limits take a restart.
 # Relative paths are relative to this file.
 
 listen = "127.0.0.1:2222"

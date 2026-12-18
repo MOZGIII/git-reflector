@@ -30,14 +30,27 @@ pub enum HostKeyError {
         fingerprint: ssh_key::Fingerprint,
     },
 
-    /// `known_hosts` couldn't be read, or lists another key for the host.
-    #[error("{target}: checking the host key against known_hosts: {error}")]
-    KnownHosts {
+    /// `known_hosts` lists another key of the same type for the host.
+    #[error(
+        "{target} presented host key {fingerprint}, but known_hosts lists another key of that \
+         type for it: the host key has changed"
+    )]
+    Changed {
         /// `host:port`.
         target: String,
 
-        /// What failed.
-        error: Box<russh::keys::Error>,
+        /// The key's SHA-256 fingerprint.
+        fingerprint: ssh_key::Fingerprint,
+    },
+
+    /// `known_hosts` marks the key `@revoked`.
+    #[error("{target} presented host key {fingerprint}, which known_hosts marks revoked")]
+    Revoked {
+        /// `host:port`.
+        target: String,
+
+        /// The key's SHA-256 fingerprint.
+        fingerprint: ssh_key::Fingerprint,
     },
 }
 
@@ -71,8 +84,8 @@ pub struct HostKeyCheck {
     /// The keys pinned for the host, if any are.
     pinned: Option<mitsein::vec1::Vec1<ssh_key::public::KeyData>>,
 
-    /// The `known_hosts` file, if any.
-    known_hosts: Option<std::path::PathBuf>,
+    /// The `known_hosts` entries, if any.
+    known_hosts: Option<std::sync::Arc<crate::KnownHosts>>,
 
     /// Where to record why a key was turned down.
     rejection: std::sync::Arc<RejectionSlot>,
@@ -86,7 +99,7 @@ impl HostKeyCheck {
             host: target.address.host.connect_name().to_owned(),
             port: target.address.port.get(),
             pinned: target.pinned_keys.map(mitsein::slice1::Slice1::to_vec1),
-            known_hosts: target.known_hosts.map(std::path::Path::to_owned),
+            known_hosts: target.known_hosts.cloned(),
             rejection: std::sync::Arc::clone(&rejection),
         };
         (check, rejection)
@@ -118,15 +131,19 @@ impl HostKeyCheck {
                 fingerprint,
             });
         };
-        match russh::keys::check_known_hosts_path(&self.host, self.port, key, known_hosts) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(HostKeyError::Unknown {
+        match known_hosts.standing(&self.host, self.port, key) {
+            crate::KeyStanding::Known => Ok(()),
+            crate::KeyStanding::Unknown => Err(HostKeyError::Unknown {
                 target,
                 fingerprint,
             }),
-            Err(error) => Err(HostKeyError::KnownHosts {
+            crate::KeyStanding::Changed => Err(HostKeyError::Changed {
                 target,
-                error: Box::new(error),
+                fingerprint,
+            }),
+            crate::KeyStanding::Revoked => Err(HostKeyError::Revoked {
+                target,
+                fingerprint,
             }),
         }
     }
@@ -168,15 +185,17 @@ mod tests {
     fn check(
         url: &str,
         pinned: &[&str],
-        known_hosts: Option<&std::path::Path>,
+        known_hosts: Option<&str>,
         presented: &str,
     ) -> Result<(), super::HostKeyError> {
         let url: git_reflector_repo::Url = url.parse().unwrap();
         let pinned: Vec<_> = pinned.iter().map(|k| key(k).key_data().clone()).collect();
+        let known_hosts =
+            known_hosts.map(|text| std::sync::Arc::new(crate::KnownHosts::parse(text).0));
         let target = crate::Target {
             address: &url.address,
             pinned_keys: mitsein::slice1::Slice1::try_from_slice(&pinned).ok(),
-            known_hosts,
+            known_hosts: known_hosts.as_ref(),
             agent: None,
         };
         let (check, _) = super::HostKeyCheck::new(&target);
@@ -184,18 +203,6 @@ mod tests {
             key: key(presented),
             hash_alg: None,
         })
-    }
-
-    /// A `known_hosts` file with `text`, in a directory of its own.
-    fn known_hosts(name: &str, text: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "git-reflector-known-hosts-{}-{name}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("known_hosts");
-        std::fs::write(&path, text).unwrap();
-        path
     }
 
     #[test]
@@ -206,7 +213,7 @@ mod tests {
             Err(super::HostKeyError::NotPinned { .. })
         ));
         // A host with pinned keys ignores known_hosts, even one that lists the presented key.
-        let file = known_hosts("pinned", &format!("github.com {OTHER}\n"));
+        let file = format!("github.com {OTHER}\n");
         assert!(check("git@github.com:a/b", &[KEY], Some(&file), OTHER).is_err());
     }
 
@@ -216,17 +223,14 @@ mod tests {
             check("git@git.example:a", &[], None, KEY),
             Err(super::HostKeyError::Unknown { .. })
         ));
-        let file = known_hosts(
-            "rest",
-            &format!("git.example {KEY}\n[git.example]:2222 {OTHER}\n"),
-        );
+        let file = format!("git.example {KEY}\n[git.example]:2222 {OTHER}\n");
         assert!(check("git@git.example:a", &[], Some(&file), KEY).is_ok());
         assert!(check("ssh://git@git.example:2222/a", &[], Some(&file), OTHER).is_ok());
         assert!(check("git@elsewhere.example:a", &[], Some(&file), KEY).is_err());
         // Another key for a listed host is a changed key, not an unknown one.
         assert!(matches!(
             check("git@git.example:a", &[], Some(&file), OTHER),
-            Err(super::HostKeyError::KnownHosts { .. })
+            Err(super::HostKeyError::Changed { .. })
         ));
     }
 }

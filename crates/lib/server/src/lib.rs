@@ -22,6 +22,19 @@ const MAX_GIT_PROTOCOL_LEN: usize = 64;
 /// out of file descriptors.
 const ACCEPT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// What the server works from: the configuration, and the files it names, read in advance.
+#[derive(Debug)]
+pub struct Setup {
+    /// The configuration.
+    pub config: git_reflector_config::Config,
+
+    /// The keys of the configuration's key-file credentials.
+    pub key_files: git_reflector_upstream::KeyFiles,
+
+    /// The entries of the configuration's `known_hosts` file, if it names one.
+    pub known_hosts: Option<std::sync::Arc<git_reflector_upstream::KnownHosts>>,
+}
+
 /// How the server is told to stop.
 ///
 /// Cancelling `drain` stops it gracefully: no new connections and no new commands, while
@@ -54,10 +67,10 @@ impl ShutdownTokens {
 /// Serves clients on `listen` until `shutdown` says to stop, then waits for every connection
 /// to end. Each request goes in `audit`.
 ///
-/// The configuration at `config_path` is read again for each connection, so edits apply to new
-/// connections without a restart.
+/// Each connection works from the setup `setup` holds when it is accepted, so a new setup
+/// applies to the connections after it.
 pub async fn run<L: git_reflector_audit::Log>(
-    config_path: std::path::PathBuf,
+    setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
     host_keys: mitsein::vec1::Vec1<russh::keys::PrivateKey>,
     listen: std::net::SocketAddr,
     limits: git_reflector_config::Limits,
@@ -100,9 +113,8 @@ pub async fn run<L: git_reflector_audit::Log>(
         };
         let (logged_in, login) = tokio::sync::oneshot::channel();
         let connection = Connection {
-            config_path: config_path.clone(),
+            setup: std::sync::Arc::clone(&setup.borrow()),
             peer,
-            config: None,
             channels: std::collections::HashMap::new(),
             git_protocol: std::collections::HashMap::new(),
             shutdown: shutdown.clone(),
@@ -211,14 +223,11 @@ async fn serve<L: git_reflector_audit::Log>(
 
 /// One client connection.
 struct Connection<L> {
-    /// The configuration file.
-    config_path: std::path::PathBuf,
+    /// What the connection works from.
+    setup: std::sync::Arc<Setup>,
 
     /// The client's address.
     peer: std::net::SocketAddr,
-
-    /// The configuration as read for this connection's first login attempt.
-    config: Option<std::sync::Arc<git_reflector_config::Config>>,
 
     /// Session channels opened but not yet given a command.
     channels: std::collections::HashMap<russh::ChannelId, russh::Channel<russh::server::Msg>>,
@@ -255,30 +264,13 @@ enum Login {
         /// Its place in the identity's count of connections, held for as long as the connection
         /// lasts: dropping it gives the place back.
         _slot: IdentitySlot,
-
-        /// The configuration it logged in under, used for all its requests.
-        config: std::sync::Arc<git_reflector_config::Config>,
     },
 }
 
 impl<L> Connection<L> {
-    /// The configuration for this connection, read now if it hasn't been yet.
-    fn config(&mut self) -> Option<std::sync::Arc<git_reflector_config::Config>> {
-        if self.config.is_none() {
-            match git_reflector_config_loader::load(&self.config_path) {
-                Ok(config) => self.config = Some(std::sync::Arc::new(config)),
-                Err(error) => tracing::error!("refusing a connection: {error}"),
-            }
-        }
-        self.config.clone()
-    }
-
     /// The identity `key` belongs to under this connection's configuration.
-    fn identify(
-        &mut self,
-        key: &russh::keys::PublicKey,
-    ) -> Option<git_reflector_policy::IdentityName> {
-        self.config()?.policy.identify(key.key_data()).cloned()
+    fn identify(&self, key: &russh::keys::PublicKey) -> Option<git_reflector_policy::IdentityName> {
+        self.setup.config.policy.identify(key.key_data()).cloned()
     }
 }
 
@@ -319,9 +311,8 @@ impl<L: git_reflector_audit::Log> russh::server::Handler for Connection<L> {
         user: &str,
         key: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<russh::server::Auth, Self::Error> {
-        let identity = self.identify(key.public_key);
-        match (identity, self.config.clone()) {
-            (Some(identity), Some(config)) => {
+        match self.identify(key.public_key) {
+            Some(identity) => {
                 let Some(slot) = self.identity_slots.take(&identity) else {
                     tracing::info!(
                         peer = %self.peer,
@@ -334,7 +325,6 @@ impl<L: git_reflector_audit::Log> russh::server::Handler for Connection<L> {
                 let logged_in = Login::LoggedIn {
                     identity,
                     _slot: slot,
-                    config,
                 };
                 if let Login::Pending(notify) = std::mem::replace(&mut self.login, logged_in) {
                     // The session's task waits for this; if it's gone, so is the session.
@@ -342,7 +332,7 @@ impl<L: git_reflector_audit::Log> russh::server::Handler for Connection<L> {
                 }
                 Ok(russh::server::Auth::Accept)
             }
-            _ => {
+            None => {
                 let fingerprint = key.public_key.fingerprint(russh::keys::HashAlg::Sha256);
                 tracing::info!(peer = %self.peer, user, %fingerprint, "unknown key refused");
                 Ok(russh::server::Auth::reject())
@@ -435,17 +425,14 @@ impl<L: git_reflector_audit::Log> russh::server::Handler for Connection<L> {
             return session.channel_failure(channel);
         };
         session.channel_success(channel)?;
-        let Login::LoggedIn {
-            identity, config, ..
-        } = &self.login
-        else {
+        let Login::LoggedIn { identity, .. } = &self.login else {
             return Ok(());
         };
-        let (identity, config) = (identity.clone(), std::sync::Arc::clone(config));
+        let identity = identity.clone();
         let command = String::from_utf8_lossy(data).into_owned();
         let request = relay::Request {
             client,
-            config,
+            setup: std::sync::Arc::clone(&self.setup),
             entry: git_reflector_audit::Entry::new(
                 std::time::SystemTime::now(),
                 self.peer.to_string(),

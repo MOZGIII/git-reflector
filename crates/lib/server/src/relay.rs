@@ -5,8 +5,8 @@ pub struct Request<L> {
     /// The client's channel.
     pub client: russh::Channel<russh::server::Msg>,
 
-    /// The configuration of the client's connection.
-    pub config: std::sync::Arc<git_reflector_config::Config>,
+    /// What the client's connection works from.
+    pub setup: std::sync::Arc<crate::Setup>,
 
     /// The audit entry to fill in.
     pub entry: git_reflector_audit::Entry,
@@ -52,7 +52,7 @@ struct Plan {
 pub async fn handle<L: git_reflector_audit::Log>(request: Request<L>) {
     let Request {
         client,
-        config,
+        setup,
         mut entry,
         identity,
         command,
@@ -67,11 +67,11 @@ pub async fn handle<L: git_reflector_audit::Log>(request: Request<L>) {
         crate::refuse(&client, reason).await;
         return;
     }
-    match decide(&config, &identity, &command, &mut entry) {
+    match decide(&setup.config, &identity, &command, &mut entry) {
         Ok(plan) => {
             relay(
                 client,
-                &config,
+                &setup,
                 &audit,
                 entry,
                 plan,
@@ -157,7 +157,7 @@ async fn record<L: git_reflector_audit::Log>(audit: &L, entry: git_reflector_aud
 /// against its limits on the way.
 async fn relay<L: git_reflector_audit::Log>(
     client: russh::Channel<russh::server::Msg>,
-    config: &git_reflector_config::Config,
+    setup: &crate::Setup,
     audit: &L,
     mut entry: git_reflector_audit::Entry,
     plan: Plan,
@@ -166,11 +166,12 @@ async fn relay<L: git_reflector_audit::Log>(
 ) {
     let target = git_reflector_upstream::Target {
         address: &plan.repo.address,
-        pinned_keys: config.pinned_keys(&plan.repo.address),
-        known_hosts: config.known_hosts.as_deref(),
-        agent: config.agent.as_ref(),
+        pinned_keys: setup.config.pinned_keys(&plan.repo.address),
+        known_hosts: setup.known_hosts.as_ref(),
+        agent: setup.config.agent.as_ref(),
     };
-    let connecting = git_reflector_upstream::connect(target, &plan.credential.credentials);
+    let connecting =
+        git_reflector_upstream::connect(target, &plan.credential.credentials, &setup.key_files);
     let connected = tokio::select! {
         connected = connecting => connected,
         () = abort.cancelled() => {

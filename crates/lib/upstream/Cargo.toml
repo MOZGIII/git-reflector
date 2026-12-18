@@ -9,11 +9,16 @@ git-reflector-config = { workspace = true }
 git-reflector-repo = { workspace = true }
 
 envfury = { workspace = true }
+hmac = { workspace = true }
 mitsein = { workspace = true }
 russh = { workspace = true }
+sha1 = { workspace = true }
 ssh-key = { workspace = true, features = ["sha2"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+base64ct = { workspace = true, features = ["alloc"] }
 
 [lints]
 workspace = true

@@ -35,8 +35,10 @@ git clone ssh://git@gw:2222/github/myorg/backend
 - **Upstream hosts are configured, not built in.** Each entry under `[hosts]` pins a host's SSH keys and
   says how it treats paths. The starter config has entries for github.com, gitlab.com and
   bitbucket.org; other hosts can use a `known_hosts` file.
-- **Live config.** The config is read again for each connection, so keys, rewrites and rules change
-  without a restart.
+- **Live config.** On SIGHUP the reflector loads its config again, with the key files and
+  `known_hosts` it names, so keys, rewrites and rules change without a restart; `listen`,
+  `host_keys` and `limits` take one. A config that fails to load leaves the one in use. Between
+  reloads, the reflector reads nothing from disk.
 - **Limits.** `[limits]` caps the open connections in total (512) and per identity (64), and
   disconnects a client that hasn't logged in within 30 seconds.
 - **Audit log.** One JSON line per request: identity, repository, rule, credential, decision, refs

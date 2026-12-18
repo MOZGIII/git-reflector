@@ -265,7 +265,7 @@ fn loads_by_extension() {
 fn starter_config() {
     let file = super::Format::Toml.parse(super::STARTER).unwrap();
     let config = git_reflector_config::Config::check(file, paths()).unwrap();
-    assert_eq!(super::warnings(&config), []);
+    assert_eq!(config.warnings(), []);
     assert_eq!(config.upstream_host_keys.len(), 3);
     assert_eq!(config.policy.hosts.len(), 3);
     assert_eq!(config.policy.rewrites.len(), 2);
@@ -273,40 +273,4 @@ fn starter_config() {
         super::Format::from_path(std::path::Path::new(super::STARTER_FILE_NAME)),
         Some(super::Format::Toml)
     );
-}
-
-#[test]
-fn warns_about_missing_key_files() {
-    let dir = temp_dir("warnings");
-    std::fs::write(dir.join("present"), "").unwrap();
-    let text = r#"
-[upstream_credentials]
-c = [{ key_file = "present" }, { key_file = "missing" }]
-
-[[repositories]]
-identities = ["alice"]
-url = "git@h.example:x"
-allow = "ro"
-upstream_credential = "c"
-
-[identities]
-alice = []
-"#;
-    let path = dir.join("config.toml");
-    std::fs::write(&path, text).unwrap();
-    let config = super::load(&path).unwrap();
-    assert_eq!(
-        super::warnings(&config),
-        [
-            super::LoadWarning::Config(git_reflector_config::Warning::IdentityWithoutKeys(
-                "alice".parse().unwrap()
-            )),
-            super::LoadWarning::MissingKeyFile {
-                name: "c".parse().unwrap(),
-                index: 1,
-                path: dir.join("missing"),
-            },
-        ]
-    );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
