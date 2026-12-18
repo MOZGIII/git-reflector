@@ -44,8 +44,20 @@ struct Plan {
     /// The credentials to log in to the upstream with, in order.
     credentials: std::sync::Arc<gr_config::CredentialChain>,
 
-    /// The limits to check a push against, if it has any.
-    push: Option<gr_policy::PushRules>,
+    /// How the client's data goes upstream.
+    client_data: ClientData,
+}
+
+/// How a request's data from the client goes upstream.
+enum ClientData {
+    /// A fetch's: as it comes.
+    Fetch,
+
+    /// A push's that may change any ref: as it comes.
+    UncheckedPush,
+
+    /// A push's whose ref updates these rules check: held back until they are.
+    CheckedPush(gr_policy::PushRules),
 }
 
 /// Decides `request`, relays it if allowed, and records it in the audit log.
@@ -126,13 +138,21 @@ fn decide(
     entry.service = Some(command.service.to_string());
     let repo = config.policy.resolve(command.path.as_str())?;
     entry.url = Some(repo.to_string());
-    let (index, credential, push) = if command.service.writes() {
+    let (index, credential, client_data) = if command.service.writes() {
         let grant = config.policy.authorize_write(identity, &repo)?;
-        let push = grant.push.restricts().then(|| grant.push.clone());
-        (grant.index, &grant.rule.upstream_credential, push)
+        let client_data = if grant.push.restricts() {
+            ClientData::CheckedPush(grant.push.clone())
+        } else {
+            ClientData::UncheckedPush
+        };
+        (grant.index, &grant.rule.upstream_credential, client_data)
     } else {
         let grant = config.policy.authorize_read(identity, &repo)?;
-        (grant.index, &grant.rule.upstream_credential, None)
+        (
+            grant.index,
+            &grant.rule.upstream_credential,
+            ClientData::Fetch,
+        )
     };
     entry.rule = Some(gr_audit::AppliedRule {
         repository_rule: index,
@@ -143,7 +163,7 @@ fn decide(
         service: command.service,
         repo,
         credentials: std::sync::Arc::clone(credential),
-        push,
+        client_data,
     })
 }
 
@@ -253,15 +273,15 @@ async fn relay<L: gr_audit::Log>(
         while let Some(msg) = client_rx.wait().await {
             match msg {
                 russh::ChannelMsg::Data { data } => {
-                    let out = match &plan.push {
-                        Some(rules) => {
+                    let out = match &plan.client_data {
+                        ClientData::CheckedPush(rules) => {
                             let out = inspector.feed(&data, rules);
                             if let Ok(mut refs) = refs.lock() {
                                 inspector.refs().clone_into(&mut refs);
                             }
                             out?
                         }
-                        None => data.to_vec(),
+                        ClientData::Fetch | ClientData::UncheckedPush => data.to_vec(),
                     };
                     if !out.is_empty() && up_tx.data_bytes(out).await.is_err() {
                         break;
