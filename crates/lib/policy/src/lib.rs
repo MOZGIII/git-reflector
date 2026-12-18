@@ -2,12 +2,14 @@
 
 mod access;
 mod identity;
+mod ref_name;
 mod rewrite;
 
 pub use self::access::{
     AccessRule, Permission, PushRules, RefChange, RefFilter, RefUpdateError, WriteGrant,
 };
 pub use self::identity::{IdentityName, ParseIdentityNameError};
+pub use self::ref_name::{ParseRefNameError, RefName};
 pub use self::rewrite::{ResolveError, Rewrite};
 
 /// The whole policy, generic over what an access rule names as its upstream credential.

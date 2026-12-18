@@ -24,7 +24,7 @@ pub struct Inspector {
     state: State,
 
     /// The refs the push updates, as far as the commands are read.
-    refs: Vec<String>,
+    refs: Vec<gr_policy::RefName>,
 }
 
 /// Where an inspection stands.
@@ -39,7 +39,7 @@ enum State {
         read: usize,
 
         /// The push certificate, if the push is signed.
-        cert: Cert,
+        cert: CertState,
     },
 
     /// The command list is complete and allowed, so everything passes from now on.
@@ -51,14 +51,14 @@ impl Default for State {
         Self::Reading {
             held: Vec::new(),
             read: 0,
-            cert: Cert::Absent,
+            cert: CertState::Absent,
         }
     }
 }
 
 /// Where a push certificate stands.
 #[derive(Debug, Default)]
-enum Cert {
+enum CertState {
     /// None has started: the push is unsigned, so far.
     #[default]
     Absent,
@@ -137,7 +137,9 @@ impl Inspector {
                 .ok_or(InspectError::Header)?;
             match len {
                 // A flush inside a certificate ends the list without finishing it.
-                0 if matches!(cert, Cert::Reading(_)) => return Err(InspectError::Certificate),
+                0 if matches!(cert, CertState::Reading(_)) => {
+                    return Err(InspectError::Certificate);
+                }
                 0 => {
                     let held = std::mem::take(held);
                     self.state = State::Passing;
@@ -150,14 +152,14 @@ impl Inspector {
                 return Ok(Vec::new());
             };
             *read += len;
-            if let Cert::Reading(text) = cert {
+            if let CertState::Reading(text) = cert {
                 if payload == b"push-cert-end\n" {
                     for line in cert_commands(text).ok_or(InspectError::Certificate)? {
                         let (refname, change) = parse_command(line).ok_or(InspectError::Command)?;
-                        rules.check(refname, change)?;
-                        self.refs.push(refname.to_owned());
+                        rules.check(&refname, change)?;
+                        self.refs.push(refname);
                     }
-                    *cert = Cert::Read;
+                    *cert = CertState::Read;
                 } else {
                     text.extend_from_slice(payload);
                 }
@@ -171,19 +173,19 @@ impl Inspector {
             }
             if line == "push-cert" {
                 // As in git, a certificate can't come after unsigned commands, nor twice.
-                if !matches!(cert, Cert::Absent) || !self.refs.is_empty() {
+                if !matches!(cert, CertState::Absent) || !self.refs.is_empty() {
                     return Err(InspectError::Certificate);
                 }
-                *cert = Cert::Reading(Vec::new());
+                *cert = CertState::Reading(Vec::new());
                 continue;
             }
             // Nor can unsigned commands come after a certificate.
-            if matches!(cert, Cert::Read) {
+            if matches!(cert, CertState::Read) {
                 return Err(InspectError::Certificate);
             }
             let (refname, change) = parse_command(line).ok_or(InspectError::Command)?;
-            rules.check(refname, change)?;
-            self.refs.push(refname.to_owned());
+            rules.check(&refname, change)?;
+            self.refs.push(refname);
         }
     }
 
@@ -197,7 +199,7 @@ impl Inspector {
     }
 
     /// The refs the push updates, as far as its commands are read.
-    pub fn refs(&self) -> &[String] {
+    pub fn refs(&self) -> &[gr_policy::RefName] {
         &self.refs
     }
 }
@@ -229,33 +231,21 @@ fn cert_commands(cert: &[u8]) -> Option<Vec<&str>> {
 }
 
 /// Parses `<old-oid> <new-oid> <refname>`, if `line` is one.
-fn parse_command(line: &str) -> Option<(&str, gr_policy::RefChange)> {
+fn parse_command(line: &str) -> Option<(gr_policy::RefName, gr_policy::RefChange)> {
     let mut parts = line.splitn(3, ' ');
     let (old, new, refname) = (parts.next()?, parts.next()?, parts.next()?);
     // SHA-1 or SHA-256 object names, both of the same kind.
     let oid = |s: &str| matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit());
-    if !oid(old) || !oid(new) || old.len() != new.len() || !valid_refname(refname) {
+    if !oid(old) || !oid(new) || old.len() != new.len() {
         return None;
     }
+    let refname = refname.parse().ok()?;
     let change = if new.bytes().all(|b| b == b'0') {
         gr_policy::RefChange::Delete
     } else {
         gr_policy::RefChange::Set
     };
     Some((refname, change))
-}
-
-/// Whether `name` could be a ref git accepts. Not every rule of `git check-ref-format`, only
-/// enough that a glob can't be fooled by a name the upstream would read differently.
-fn valid_refname(name: &str) -> bool {
-    name.starts_with("refs/")
-        && !name.ends_with('/')
-        && !name.contains("..")
-        && !name.contains("//")
-        && !name.contains("@{")
-        && !name.chars().any(|c| {
-            c.is_ascii_control() || matches!(c, ' ' | '~' | '^' | ':' | '?' | '*' | '[' | '\\')
-        })
 }
 
 #[cfg(test)]
@@ -289,6 +279,11 @@ mod tests {
     /// Some object name.
     const A: &str = "1111111111111111111111111111111111111111";
 
+    /// The names of `refs`.
+    fn names(refs: &[gr_policy::RefName]) -> Vec<&str> {
+        refs.iter().map(gr_policy::RefName::as_str).collect()
+    }
+
     /// A command line updating `refname` from `old` to `new`.
     fn command(old: &str, new: &str, refname: &str) -> String {
         format!("{old} {new} {refname}")
@@ -310,7 +305,7 @@ mod tests {
         }
         assert_eq!(out, data);
         assert_eq!(
-            inspector.refs(),
+            names(inspector.refs()),
             ["refs/heads/agent/x", "refs/heads/agent/y"]
         );
         assert!(inspector.finish().is_empty());
@@ -338,7 +333,7 @@ mod tests {
         assert_eq!(
             inspector.feed(&data, &r),
             Err(super::InspectError::Refused(
-                gr_policy::RefUpdateError::Ref("refs/heads/main".to_owned())
+                gr_policy::RefUpdateError::Ref("refs/heads/main".parse().unwrap())
             ))
         );
     }
@@ -434,7 +429,7 @@ mod tests {
             inspector.feed(b"0000PACK", &r),
             Ok([data, b"PACK".to_vec()].concat())
         );
-        assert_eq!(inspector.refs(), ["refs/heads/agent/x"]);
+        assert_eq!(names(inspector.refs()), ["refs/heads/agent/x"]);
 
         let refused = command(Z, A, "refs/heads/main");
         let data = signed(&[allowed.clone(), refused.clone()], SIGNATURE);

@@ -312,7 +312,7 @@ async fn relay<L: gr_audit::Log>(
 
     entry.refs = refs
         .lock()
-        .map(|mut refs| std::mem::take(&mut *refs))
+        .map(|refs| refs.iter().map(ToString::to_string).collect())
         .unwrap_or_default();
     let status = status.unwrap_or(match entry.outcome {
         gr_audit::Outcome::Allow => 0,

@@ -139,7 +139,10 @@ fn full_config() {
     assert!(
         grant
             .push
-            .check("refs/heads/main", gr_policy::RefChange::Set)
+            .check(
+                &"refs/heads/main".parse().unwrap(),
+                gr_policy::RefChange::Set
+            )
             .is_err()
     );
     assert_eq!(

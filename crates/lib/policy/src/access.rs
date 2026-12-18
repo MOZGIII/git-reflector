@@ -63,18 +63,18 @@ pub enum RefChange {
 pub enum RefUpdateError {
     /// The push deletes a ref, and the rule doesn't allow deletes.
     #[error("deleting {0} is not allowed")]
-    Delete(String),
+    Delete(crate::RefName),
 
     /// The ref matches none of the rule's globs.
     #[error("pushing to {0} is not allowed")]
-    Ref(String),
+    Ref(crate::RefName),
 }
 
 impl PushRules {
     /// Whether a push may make `change` to `refname`.
-    pub fn check(&self, refname: &str, change: RefChange) -> Result<(), RefUpdateError> {
+    pub fn check(&self, refname: &crate::RefName, change: RefChange) -> Result<(), RefUpdateError> {
         if change == RefChange::Delete && !self.allow_delete {
-            return Err(RefUpdateError::Delete(refname.to_owned()));
+            return Err(RefUpdateError::Delete(refname.clone()));
         }
         match &self.refs {
             RefFilter::Any => Ok(()),
@@ -82,11 +82,11 @@ impl PushRules {
                 let case = gr_repo::glob::Case::Sensitive;
                 if globs
                     .iter()
-                    .any(|glob| gr_repo::glob::matches(glob, refname, case))
+                    .any(|glob| gr_repo::glob::matches(glob, refname.as_str(), case))
                 {
                     Ok(())
                 } else {
-                    Err(RefUpdateError::Ref(refname.to_owned()))
+                    Err(RefUpdateError::Ref(refname.clone()))
                 }
             }
         }
@@ -116,6 +116,11 @@ pub struct WriteGrant<'a, C> {
 mod tests {
     use mitsein::prelude::*;
 
+    /// The ref `name`.
+    fn r(name: &str) -> crate::RefName {
+        name.parse().unwrap()
+    }
+
     /// Rules that allow pushing to agent branches, without deletes.
     fn agent_branches() -> crate::PushRules {
         crate::PushRules {
@@ -129,21 +134,21 @@ mod tests {
         let rules = agent_branches();
         assert!(
             rules
-                .check("refs/heads/agent/x", crate::RefChange::Set)
+                .check(&r("refs/heads/agent/x"), crate::RefChange::Set)
                 .is_ok()
         );
         assert!(
             rules
-                .check("refs/heads/agent/a/b", crate::RefChange::Set)
+                .check(&r("refs/heads/agent/a/b"), crate::RefChange::Set)
                 .is_ok()
         );
         assert_eq!(
-            rules.check("refs/heads/main", crate::RefChange::Set),
-            Err(crate::RefUpdateError::Ref("refs/heads/main".to_owned()))
+            rules.check(&r("refs/heads/main"), crate::RefChange::Set),
+            Err(crate::RefUpdateError::Ref(r("refs/heads/main")))
         );
         assert!(
             rules
-                .check("refs/heads/Agent/x", crate::RefChange::Set)
+                .check(&r("refs/heads/Agent/x"), crate::RefChange::Set)
                 .is_err()
         );
     }
@@ -152,10 +157,8 @@ mod tests {
     fn deletes() {
         let rules = agent_branches();
         assert_eq!(
-            rules.check("refs/heads/agent/x", crate::RefChange::Delete),
-            Err(crate::RefUpdateError::Delete(
-                "refs/heads/agent/x".to_owned()
-            ))
+            rules.check(&r("refs/heads/agent/x"), crate::RefChange::Delete),
+            Err(crate::RefUpdateError::Delete(r("refs/heads/agent/x")))
         );
         let rules = crate::PushRules {
             allow_delete: true,
@@ -163,12 +166,12 @@ mod tests {
         };
         assert!(
             rules
-                .check("refs/heads/agent/x", crate::RefChange::Delete)
+                .check(&r("refs/heads/agent/x"), crate::RefChange::Delete)
                 .is_ok()
         );
         assert!(
             rules
-                .check("refs/heads/main", crate::RefChange::Delete)
+                .check(&r("refs/heads/main"), crate::RefChange::Delete)
                 .is_err()
         );
     }

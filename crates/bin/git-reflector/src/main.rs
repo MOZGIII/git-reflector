@@ -64,7 +64,7 @@ enum Subcommand {
 
         /// Also check a push to this ref, such as refs/heads/main.
         #[arg(long = "ref")]
-        refname: Option<String>,
+        refname: Option<gr_policy::RefName>,
     },
 
     /// Print the reflector's host key as a known_hosts line, for clients.
@@ -577,7 +577,7 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
                 &identity,
                 &path,
                 operation,
-                refname.as_deref(),
+                refname.as_ref(),
             )?,
             Subcommand::HostKey { name } => host_key(&find_config(config)?, &name)?,
             Subcommand::ClientGitConfig { host, port, https } => {
@@ -789,7 +789,7 @@ fn check(
     identity: &str,
     path: &str,
     operation: Operation,
-    refname: Option<&str>,
+    refname: Option<&gr_policy::RefName>,
 ) -> Result<std::process::ExitCode, CheckCommandError> {
     let config = gr_config_loader::load(config_path)?;
     let identity: gr_policy::IdentityName = identity.parse()?;
