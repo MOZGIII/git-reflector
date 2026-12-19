@@ -113,17 +113,19 @@ impl Limits {
     /// The limits `raw` sets, with the defaults for the rest.
     fn from_file(raw: file::Limits) -> Result<Self, LimitError> {
         let connections = |field, value: Option<std::num::NonZeroUsize>, default| match value {
-            Some(value) if value.get() > Self::MAX_CONNECTIONS => Err(LimitError {
+            Some(value) if value.get() > Self::MAX_CONNECTIONS => Err(LimitError::Connections {
                 field,
-                max: Self::MAX_CONNECTIONS.to_string(),
+                max: Self::MAX_CONNECTIONS,
             }),
             value => Ok(value.unwrap_or(default)),
         };
         let timeout = |field, value: Option<std::num::NonZeroU64>, default| match value {
-            Some(seconds) if seconds.get() > Self::MAX_TIMEOUT_SECONDS => Err(LimitError {
-                field,
-                max: Self::MAX_TIMEOUT_SECONDS.to_string(),
-            }),
+            Some(seconds) if seconds.get() > Self::MAX_TIMEOUT_SECONDS => {
+                Err(LimitError::Timeout {
+                    field,
+                    max: Self::MAX_TIMEOUT_SECONDS,
+                })
+            }
             seconds => Ok(seconds.map_or(default, NonZeroDuration::from_secs)),
         };
         let login_timeout = timeout(
@@ -258,13 +260,26 @@ pub enum CheckError {
 
 /// A limit is larger than the reflector supports.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("limits.{field}: at most {max}")]
-pub struct LimitError {
-    /// The limit.
-    pub field: &'static str,
+pub enum LimitError {
+    /// A limit on connections is too large.
+    #[error("limits.{field}: at most {max}")]
+    Connections {
+        /// The limit's key under `limits`.
+        field: &'static str,
 
-    /// The largest value it may have.
-    pub max: String,
+        /// The most connections it may allow.
+        max: usize,
+    },
+
+    /// A timeout is too long.
+    #[error("limits.{field}: at most {max}")]
+    Timeout {
+        /// The limit's key under `limits`.
+        field: &'static str,
+
+        /// The longest it may be, in seconds.
+        max: u64,
+    },
 }
 
 /// What is wrong with a host entry.
