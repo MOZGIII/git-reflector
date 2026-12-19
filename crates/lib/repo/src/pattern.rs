@@ -5,7 +5,9 @@ use mitsein::prelude::*;
 /// A pattern over repository URLs, written like a URL whose path segments may hold globs.
 ///
 /// `*` and `?` match within one path segment; a final `**` segment matches one or more
-/// further segments.
+/// further segments. On a host where a `.git` suffix counts, the suffix is part of the last
+/// segment's name: `org/x` matches only `org/x`, `org/*` matches `org/x.git` too, and `org/*.git`
+/// matches only names with the suffix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pattern {
     /// The address the URL must have. Its root counts only if [`MatchOptions::leading_slash`]
@@ -42,7 +44,8 @@ pub struct MatchOptions {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GitSuffix {
     /// The suffix is part of the name, so a rule for `x` doesn't reach `x.git`, as on a plain
-    /// git server, where both can exist.
+    /// git server, where both can exist. A wildcard matches it as it matches the rest of the
+    /// name.
     #[default]
     Significant,
 
@@ -171,23 +174,42 @@ impl Pattern {
             return false;
         }
         let segments: Vec<&str> = url.path.segments().collect();
-        let (globs, count_fits): (&[SegmentGlob], bool) = match &self.path {
-            PathPattern::Exact(globs) => (globs, segments.len() == globs.len().get()),
-            PathPattern::Prefix(globs) => (globs, segments.len() > globs.len()),
+        let (globs, prefix): (&[SegmentGlob], bool) = match &self.path {
+            PathPattern::Exact(globs) => (globs, false),
+            PathPattern::Prefix(globs) => (globs, true),
         };
-        // A `**` pattern stands for every repository under its prefix, suffix or not.
-        let suffix_fits = match (&self.path, options.git_suffix) {
-            (PathPattern::Exact(_), GitSuffix::Significant) => self.git_suffix == url.git_suffix,
-            (PathPattern::Prefix(_), _) | (_, GitSuffix::Ignored) => true,
+        let count_fits = if prefix {
+            segments.len() > globs.len()
+        } else {
+            segments.len() == globs.len()
         };
-        if !suffix_fits {
+        if !count_fits {
             return false;
         }
-        count_fits
-            && globs
-                .iter()
-                .zip(&segments)
-                .all(|(glob, seg)| crate::glob::matches(glob.as_str(), seg, options.case))
+        // Where the suffix counts, it is part of the last segment's name, on both sides. A `**`
+        // pattern's globs never reach the last segment.
+        let suffix_counts = !prefix && options.git_suffix == GitSuffix::Significant;
+        let suffixed = |text: &str, suffix: bool| {
+            if suffix_counts && suffix {
+                format!("{text}.git")
+            } else {
+                text.to_owned()
+            }
+        };
+        let last = globs.len().saturating_sub(1);
+        globs
+            .iter()
+            .zip(&segments)
+            .enumerate()
+            .all(|(index, (glob, seg))| {
+                if index == last {
+                    let glob = suffixed(glob.as_str(), self.git_suffix);
+                    let seg = suffixed(seg, url.git_suffix);
+                    crate::glob::matches(&glob, &seg, options.case)
+                } else {
+                    crate::glob::matches(glob.as_str(), seg, options.case)
+                }
+            })
     }
 }
 
@@ -233,8 +255,8 @@ mod tests {
     fn single_segment_globs() {
         let p = pattern("git@github.com:myorg/*");
         assert!(strict(&p, &url("git@github.com:myorg/backend")));
-        // By default `x.git` is a name of its own; on a forge it is `x`.
-        assert!(!strict(&p, &url("git@github.com:myorg/backend.git")));
+        // By default `x.git` is a name of its own, which the wildcard takes like any other.
+        assert!(strict(&p, &url("git@github.com:myorg/backend.git")));
         let forge = crate::MatchOptions {
             git_suffix: crate::GitSuffix::Ignored,
             ..Default::default()
@@ -315,6 +337,21 @@ mod tests {
         };
         assert!(plain.matches(&dot_git, forge));
         assert!(suffixed.matches(&bare, forge));
+        // Where the suffix counts, a wildcard sees it as part of the name.
+        let any = pattern("ssh://up@h.example/srv/*");
+        assert!(any.matches(&bare, strict) && any.matches(&dot_git, strict));
+        let any_suffixed = pattern("ssh://up@h.example/srv/*.git");
+        assert!(any_suffixed.matches(&dot_git, strict));
+        assert!(!any_suffixed.matches(&bare, strict));
+        assert!(any_suffixed.matches(&bare, forge));
+        let partly = pattern("ssh://up@h.example/srv/scr*");
+        assert!(partly.matches(&bare, strict) && partly.matches(&dot_git, strict));
+        assert!(!pattern("ssh://up@h.example/srv/scratc?").matches(&dot_git, strict));
+        // The suffix belongs to the last segment, whatever comes before it.
+        let nested = url("ssh://up@h.example/srv/a/x.git");
+        assert!(!pattern("ssh://up@h.example/srv/*/x").matches(&nested, strict));
+        assert!(pattern("ssh://up@h.example/srv/*/x.git").matches(&nested, strict));
+        assert!(pattern("ssh://up@h.example/srv/*/*").matches(&nested, strict));
         // `**` stands for everything under the prefix.
         assert!(pattern("ssh://up@h.example/srv/**").matches(&dot_git, strict));
         assert_eq!(suffixed.to_string(), "up@h.example:/srv/scratch.git");

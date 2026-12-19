@@ -66,7 +66,8 @@ audit_log = "audit.jsonl"
 #   git_suffix = "ignored"
 #                         `x` and `x.git` are the same repository. The default, "significant",
 #                         fits a plain git server, where both can exist, so a rule for `x`
-#                         doesn't reach `x.git`.
+#                         doesn't reach `x.git`. A wildcard matches the suffix as part of
+#                         the name: `org/*` covers both, `org/*.git` only the suffixed.
 #   keys                  pinned SSH host keys; a host without keys is checked against
 #                         `known_hosts`.
 # A `host:port` entry takes the options it leaves out from the host's own entry.

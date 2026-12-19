@@ -127,7 +127,9 @@ without keys is checked against the `known_hosts` file, if one is configured, an
 otherwise.
 
 On a plain git server `x` and `x.git` can be two repositories, so by default a rule for one
-doesn't reach the other; `git_suffix = "ignored"` makes them one, as on the forges.
+doesn't reach the other; `git_suffix = "ignored"` makes them one, as on the forges. Where the
+suffix counts, it is part of the name, and wildcards match it as they match the rest: `org/*`
+covers `org/x` and `org/x.git`, and `org/*.git` only the names with the suffix.
 
 A `[hosts]` key is a host, or a host and port: `[hosts."git.example:2222"]` applies to that port
 only, and wins over `[hosts."git.example"]` there; options it leaves out come from the host's
