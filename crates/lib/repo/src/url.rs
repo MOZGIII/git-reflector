@@ -106,6 +106,13 @@ impl std::str::FromStr for Url {
 }
 
 impl Url {
+    /// The URL as it names one repository where a `.git` suffix counts: the canonical spelling,
+    /// with the suffix if the URL was given with one.
+    pub fn exact_spelling(&self) -> String {
+        let suffix = if self.git_suffix { ".git" } else { "" };
+        format!("{self}{suffix}")
+    }
+
     /// The path to ask the upstream git server for.
     pub fn upstream_path(&self) -> String {
         let root = match self.address.root {
@@ -255,5 +262,14 @@ mod tests {
         ] {
             assert!(s.parse::<crate::Url>().is_err(), "{s}");
         }
+    }
+
+    #[test]
+    fn the_exact_spelling_keeps_the_git_suffix() {
+        let with: super::Url = "git@git.example:team/x.git".parse().unwrap();
+        let without: super::Url = "git@git.example:team/x".parse().unwrap();
+        assert_eq!(with.to_string(), without.to_string());
+        assert_eq!(with.exact_spelling(), "git@git.example:team/x.git");
+        assert_eq!(without.exact_spelling(), "git@git.example:team/x");
     }
 }

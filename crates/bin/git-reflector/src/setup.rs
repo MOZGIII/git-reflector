@@ -137,7 +137,7 @@ pub fn load(config_path: &std::path::Path) -> Result<(gr_server::Setup, Vec<Warn
 }
 
 /// Reads and decrypts the key in `key_file`.
-fn load_key_file(key_file: &gr_config::KeyFile) -> Result<russh::keys::PrivateKey, KeyFileError> {
+fn load_key_file(key_file: &gr_config::KeyFile) -> Result<ssh_key::PrivateKey, KeyFileError> {
     let text = std::fs::read_to_string(&key_file.path).map_err(KeyFileError::Read)?;
     let passphrase = match &key_file.passphrase_env {
         Some(name) => envfury::maybe::<String>(name.as_str().to_owned())?,

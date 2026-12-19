@@ -820,7 +820,7 @@ fn check(
     })();
     match decision {
         Ok((repo, index, rule)) => {
-            println!("ALLOW {identity} {operation} {repo}");
+            println!("ALLOW {identity} {operation} {}", repo.exact_spelling());
             let permission = match &rule.permission {
                 gr_policy::Permission::Read => "ro",
                 gr_policy::Permission::Write(_) => "rw",

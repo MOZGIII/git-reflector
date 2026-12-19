@@ -111,16 +111,16 @@ impl Limits {
     pub const MAX_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 
     /// The limits `raw` sets, with the defaults for the rest.
-    fn from_file(raw: file::Limits) -> Result<Self, CheckError> {
+    fn from_file(raw: file::Limits) -> Result<Self, LimitError> {
         let connections = |field, value: Option<std::num::NonZeroUsize>, default| match value {
-            Some(value) if value.get() > Self::MAX_CONNECTIONS => Err(CheckError::Limit {
+            Some(value) if value.get() > Self::MAX_CONNECTIONS => Err(LimitError {
                 field,
                 max: Self::MAX_CONNECTIONS.to_string(),
             }),
             value => Ok(value.unwrap_or(default)),
         };
         let timeout = |field, value: Option<std::num::NonZeroU64>, default| match value {
-            Some(seconds) if seconds.get() > Self::MAX_TIMEOUT_SECONDS => Err(CheckError::Limit {
+            Some(seconds) if seconds.get() > Self::MAX_TIMEOUT_SECONDS => Err(LimitError {
                 field,
                 max: Self::MAX_TIMEOUT_SECONDS.to_string(),
             }),
@@ -167,14 +167,8 @@ pub enum CheckError {
     NoHostKeys,
 
     /// A limit is larger than the reflector supports.
-    #[error("limits.{field}: at most {max}")]
-    Limit {
-        /// The limit.
-        field: &'static str,
-
-        /// The largest value it may have.
-        max: String,
-    },
+    #[error(transparent)]
+    Limit(#[from] LimitError),
 
     /// An identity has an invalid name.
     #[error("identities: {0}")]
@@ -260,6 +254,17 @@ pub enum CheckError {
         /// What is wrong with it.
         error: AccessError,
     },
+}
+
+/// A limit is larger than the reflector supports.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("limits.{field}: at most {max}")]
+pub struct LimitError {
+    /// The limit.
+    pub field: &'static str,
+
+    /// The largest value it may have.
+    pub max: String,
 }
 
 /// What is wrong with a host entry.

@@ -173,7 +173,7 @@ fn decide(
     let command: crate::Command = command.parse()?;
     entry.service = Some(command.service.to_string());
     let repo = config.policy.resolve(command.path.as_str())?;
-    entry.url = Some(repo.to_string());
+    entry.url = Some(repo.exact_spelling());
     let (index, credential, authorization) = if command.service.writes() {
         let grant = config.policy.authorize_write(identity, &repo)?;
         let authorization = Authorization::Write {
@@ -226,7 +226,7 @@ async fn relay<L: gr_audit::Log>(
         ),
         agent: setup.config.agent.as_ref(),
         key_exchange: setup.config.key_exchange,
-        timeout: setup.config.limits.upstream_timeout.get(),
+        timeout: setup.config.limits.upstream_timeout,
     };
     let connecting = gr_upstream::connect(target, &plan.credentials.credentials, &setup.key_files);
     let connected = tokio::select! {
@@ -241,7 +241,7 @@ async fn relay<L: gr_audit::Log>(
     let upstream = match connected {
         Ok(upstream) => upstream,
         Err(error) => {
-            tracing::warn!("upstream {}: {error}", plan.repo);
+            tracing::warn!("upstream {}: {error}", plan.repo.exact_spelling());
             mark_failed(&mut entry, error.to_string());
             record(audit, entry).await;
             crate::refuse(&client, UPSTREAM_UNREACHED.to_owned()).await;

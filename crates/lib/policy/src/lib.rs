@@ -42,7 +42,7 @@ pub struct ReadGrant<'a, C> {
 
 /// No access rule names the identity for the repository.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("no access rule allows {identity} to use {repo}")]
+#[error("no access rule allows {identity} to use {}", repo.exact_spelling())]
 pub struct NoRuleError {
     /// The identity that asked.
     pub identity: IdentityName,
@@ -59,7 +59,7 @@ pub enum AuthorizeWriteError {
     NoRule(#[from] NoRuleError),
 
     /// The deciding rule allows reading only.
-    #[error("{identity} has read-only access to {repo}")]
+    #[error("{identity} has read-only access to {}", repo.exact_spelling())]
     ReadOnly {
         /// The identity that asked.
         identity: IdentityName,

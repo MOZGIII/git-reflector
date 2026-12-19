@@ -100,7 +100,7 @@ pub struct Target<'a> {
 
     /// How long the host has to accept the connection and finish the key exchange, and then
     /// again to log the reflector in, every credential of the chain together.
-    pub timeout: std::time::Duration,
+    pub timeout: gr_config::NonZeroDuration,
 }
 
 /// A logged-in connection to an upstream host.
@@ -115,7 +115,7 @@ pub struct Connection {
 /// Why connecting to an upstream host failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectError {
-    /// The host didn't finish the key exchange in time.
+    /// The host didn't finish the key exchange, or the login, in time.
     #[error("timed out connecting to {0}")]
     Timeout(String),
 
@@ -222,7 +222,7 @@ pub enum LoginError {
 
 /// Private keys read in advance from key files, by the path they were read from.
 pub type KeyFiles =
-    std::collections::HashMap<std::path::PathBuf, std::sync::Arc<russh::keys::PrivateKey>>;
+    std::collections::HashMap<std::path::PathBuf, std::sync::Arc<ssh_key::PrivateKey>>;
 
 /// Connects to the host `target` names, checks its host key, and logs in with the first of
 /// `credentials` that works, taking the keys of key-file credentials from `key_files`.
@@ -248,7 +248,7 @@ pub async fn connect(
     });
     let (check, rejection) = HostKeyChecker::new(&target);
     let connecting = russh::client::connect(config, (host, port), check);
-    let handle = match tokio::time::timeout(target.timeout, connecting).await {
+    let handle = match tokio::time::timeout(target.timeout.get(), connecting).await {
         Err(_) => return Err(ConnectError::Timeout(target_name)),
         Ok(Ok(handle)) => handle,
         Ok(Err(error)) => {
@@ -263,18 +263,20 @@ pub async fn connect(
     };
 
     let logging_in = log_in(handle, target, credentials, key_files);
-    tokio::time::timeout(target.timeout, logging_in)
-        .await
-        .unwrap_or(Err(ConnectError::Timeout(target_name)))
+    match tokio::time::timeout(target.timeout.get(), logging_in).await {
+        Ok(logged_in) => logged_in.map_err(ConnectError::Login),
+        Err(_) => Err(ConnectError::Timeout(target_name)),
+    }
 }
 
-/// Logs in on `handle` with the first of `credentials` that works.
+/// Logs in on `handle` with the first of `credentials` that works, or returns why each one
+/// tried didn't.
 async fn log_in(
     mut handle: russh::client::Handle<HostKeyChecker>,
     target: Target<'_>,
     credentials: &Slice1<gr_config::Credential>,
     key_files: &KeyFiles,
-) -> Result<Connection, ConnectError> {
+) -> Result<Connection, Vec1<LoginError>> {
     let (first, rest) = credentials.split_first();
     let mut failures = match login(&mut handle, target, first, key_files).await {
         Ok(()) => {
@@ -300,7 +302,7 @@ async fn log_in(
             Err(failure) => failures.push(failure),
         }
     }
-    Err(ConnectError::Login(failures))
+    Err(failures)
 }
 
 /// Logs in to the host `target` names with `credential`.
@@ -354,7 +356,11 @@ async fn login(
                 {
                     Ok(result) if result.success() => return Ok(()),
                     Ok(_) => offered = true,
-                    Err(error) => refusal = Some(error),
+                    // The session broke down, which no other key gets past.
+                    Err(russh::AgentAuthError::Send(_)) => {
+                        return Err(LoginError::Session(Box::new(russh::Error::SendError)));
+                    }
+                    Err(error @ russh::AgentAuthError::Key(_)) => refusal = Some(error),
                 }
             }
             match refusal {
