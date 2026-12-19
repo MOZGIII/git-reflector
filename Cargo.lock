@@ -914,6 +914,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-git-push-inspection"
+version = "0.1.0"
+dependencies = [
+ "gr-policy",
+ "indoc",
+ "proptest",
+ "sha1",
+ "thiserror",
+]
+
+[[package]]
 name = "gr-policy"
 version = "0.1.0"
 dependencies = [
@@ -921,17 +932,6 @@ dependencies = [
  "mitsein",
  "proptest",
  "ssh-key",
- "thiserror",
-]
-
-[[package]]
-name = "gr-push"
-version = "0.1.0"
-dependencies = [
- "gr-policy",
- "indoc",
- "proptest",
- "sha1",
  "thiserror",
 ]
 
@@ -977,8 +977,8 @@ version = "0.1.0"
 dependencies = [
  "gr-audit",
  "gr-config",
+ "gr-git-push-inspection",
  "gr-policy",
- "gr-push",
  "gr-repo-url",
  "gr-ssh-client",
  "gr-ssh-core",

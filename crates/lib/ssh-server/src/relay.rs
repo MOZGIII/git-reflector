@@ -335,7 +335,7 @@ async fn relay<L: gr_audit::Log>(
     // Client to upstream, until the client closes, with a push held back until its ref
     // updates are checked.
     let up = async {
-        let mut inspector = gr_push::Inspector::default();
+        let mut inspector = gr_git_push_inspection::Inspector::default();
         while let Some(msg) = client_rx.wait().await {
             match msg {
                 russh::ChannelMsg::Data { data } => {
@@ -368,7 +368,7 @@ async fn relay<L: gr_audit::Log>(
                 _ => {}
             }
         }
-        Ok::<ClientEnd, gr_push::InspectError>(ClientEnd::Closed)
+        Ok::<ClientEnd, gr_git_push_inspection::Error>(ClientEnd::Closed)
     };
 
     tokio::pin!(down);

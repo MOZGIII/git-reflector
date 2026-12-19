@@ -228,8 +228,9 @@ without an exit status, turns every key down), and a client that sends what stoc
 before a command, floods of requests, hand-built pushes, a connection that just goes).
 
 Property tests check the matchers, parsers and push inspector over generated inputs, and
-`crates/lib/push/tests/git_agrees.rs` feeds thousands of generated command lists to both the
-inspector and a real `git receive-pack`: git must read no ref update the inspector didn't check.
+`crates/lib/git-push-inspection/tests/git_agrees.rs` feeds thousands of generated command lists
+to both the inspector and a real `git receive-pack`: git must read no ref update the inspector
+didn't check.
 
 `test/e2e-in-docker.sh [binary]` runs the whole path: stock `git` and `ssh` → reflector → an
 OpenSSH upstream, logged in through a real `ssh-agent`. It covers clone, fetch, protocol v0 and v2,

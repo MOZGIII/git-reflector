@@ -84,7 +84,7 @@ const SIGNATURE_STARTS: [&[u8]; 4] = [
 
 /// Why a push is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum InspectError {
+pub enum Error {
     /// The command list is longer than any sane push needs.
     #[error("protocol error: ref-update command list too large")]
     TooLarge,
@@ -117,13 +117,13 @@ impl Inspector {
         &mut self,
         data: &[u8],
         rules: &gr_policy::access::PushRules,
-    ) -> Result<Vec<u8>, InspectError> {
+    ) -> Result<Vec<u8>, Error> {
         let State::Reading { held, read, cert } = &mut self.state else {
             return Ok(data.to_vec());
         };
         held.extend_from_slice(data);
         if held.len() > MAX_COMMAND_BYTES {
-            return Err(InspectError::TooLarge);
+            return Err(Error::TooLarge);
         }
         loop {
             let rest = &held[*read..];
@@ -134,18 +134,18 @@ impl Inspector {
                 .ok()
                 .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
                 .and_then(|h| usize::from_str_radix(h, 16).ok())
-                .ok_or(InspectError::Header)?;
+                .ok_or(Error::Header)?;
             match len {
                 // A flush inside a certificate ends the list without finishing it.
                 0 if matches!(cert, CertState::Reading(_)) => {
-                    return Err(InspectError::Certificate);
+                    return Err(Error::Certificate);
                 }
                 0 => {
                     let held = std::mem::take(held);
                     self.state = State::Passing;
                     return Ok(held);
                 }
-                1..=3 => return Err(InspectError::SpecialPacket),
+                1..=3 => return Err(Error::SpecialPacket),
                 _ => {}
             }
             let Some(payload) = rest.get(4..len) else {
@@ -156,11 +156,11 @@ impl Inspector {
                 // git reads each certificate line only up to a NUL, so a NUL would make it
                 // see other lines than the ones checked here.
                 if payload.contains(&0) {
-                    return Err(InspectError::Certificate);
+                    return Err(Error::Certificate);
                 }
                 if payload == b"push-cert-end\n" {
-                    for line in cert_commands(text).ok_or(InspectError::Certificate)? {
-                        let (refname, change) = parse_command(line).ok_or(InspectError::Command)?;
+                    for line in cert_commands(text).ok_or(Error::Certificate)? {
+                        let (refname, change) = parse_command(line).ok_or(Error::Command)?;
                         rules.check(&refname, change)?;
                         self.refs.push(refname);
                     }
@@ -172,23 +172,23 @@ impl Inspector {
             }
             let line = payload.split(|&b| b == 0).next().unwrap_or_default();
             let line = line.strip_suffix(b"\n").unwrap_or(line);
-            let line = std::str::from_utf8(line).map_err(|_| InspectError::Command)?;
+            let line = std::str::from_utf8(line).map_err(|_| Error::Command)?;
             if line.starts_with("shallow ") {
                 continue;
             }
             if line == "push-cert" {
                 // As in git, a certificate can't come after unsigned commands, nor twice.
                 if !matches!(cert, CertState::Absent) || !self.refs.is_empty() {
-                    return Err(InspectError::Certificate);
+                    return Err(Error::Certificate);
                 }
                 *cert = CertState::Reading(Vec::new());
                 continue;
             }
             // Nor can unsigned commands come after a certificate.
             if matches!(cert, CertState::Read) {
-                return Err(InspectError::Certificate);
+                return Err(Error::Certificate);
             }
-            let (refname, change) = parse_command(line).ok_or(InspectError::Command)?;
+            let (refname, change) = parse_command(line).ok_or(Error::Command)?;
             rules.check(&refname, change)?;
             self.refs.push(refname);
         }
@@ -355,7 +355,7 @@ mod tests {
         .concat();
         assert_eq!(
             inspector.feed(&data, &r),
-            Err(super::InspectError::Refused(
+            Err(super::Error::Refused(
                 gr_policy::access::RefUpdateError::Ref("refs/heads/main".parse().unwrap())
             ))
         );
@@ -461,7 +461,7 @@ mod tests {
         let data = signed(&[allowed.clone(), refused.clone()], SIGNATURE);
         assert!(matches!(
             super::Inspector::default().feed(&data, &r),
-            Err(super::InspectError::Refused(_))
+            Err(super::Error::Refused(_))
         ));
     }
 
@@ -481,7 +481,7 @@ mod tests {
         );
         assert!(matches!(
             super::Inspector::default().feed(&data, &r),
-            Err(super::InspectError::Command)
+            Err(super::Error::Command)
         ));
     }
 
@@ -505,7 +505,7 @@ mod tests {
         for data in [unfinished, no_blank_line, after_unsigned, then_unsigned] {
             assert_eq!(
                 super::Inspector::default().feed(&data, &r),
-                Err(super::InspectError::Certificate),
+                Err(super::Error::Certificate),
                 "{}",
                 String::from_utf8_lossy(&data)
             );
@@ -544,7 +544,7 @@ mod tests {
         for data in [hidden, early_end] {
             assert_eq!(
                 super::Inspector::default().feed(&data, &r),
-                Err(super::InspectError::Certificate),
+                Err(super::Error::Certificate),
                 "{}",
                 String::from_utf8_lossy(&data)
             );

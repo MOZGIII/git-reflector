@@ -58,7 +58,10 @@ impl Upstream {
             eprintln!("no git on the PATH: skipping the comparison with git");
             return None;
         }
-        let dir = std::env::temp_dir().join(format!("gr-push-git-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "gr-git-push-inspection-git-{}-{name}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let repo = dir.join("repo.git");
@@ -191,7 +194,7 @@ fn list(pieces: &[Piece]) -> Vec<u8> {
 /// What the inspector lets go upstream of `input`, and the refs it read and checked, if it lets
 /// anything go.
 fn forwarded(input: &[u8]) -> Option<(Vec<u8>, Vec<String>)> {
-    let mut inspector = gr_push::Inspector::default();
+    let mut inspector = gr_git_push_inspection::Inspector::default();
     let out = inspector.feed(input, &rules()).ok()?;
     let checked = inspector.refs().iter().map(ToString::to_string).collect();
     // Nothing yet means the list never finished: on EOF, the checked part goes.

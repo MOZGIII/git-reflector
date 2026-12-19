@@ -35,11 +35,11 @@ const PAYLOADS: [&str; 10] = [
 
 /// The outcome of inspecting `input`: what went through, which refs were read, and the error
 /// if it was refused.
-type Outcome = (Vec<u8>, Vec<String>, Option<gr_push::InspectError>);
+type Outcome = (Vec<u8>, Vec<String>, Option<gr_git_push_inspection::Error>);
 
 /// Inspects `input` fed in pieces cut at `cuts`.
 fn inspect(input: &[u8], cuts: &[usize]) -> Outcome {
-    let mut inspector = gr_push::Inspector::default();
+    let mut inspector = gr_git_push_inspection::Inspector::default();
     let rules = rules();
     let mut out = Vec::new();
     let mut at = 0;
@@ -64,7 +64,7 @@ fn inspect(input: &[u8], cuts: &[usize]) -> Outcome {
 proptest::proptest! {
     #[test]
     fn any_bytes_are_safe(input in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..400)) {
-        let _ = gr_push::Inspector::default().feed(&input, &rules());
+        let _ = gr_git_push_inspection::Inspector::default().feed(&input, &rules());
     }
 
     #[test]

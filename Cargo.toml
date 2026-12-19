@@ -7,8 +7,8 @@ gr-audit = { path = "crates/lib/audit" }
 gr-audit-file = { path = "crates/lib/audit-file" }
 gr-config = { path = "crates/lib/config" }
 gr-config-loader = { path = "crates/lib/config-loader" }
+gr-git-push-inspection = { path = "crates/lib/git-push-inspection" }
 gr-policy = { path = "crates/lib/policy" }
-gr-push = { path = "crates/lib/push" }
 gr-repo-url = { path = "crates/lib/repo-url" }
 gr-ssh-client = { path = "crates/lib/ssh-client" }
 gr-ssh-core = { path = "crates/lib/ssh-core" }
