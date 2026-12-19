@@ -16,10 +16,6 @@ pub struct Pattern {
 
     /// What the URL's path must look like.
     pub path: PathPattern,
-
-    /// Whether the pattern ends in `.git`. It counts only if [`MatchOptions::git_suffix`]
-    /// says so.
-    pub git_suffix: bool,
 }
 
 /// How an upstream host treats repository paths, which decides what a pattern matches there.
@@ -73,7 +69,14 @@ pub enum LeadingSlash {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathPattern {
     /// Matches paths with exactly as many segments, each matching its glob.
-    Exact(Vec1<SegmentGlob>),
+    Exact {
+        /// The glob for each segment of the path.
+        globs: Vec1<SegmentGlob>,
+
+        /// Whether the pattern ends in `.git`. It counts only if [`MatchOptions::git_suffix`]
+        /// says so.
+        git_suffix: bool,
+    },
 
     /// `prefix/**`: matches paths that start with segments matching these globs and have at
     /// least one more.
@@ -108,7 +111,8 @@ pub enum ParsePatternError {
     #[error("the repository path is empty")]
     EmptyPath,
 
-    /// A path segment is neither a safe segment glob nor a final `**`.
+    /// A path segment is neither a safe segment glob nor a final `**`. A `**` with `.git` after
+    /// it isn't final.
     #[error("invalid path segment {0:?}")]
     Segment(String),
 }
@@ -119,42 +123,42 @@ impl std::str::FromStr for Pattern {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let (address, path) = crate::address::split(s)?;
         let path = path.strip_suffix('/').unwrap_or(path);
-        let (path, git_suffix) = match path.strip_suffix(".git") {
-            Some(path) => (path, true),
-            None => (path, false),
-        };
         if path.is_empty() {
             return Err(ParsePatternError::EmptyPath);
         }
-        let (fixed, prefix) = match path.strip_suffix("**") {
-            Some("") => ("", true),
-            Some(fixed) => match fixed.strip_suffix('/') {
-                Some(fixed) => (fixed, true),
-                None => (path, false),
-            },
-            None => (path, false),
-        };
-        let globs = if fixed.is_empty() {
-            Vec::new()
-        } else {
+        let globs = |fixed: &str| {
+            if fixed.is_empty() {
+                return Ok(Vec::new());
+            }
             fixed
                 .split('/')
                 .map(|seg| {
                     SegmentGlob::parse(seg)
                         .ok_or_else(|| ParsePatternError::Segment(seg.to_owned()))
                 })
-                .collect::<Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, _>>()
         };
-        let path = if prefix {
-            PathPattern::Prefix(globs)
-        } else {
-            PathPattern::Exact(globs.try_into().map_err(|_| ParsePatternError::EmptyPath)?)
+        let prefix = match path.strip_suffix("**") {
+            Some("") => Some(""),
+            Some(fixed) => fixed.strip_suffix('/'),
+            None => None,
         };
-        Ok(Self {
-            address,
-            path,
-            git_suffix,
-        })
+        let path = match prefix {
+            Some(fixed) => PathPattern::Prefix(globs(fixed)?),
+            None => {
+                let (fixed, git_suffix) = match path.strip_suffix(".git") {
+                    Some(fixed) => (fixed, true),
+                    None => (path, false),
+                };
+                PathPattern::Exact {
+                    globs: globs(fixed)?
+                        .try_into()
+                        .map_err(|_| ParsePatternError::EmptyPath)?,
+                    git_suffix,
+                }
+            }
+        };
+        Ok(Self { address, path })
     }
 }
 
@@ -174,61 +178,58 @@ impl Pattern {
             return false;
         }
         let segments: Vec<&str> = url.path.segments().collect();
-        let (globs, prefix): (&[SegmentGlob], bool) = match &self.path {
-            PathPattern::Exact(globs) => (globs, false),
-            PathPattern::Prefix(globs) => (globs, true),
+        let fits = |(glob, seg): (&SegmentGlob, &&str)| {
+            crate::glob::matches(glob.as_str(), seg, options.case)
         };
-        let count_fits = if prefix {
-            segments.len() > globs.len()
-        } else {
-            segments.len() == globs.len()
-        };
-        if !count_fits {
-            return false;
-        }
-        // Where the suffix counts, it is part of the last segment's name, on both sides. A `**`
-        // pattern's globs never reach the last segment.
-        let suffix_counts = !prefix && options.git_suffix == GitSuffix::Significant;
-        let suffixed = |text: &str, suffix: bool| {
-            if suffix_counts && suffix {
-                format!("{text}.git")
-            } else {
-                text.to_owned()
+        match &self.path {
+            PathPattern::Prefix(globs) => {
+                segments.len() > globs.len() && globs.iter().zip(&segments).all(fits)
             }
-        };
-        let last = globs.len().saturating_sub(1);
-        globs
-            .iter()
-            .zip(&segments)
-            .enumerate()
-            .all(|(index, (glob, seg))| {
-                if index == last {
-                    let glob = suffixed(glob.as_str(), self.git_suffix);
-                    let seg = suffixed(seg, url.git_suffix);
-                    crate::glob::matches(&glob, &seg, options.case)
-                } else {
-                    crate::glob::matches(glob.as_str(), seg, options.case)
+            PathPattern::Exact { globs, git_suffix } => {
+                let (last_glob, globs) = globs.split_last();
+                let Some((last_seg, segments)) = segments.split_last() else {
+                    return false;
+                };
+                if segments.len() != globs.len() {
+                    return false;
                 }
-            })
+                // Where the suffix counts, it is part of the last segment's name, on both sides.
+                let suffixed = |text: &str, suffix: bool| {
+                    if suffix && options.git_suffix == GitSuffix::Significant {
+                        format!("{text}.git")
+                    } else {
+                        text.to_owned()
+                    }
+                };
+                let last_glob = suffixed(last_glob.as_str(), *git_suffix);
+                let last_seg = suffixed(last_seg, url.git_suffix);
+                crate::glob::matches(&last_glob, &last_seg, options.case)
+                    && globs.iter().zip(segments).all(fits)
+            }
+        }
     }
 }
 
 impl std::fmt::Display for Pattern {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.address)?;
-        let (globs, prefix): (&[SegmentGlob], bool) = match &self.path {
-            PathPattern::Exact(globs) => (globs, false),
-            PathPattern::Prefix(globs) => (globs, true),
-        };
-        let mut sep = "";
-        for glob in globs {
-            write!(f, "{sep}{}", glob.as_str())?;
-            sep = "/";
-        }
-        if prefix {
-            write!(f, "{sep}**")?;
-        } else if self.git_suffix {
-            f.write_str(".git")?;
+        match &self.path {
+            PathPattern::Exact { globs, git_suffix } => {
+                let (first, rest) = globs.split_first();
+                f.write_str(first.as_str())?;
+                for glob in rest {
+                    write!(f, "/{}", glob.as_str())?;
+                }
+                if *git_suffix {
+                    f.write_str(".git")?;
+                }
+            }
+            PathPattern::Prefix(globs) => {
+                for glob in globs {
+                    write!(f, "{}/", glob.as_str())?;
+                }
+                f.write_str("**")?;
+            }
         }
         Ok(())
     }
@@ -371,6 +372,7 @@ mod tests {
             "git@github.com:**",
             "git@gitlab.com:group/**",
             "git@h.example:/srv/*",
+            "git@h.example:a/*.git",
             "ssh://git@h.example:2222/~/a/b?",
         ] {
             assert_eq!(pattern(s).to_string(), s);
@@ -383,6 +385,10 @@ mod tests {
             "git@github.com:",
             "git@github.com:a/**/b",
             "git@github.com:a**",
+            // `**` already takes names with the suffix, so `.git` after it has nothing to say.
+            "git@github.com:a/**.git",
+            "git@github.com:**.git",
+            "git@github.com:.git",
             "git@github.com:a/../*",
             "git@github.com:-*",
             "git@github.com:a//b",
