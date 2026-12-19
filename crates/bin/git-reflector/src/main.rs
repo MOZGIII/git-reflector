@@ -380,7 +380,7 @@ enum ServiceError {
 
     /// A service manager command couldn't run or failed.
     #[error(transparent)]
-    Command(#[from] ServiceCommandError),
+    Command(#[from] RunCommandError),
 
     /// The current user's ID couldn't be found.
     #[error(transparent)]
@@ -418,9 +418,9 @@ struct ServiceFileError {
     error: std::io::Error,
 }
 
-/// A service manager command couldn't run or failed.
+/// An external command couldn't run or failed.
 #[derive(Debug, thiserror::Error)]
-enum ServiceCommandError {
+enum RunCommandError {
     /// The command couldn't be started.
     #[error("`{command}` didn't run: {error}")]
     NotRun {
@@ -447,7 +447,7 @@ enum ServiceCommandError {
 enum UserIdError {
     /// `id -u` couldn't run or failed.
     #[error(transparent)]
-    Command(#[from] ServiceCommandError),
+    Command(#[from] RunCommandError),
 
     /// `id -u` printed something other than a number.
     #[error("`id -u` printed {0:?}, not a user ID")]
@@ -1063,20 +1063,20 @@ fn remove_service_file(path: &std::path::Path) -> Result<(), ServiceFileError> {
 }
 
 /// Runs `program` with `args`, showing the command, and fails if it does.
-fn run_command(program: &str, args: &[&str]) -> Result<(), ServiceCommandError> {
+fn run_command(program: &str, args: &[&str]) -> Result<(), RunCommandError> {
     let command = format!("{program} {}", args.join(" "));
     println!("$ {command}");
     let status = std::process::Command::new(program)
         .args(args)
         .status()
-        .map_err(|error| ServiceCommandError::NotRun {
+        .map_err(|error| RunCommandError::NotRun {
             command: command.clone(),
             error,
         })?;
     if status.success() {
         Ok(())
     } else {
-        Err(ServiceCommandError::Failed { command, status })
+        Err(RunCommandError::Failed { command, status })
     }
 }
 
@@ -1086,12 +1086,12 @@ fn user_id() -> Result<u32, UserIdError> {
     let output = std::process::Command::new("id")
         .arg("-u")
         .output()
-        .map_err(|error| ServiceCommandError::NotRun {
+        .map_err(|error| RunCommandError::NotRun {
             command: command.clone(),
             error,
         })?;
     if !output.status.success() {
-        return Err(ServiceCommandError::Failed {
+        return Err(RunCommandError::Failed {
             command,
             status: output.status,
         }
