@@ -9,7 +9,7 @@ use mitsein::prelude::*;
 /// segment's name: `org/x` matches only `org/x`, `org/*` matches `org/x.git` too, and `org/*.git`
 /// matches only names with the suffix.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pattern {
+pub struct UrlPattern {
     /// The address the URL must have. Its root counts only if [`MatchOptions::leading_slash`]
     /// says so.
     pub address: crate::Address,
@@ -102,7 +102,7 @@ impl SegmentGlob {
 
 /// Why a string isn't a repository pattern.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ParsePatternError {
+pub enum ParseUrlPatternError {
     /// The part before the path is malformed.
     #[error(transparent)]
     Address(#[from] crate::ParseAddressError),
@@ -117,14 +117,14 @@ pub enum ParsePatternError {
     Segment(String),
 }
 
-impl std::str::FromStr for Pattern {
-    type Err = ParsePatternError;
+impl std::str::FromStr for UrlPattern {
+    type Err = ParseUrlPatternError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let (address, path) = crate::address::split(s)?;
         let path = path.strip_suffix('/').unwrap_or(path);
         if path.is_empty() {
-            return Err(ParsePatternError::EmptyPath);
+            return Err(ParseUrlPatternError::EmptyPath);
         }
         let globs = |fixed: &str| {
             if fixed.is_empty() {
@@ -134,7 +134,7 @@ impl std::str::FromStr for Pattern {
                 .split('/')
                 .map(|seg| {
                     SegmentGlob::parse(seg)
-                        .ok_or_else(|| ParsePatternError::Segment(seg.to_owned()))
+                        .ok_or_else(|| ParseUrlPatternError::Segment(seg.to_owned()))
                 })
                 .collect::<Result<Vec<_>, _>>()
         };
@@ -153,7 +153,7 @@ impl std::str::FromStr for Pattern {
                 PathPattern::Exact {
                     globs: globs(fixed)?
                         .try_into()
-                        .map_err(|_| ParsePatternError::EmptyPath)?,
+                        .map_err(|_| ParseUrlPatternError::EmptyPath)?,
                     git_suffix,
                 }
             }
@@ -162,7 +162,7 @@ impl std::str::FromStr for Pattern {
     }
 }
 
-impl Pattern {
+impl UrlPattern {
     /// Whether `url` matches this pattern on a host that treats paths as `options` say.
     pub fn matches(&self, url: &crate::Url, options: MatchOptions) -> bool {
         let (ours, theirs) = (&self.address, &url.address);
@@ -210,7 +210,7 @@ impl Pattern {
     }
 }
 
-impl std::fmt::Display for Pattern {
+impl std::fmt::Display for UrlPattern {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.address)?;
         match &self.path {
@@ -238,7 +238,7 @@ impl std::fmt::Display for Pattern {
 #[cfg(test)]
 mod tests {
     /// Parses `s`, which the test expects to be a valid pattern.
-    fn pattern(s: &str) -> crate::Pattern {
+    fn pattern(s: &str) -> crate::UrlPattern {
         s.parse().unwrap()
     }
 
@@ -248,7 +248,7 @@ mod tests {
     }
 
     /// Matches `url` against `pattern` with the default options.
-    fn strict(pattern: &crate::Pattern, url: &crate::Url) -> bool {
+    fn strict(pattern: &crate::UrlPattern, url: &crate::Url) -> bool {
         pattern.matches(url, crate::MatchOptions::default())
     }
 
@@ -394,7 +394,7 @@ mod tests {
             "git@github.com:a//b",
             "github.com:*",
         ] {
-            assert!(s.parse::<crate::Pattern>().is_err(), "{s}");
+            assert!(s.parse::<crate::UrlPattern>().is_err(), "{s}");
         }
     }
 }

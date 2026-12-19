@@ -69,7 +69,7 @@ proptest::proptest! {
         segments in proptest::collection::vec("[a-zA-Z0-9_][a-zA-Z0-9_-]{0,6}", 1..4),
     ) {
         let url: gr_repo::Url = spell(&user, &host, port, absolute, &segments).parse().unwrap();
-        let pattern: gr_repo::Pattern = url.to_string().parse().unwrap();
+        let pattern: gr_repo::UrlPattern = url.to_string().parse().unwrap();
         proptest::prop_assert!(pattern.matches(&url, gr_repo::MatchOptions::default()));
     }
 }

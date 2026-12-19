@@ -1,4 +1,4 @@
-//! The starts of repository URLs, which a rewrite maps a request path onto.
+//! The starts of repository URLs.
 
 /// The start of repository URLs: an address, then optionally the first path segments.
 ///

@@ -9,10 +9,11 @@ mod selector;
 mod url;
 
 pub use self::address::{
-    Address, DEFAULT_PORT, Host, ParseAddressError, ParseHostError, Root, User,
+    Address, DEFAULT_PORT, Host, ParseAddressError, ParseHostError, PathRoot, User,
 };
 pub use self::pattern::{
-    GitSuffix, LeadingSlash, MatchOptions, ParsePatternError, PathPattern, Pattern, SegmentGlob,
+    GitSuffix, LeadingSlash, MatchOptions, ParseUrlPatternError, PathPattern, SegmentGlob,
+    UrlPattern,
 };
 pub use self::prefix::{ParseUrlPrefixError, UrlPrefix};
 pub use self::selector::{HostSelector, ParseHostSelectorError};

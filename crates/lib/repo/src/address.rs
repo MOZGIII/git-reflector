@@ -92,7 +92,7 @@ impl std::fmt::Display for Host {
 
 /// Where a repository path starts from on the upstream host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Root {
+pub enum PathRoot {
     /// The upstream user's login directory: `host:path`, `host:~/path` or
     /// `ssh://host/~/path`.
     Home,
@@ -101,7 +101,7 @@ pub enum Root {
     Absolute,
 }
 
-/// Why a string isn't a repository URL or pattern.
+/// Why a string doesn't start with an address.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseAddressError {
     /// The text has neither URL form: the `@`, the `:` or the `/` before the path is missing.
@@ -134,7 +134,7 @@ pub struct Address {
     pub port: std::num::NonZeroU16,
 
     /// Where repository paths start from.
-    pub root: Root,
+    pub root: PathRoot,
 }
 
 /// The URL up to where the path starts, in the shortest git remote form that keeps the port
@@ -148,10 +148,10 @@ impl std::fmt::Display for Address {
             root,
         } = self;
         match (*port == DEFAULT_PORT, root) {
-            (true, Root::Home) => write!(f, "{user}@{host}:"),
-            (true, Root::Absolute) => write!(f, "{user}@{host}:/"),
-            (false, Root::Home) => write!(f, "ssh://{user}@{host}:{port}/~/"),
-            (false, Root::Absolute) => write!(f, "ssh://{user}@{host}:{port}/"),
+            (true, PathRoot::Home) => write!(f, "{user}@{host}:"),
+            (true, PathRoot::Absolute) => write!(f, "{user}@{host}:/"),
+            (false, PathRoot::Home) => write!(f, "ssh://{user}@{host}:{port}/~/"),
+            (false, PathRoot::Absolute) => write!(f, "ssh://{user}@{host}:{port}/"),
         }
     }
 }
@@ -165,21 +165,21 @@ impl Address {
         match leading_slash {
             crate::LeadingSlash::Significant => self.root_spellings(self.root),
             crate::LeadingSlash::Ignored => {
-                let mut spellings = self.root_spellings(Root::Home);
-                spellings.extend(self.root_spellings(Root::Absolute));
+                let mut spellings = self.root_spellings(PathRoot::Home);
+                spellings.extend(self.root_spellings(PathRoot::Absolute));
                 spellings
             }
         }
     }
 
     /// Every way a git remote can spell this address with paths starting from `root`.
-    fn root_spellings(&self, root: Root) -> Vec1<String> {
+    fn root_spellings(&self, root: PathRoot) -> Vec1<String> {
         let Self {
             user, host, port, ..
         } = self;
         let (scp_root, ssh_root) = match root {
-            Root::Home => ("", "~/"),
-            Root::Absolute => ("/", ""),
+            PathRoot::Home => ("", "~/"),
+            PathRoot::Absolute => ("/", ""),
         };
         if *port == DEFAULT_PORT {
             let mut spellings = Vec1::from_one(format!("{user}@{host}:{scp_root}"));
@@ -206,8 +206,8 @@ pub fn split(s: &str) -> Result<(Address, &str), ParseAddressError> {
                 .ok_or_else(|| ParseAddressError::Port(port.to_owned()))?,
         };
         let (root, path) = match path.strip_prefix("~/") {
-            Some(path) => (Root::Home, path),
-            None => (Root::Absolute, path),
+            Some(path) => (PathRoot::Home, path),
+            None => (PathRoot::Absolute, path),
         };
         (user, host, port, root, path)
     } else {
@@ -215,8 +215,8 @@ pub fn split(s: &str) -> Result<(Address, &str), ParseAddressError> {
         let (host, rest) = split_host(rest);
         let path = rest.strip_prefix(':').ok_or(ParseAddressError::Syntax)?;
         let (root, path) = match path.strip_prefix('/') {
-            Some(path) => (Root::Absolute, path),
-            None => (Root::Home, path.strip_prefix("~/").unwrap_or(path)),
+            Some(path) => (PathRoot::Absolute, path),
+            None => (PathRoot::Home, path.strip_prefix("~/").unwrap_or(path)),
         };
         (user, host, DEFAULT_PORT, root, path)
     };

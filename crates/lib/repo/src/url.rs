@@ -116,8 +116,8 @@ impl Url {
     /// The path to ask the upstream git server for.
     pub fn upstream_path(&self) -> String {
         let root = match self.address.root {
-            crate::Root::Home => "",
-            crate::Root::Absolute => "/",
+            crate::PathRoot::Home => "",
+            crate::PathRoot::Absolute => "/",
         };
         let suffix = if self.git_suffix { ".git" } else { "" };
         format!("{root}{}{suffix}", self.path)
@@ -144,7 +144,7 @@ mod tests {
         assert_eq!(u.address.user.as_str(), "git");
         assert_eq!(u.address.host.as_str(), "github.com");
         assert_eq!(u.address.port, crate::DEFAULT_PORT);
-        assert_eq!(u.address.root, crate::Root::Home);
+        assert_eq!(u.address.root, crate::PathRoot::Home);
         assert_eq!(u.path.as_str(), "myorg/backend");
         assert!(u.git_suffix);
         assert_eq!(u.upstream_path(), "myorg/backend.git");
@@ -156,7 +156,7 @@ mod tests {
         let u = url("ssh://git@git.corp.example:2222/team/sub/proj");
         assert_eq!(u.address.host.as_str(), "git.corp.example");
         assert_eq!(u.address.port.get(), 2222);
-        assert_eq!(u.address.root, crate::Root::Absolute);
+        assert_eq!(u.address.root, crate::PathRoot::Absolute);
         assert_eq!(u.path.as_str(), "team/sub/proj");
         assert_eq!(u.upstream_path(), "/team/sub/proj");
         assert_eq!(

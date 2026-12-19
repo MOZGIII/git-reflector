@@ -338,7 +338,7 @@ pub enum AccessError {
 
     /// The URL pattern is invalid.
     #[error("url: {0}")]
-    Pattern(gr_repo::ParsePatternError),
+    Pattern(gr_repo::ParseUrlPatternError),
 
     /// `push_refs` or `allow_delete` is set on a read-only rule.
     #[error("push_refs and allow_delete need allow = \"rw\"")]
