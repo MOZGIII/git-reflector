@@ -16,7 +16,7 @@ pub const SIGNATURE: &str =
 
 /// A pkt-line holding `payload`: its length in four hex digits, header included, then the
 /// payload.
-pub fn pkt(payload: impl AsRef<[u8]>) -> Vec<u8> {
+pub fn line(payload: impl AsRef<[u8]>) -> Vec<u8> {
     let payload = payload.as_ref();
     let mut line = format!("{:04x}", payload.len() + 4).into_bytes();
     line.extend_from_slice(payload);
@@ -38,12 +38,12 @@ pub fn create(refname: &str) -> String {
 pub fn push(commands: &[String]) -> Vec<u8> {
     let mut list = Vec::new();
     for (index, command) in commands.iter().enumerate() {
-        let line = if index == 0 {
+        let payload = if index == 0 {
             format!("{command}\0report-status\n")
         } else {
             format!("{command}\n")
         };
-        list.extend(pkt(line));
+        list.extend(line(payload));
     }
     list.extend_from_slice(FLUSH);
     list
@@ -54,34 +54,34 @@ pub fn push(commands: &[String]) -> Vec<u8> {
 pub fn signed_push(commands: &[String], signature: &str) -> Vec<u8> {
     let mut list = certificate_start();
     for command in commands {
-        list.extend(pkt(format!("{command}\n")));
+        list.extend(line(format!("{command}\n")));
     }
-    for line in signature.lines() {
-        list.extend(pkt(format!("{line}\n")));
+    for signature_line in signature.lines() {
+        list.extend(line(format!("{signature_line}\n")));
     }
-    list.extend(pkt("push-cert-end\n"));
+    list.extend(line("push-cert-end\n"));
     list.extend_from_slice(FLUSH);
     list
 }
 
 /// The start of a push certificate, up to and including the blank line after its header.
 pub fn certificate_start() -> Vec<u8> {
-    let mut start = pkt("push-cert\0report-status\n");
-    for line in [
+    let mut start = line("push-cert\0report-status\n");
+    for payload in [
         "certificate version 0.1\n",
         "pusher SHA256:x 1 +0000\n",
         "pushee ssh://reflector/x\n",
         "nonce 1-ab\n",
         "\n",
     ] {
-        start.extend(pkt(line));
+        start.extend(line(payload));
     }
     start
 }
 
 /// The ref advertisement `git-receive-pack` sends first for an empty repository.
 pub fn receive_pack_advertisement() -> Vec<u8> {
-    let mut advertisement = pkt(format!(
+    let mut advertisement = line(format!(
         "{ZERO} capabilities^{{}}\0report-status delete-refs ofs-delta\n"
     ));
     advertisement.extend_from_slice(FLUSH);
@@ -90,7 +90,7 @@ pub fn receive_pack_advertisement() -> Vec<u8> {
 
 /// The ref advertisement `git-upload-pack` sends first, with one ref, `refs/heads/main`.
 pub fn upload_pack_advertisement() -> Vec<u8> {
-    let mut advertisement = pkt(format!("{ONE} refs/heads/main\0multi_ack side-band-64k\n"));
+    let mut advertisement = line(format!("{ONE} refs/heads/main\0multi_ack side-band-64k\n"));
     advertisement.extend_from_slice(FLUSH);
     advertisement
 }

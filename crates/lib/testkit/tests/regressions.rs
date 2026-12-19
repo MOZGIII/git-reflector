@@ -253,22 +253,22 @@ async fn a_nul_in_a_push_certificate_moves_nothing() {
     let scenario = guarded().await;
     // git reads certificate lines only up to a NUL, so it would see `main` here.
     let mut push = gr_testkit::pkt::certificate_start();
-    push.truncate(push.len() - gr_testkit::pkt::pkt("\n").len());
-    push.extend(gr_testkit::pkt::pkt("\0"));
-    push.extend(gr_testkit::pkt::pkt("\n"));
-    push.extend(gr_testkit::pkt::pkt(format!(
+    push.truncate(push.len() - gr_testkit::pkt::line("\n").len());
+    push.extend(gr_testkit::pkt::line("\0"));
+    push.extend(gr_testkit::pkt::line("\n"));
+    push.extend(gr_testkit::pkt::line(format!(
         "{}\n",
         gr_testkit::pkt::create("refs/heads/main")
     )));
-    push.extend(gr_testkit::pkt::pkt("\0\n\n"));
-    push.extend(gr_testkit::pkt::pkt(format!(
+    push.extend(gr_testkit::pkt::line("\0\n\n"));
+    push.extend(gr_testkit::pkt::line(format!(
         "{}\n",
         gr_testkit::pkt::create("refs/heads/agent/x")
     )));
     for line in gr_testkit::pkt::SIGNATURE.lines() {
-        push.extend(gr_testkit::pkt::pkt(format!("{line}\n")));
+        push.extend(gr_testkit::pkt::line(format!("{line}\n")));
     }
-    push.extend(gr_testkit::pkt::pkt("push-cert-end\n"));
+    push.extend(gr_testkit::pkt::line("push-cert-end\n"));
     push.extend_from_slice(gr_testkit::pkt::FLUSH);
     let output = scenario
         .alice()
@@ -283,7 +283,7 @@ async fn a_nul_in_a_push_certificate_moves_nothing() {
 async fn a_push_cut_off_inside_its_certificate_sends_nothing() {
     let scenario = guarded().await;
     let mut push = gr_testkit::pkt::certificate_start();
-    push.extend(gr_testkit::pkt::pkt(format!(
+    push.extend(gr_testkit::pkt::line(format!(
         "{}\n",
         gr_testkit::pkt::create("refs/heads/main")
     )));
