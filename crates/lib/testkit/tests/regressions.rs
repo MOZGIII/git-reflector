@@ -210,12 +210,14 @@ async fn upstream_errors_stay_with_the_reflector() {
 }
 
 /// Rules that let alice push only to `refs/heads/agent/*` of `/srv/guarded`.
-const GUARDED: &str = "[[repositories]]\n\
-                       identities = [\"alice\"]\n\
-                       url = \"ssh://git@127.0.0.1:PORT/srv/guarded\"\n\
-                       allow = \"rw\"\n\
-                       push_refs = [\"refs/heads/agent/*\"]\n\
-                       upstream_credential = \"up\"\n";
+const GUARDED: &str = indoc::indoc! {r#"
+    [[repositories]]
+    identities = ["alice"]
+    url = "ssh://git@127.0.0.1:PORT/srv/guarded"
+    allow = "rw"
+    push_refs = ["refs/heads/agent/*"]
+    upstream_credential = "up"
+"#};
 
 /// A scenario with [`GUARDED`] ahead of the standard rules, so it decides for /srv/guarded.
 async fn guarded() -> gr_testkit::Scenario {
@@ -351,7 +353,10 @@ async fn a_graceful_stop_waits_for_a_transfer_and_then_finishes() {
 }
 
 /// A limit of one second for the upstream, so the timeout tests take a second.
-const QUICK_UPSTREAM: &str = "[limits]\nupstream_timeout_seconds = 1\n";
+const QUICK_UPSTREAM: &str = indoc::indoc! {"
+    [limits]
+    upstream_timeout_seconds = 1
+"};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upstream_that_never_answers_the_login_times_out() {

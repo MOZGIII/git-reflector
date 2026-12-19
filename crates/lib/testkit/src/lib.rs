@@ -68,23 +68,25 @@ impl Scenario {
     /// key is pinned, and the reflector logs in to it with the key file `upstream_key`.
     pub fn config(upstream: &FakeUpstream, alice: &ssh_key::PrivateKey, rules: &str) -> String {
         let port = upstream.addr.port();
-        format!(
-            "[identities]\n\
-             alice = [\"{alice}\"]\n\
-             [upstream_credentials]\n\
-             up = [{{ key_file = \"upstream_key\" }}]\n\
-             [hosts.\"127.0.0.1:{port}\"]\n\
-             git_suffix = \"ignored\"\n\
-             keys = [\"{host_key}\"]\n\
-             [[rewrites]]\n\
-             path = \"/up/*\"\n\
-             url = \"ssh://git@127.0.0.1:{port}/srv/*\"\n\
-             {rules}\n\
-             [[repositories]]\n\
-             identities = [\"alice\"]\n\
-             url = \"ssh://git@127.0.0.1:{port}/srv/*\"\n\
-             allow = \"rw\"\n\
-             upstream_credential = \"up\"\n",
+        indoc::formatdoc!(
+            r#"
+            [identities]
+            alice = ["{alice}"]
+            [upstream_credentials]
+            up = [{{ key_file = "upstream_key" }}]
+            [hosts."127.0.0.1:{port}"]
+            git_suffix = "ignored"
+            keys = ["{host_key}"]
+            [[rewrites]]
+            path = "/up/*"
+            url = "ssh://git@127.0.0.1:{port}/srv/*"
+            {rules}
+            [[repositories]]
+            identities = ["alice"]
+            url = "ssh://git@127.0.0.1:{port}/srv/*"
+            allow = "rw"
+            upstream_credential = "up"
+            "#,
             alice = keys::line(alice.public_key()),
             host_key = keys::line(&upstream.host_key),
         )

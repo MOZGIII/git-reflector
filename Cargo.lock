@@ -974,6 +974,7 @@ dependencies = [
  "gr-config-loader",
  "gr-server",
  "gr-upstream",
+ "indoc",
  "mitsein",
  "rand",
  "russh",

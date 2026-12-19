@@ -37,6 +37,12 @@ export const code = {
     cargoCacheKey: "zigbuild",
     passZigbuildTarget: true,
   },
+  fuzzCheck: {
+    name: "cargo check (fuzz targets)",
+    cargoCommand: "check",
+    cargoArgs: "--manifest-path fuzz/Cargo.toml",
+    platformIndependent: true,
+  },
   fmt: {
     name: "cargo fmt",
     cargoCommand: "fmt",

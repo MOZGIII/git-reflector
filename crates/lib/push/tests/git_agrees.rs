@@ -4,7 +4,8 @@
 //! Each list goes to `git receive-pack` on a scratch repository whose `pre-receive` hook
 //! records the updates git parsed and then refuses them, so no ref ever moves. The rules allow
 //! every update, so the inspector refuses only lists it can't read, and the comparison is of
-//! what each one reads. Without `git` on the PATH, the tests say so and pass.
+//! what each one reads. git runs without the user's and the system's configuration, which could
+//! turn the hook off. Without `git` on the PATH, the tests say so and pass.
 
 /// Rules that allow every update.
 fn rules() -> gr_policy::PushRules {
@@ -39,6 +40,9 @@ struct Upstream {
     /// The file the hook writes.
     parsed: std::path::PathBuf,
 
+    /// An empty file, which git gets as the user's configuration.
+    config: std::path::PathBuf,
+
     /// The commit the updates point at.
     commit: String,
 }
@@ -58,9 +62,13 @@ impl Upstream {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let repo = dir.join("repo.git");
+        let config = dir.join("gitconfig");
+        std::fs::write(&config, "").unwrap();
         let git = |args: &[&str]| {
             let output = std::process::Command::new("git")
                 .args(args)
+                .env("GIT_CONFIG_GLOBAL", &config)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("GIT_AUTHOR_NAME", "t")
                 .env("GIT_AUTHOR_EMAIL", "t@t")
                 .env("GIT_COMMITTER_NAME", "t")
@@ -89,6 +97,7 @@ impl Upstream {
         Some(Self {
             repo,
             parsed,
+            config,
             commit,
         })
     }
@@ -100,6 +109,8 @@ impl Upstream {
         let mut child = std::process::Command::new("git")
             .arg("receive-pack")
             .arg(&self.repo)
+            .env("GIT_CONFIG_GLOBAL", &self.config)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
