@@ -1,2 +1,5 @@
-# cargo-sort formatting; matches `.editorconfig` and `taplo.toml`.
+# Formatting for `cargo sort`. taplo owns the TOML layout and indents with two
+# spaces, as `.editorconfig` says; `cargo sort` agrees here so the two never
+# fight over a manifest.
 indent_count = 2
+max_array_line_len = 120
