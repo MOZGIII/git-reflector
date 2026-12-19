@@ -542,3 +542,32 @@ async fn a_large_push_in_small_pieces_goes_through_promptly() {
     assert_eq!(entry.refs.len(), 35_000);
     assert!(started.elapsed() < gr_testkit::PATIENCE);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_audit_entry_names_a_repository_with_its_git_suffix() {
+    let scenario = pushing("").await;
+    // On this host `x` and `x.git` are different repositories, the default.
+    let config = gr_testkit::Scenario::config(&scenario.upstream, &scenario.alice, "")
+        .replace("git_suffix = \"ignored\"\n", "");
+    let key_files = gr_testkit::reflector::key_files([("upstream_key", &scenario.upstream_key)]);
+    scenario.reflector.reload(&config, key_files);
+    let alice = scenario.alice().await;
+    // The rule for `/srv/*` doesn't reach `repo.git` there, and the refusal says which was asked.
+    for (index, (path, suffix, status)) in [
+        ("/up/repo.git", "/srv/repo.git", 1),
+        ("/up/repo", "/srv/repo", 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let command = format!("git-upload-pack '{path}'");
+        let output = alice.run(&command, b"").await;
+        assert_eq!(output.exit_status, Some(status), "{output:?}");
+        if status == 1 {
+            let refusal = format!("to use ssh://git@{}{suffix}\n", scenario.upstream.addr);
+            assert!(output.stderr_text().ends_with(&refusal), "{output:?}");
+        }
+        let entry = scenario.reflector.audit.wait_for(index).await;
+        assert!(entry.url.as_deref().unwrap().ends_with(suffix), "{entry:?}");
+    }
+}
