@@ -1,5 +1,7 @@
 //! The commands clients may run: the git services, and nothing else.
 
+use mitsein::prelude::*;
+
 /// A git service a client may run over SSH, named as the program git runs on the server side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::Display)]
 pub enum GitService {
@@ -36,14 +38,14 @@ pub struct Command {
 /// A repository path as a client asks for it: not empty, and without quotes, backslashes,
 /// spaces or control characters.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RequestPath(String);
+pub struct RequestPath(String1);
 
 impl RequestPath {
     /// Checks `s` and wraps it, or returns `None` if it isn't a valid path.
     fn parse(s: &str) -> Option<Self> {
-        let valid = !s.is_empty()
-            && !s.contains(|c: char| c.is_control() || matches!(c, '\'' | '"' | '\\' | ' '));
-        valid.then(|| Self(s.to_owned()))
+        let valid = !s.contains(|c: char| c.is_control() || matches!(c, '\'' | '"' | '\\' | ' '));
+        let path = String1::try_from(s).ok()?;
+        valid.then_some(Self(path))
     }
 
     /// The path.
@@ -52,10 +54,10 @@ impl RequestPath {
     }
 }
 
-/// A `GIT_PROTOCOL` value a client may pass on: at most 64 characters, of letters, digits and
+/// A `GIT_PROTOCOL` value a client may pass on: from 1 to 64 characters, of letters, digits and
 /// `=:.,_-`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GitProtocol(String);
+pub struct GitProtocol(String1);
 
 /// A string that isn't a `GIT_PROTOCOL` value a client may pass on.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -69,10 +71,9 @@ impl std::str::FromStr for GitProtocol {
         let valid = s.len() <= Self::MAX_LEN
             && s.chars()
                 .all(|c| c.is_ascii_alphanumeric() || "=:.,_-".contains(c));
-        if valid {
-            Ok(Self(s.to_owned()))
-        } else {
-            Err(ParseGitProtocolError(s.to_owned()))
+        match String1::try_from(s) {
+            Ok(value) if valid => Ok(Self(value)),
+            _ => Err(ParseGitProtocolError(s.to_owned())),
         }
     }
 }
@@ -139,7 +140,7 @@ mod tests {
             parse("git-upload-pack '/github/a/b.git'"),
             Ok(super::Command {
                 service: super::GitService::UploadPack,
-                path: super::RequestPath("/github/a/b.git".to_owned()),
+                path: super::RequestPath("/github/a/b.git".try_into().unwrap()),
             })
         );
         let push = parse("git receive-pack 'x/y'").unwrap();
@@ -179,6 +180,7 @@ mod tests {
         assert!(parse("version=2").is_ok());
         assert!(parse("version=2:object-format=sha256").is_ok());
         assert!(parse("a b").is_err());
+        assert!(parse("").is_err());
         assert!(parse(&"x".repeat(65)).is_err());
     }
 }

@@ -29,6 +29,21 @@ async fn pushing(rules: &str) -> gr_testkit::Scenario {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_empty_git_protocol_is_refused() {
+    let scenario = pushing("").await;
+    let alice = scenario.alice().await;
+    let mut channel = alice.channel().await;
+    channel.set_env(true, "GIT_PROTOCOL", "").await.unwrap();
+    let reply = tokio::time::timeout(gr_testkit::PATIENCE, channel.wait())
+        .await
+        .unwrap();
+    assert!(
+        matches!(reply, Some(russh::ChannelMsg::Failure)),
+        "{reply:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn data_and_requests_before_a_command_dont_freeze_the_session() {
     let scenario = pushing("").await;
     let alice = scenario.alice().await;
