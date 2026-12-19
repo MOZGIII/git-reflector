@@ -170,16 +170,23 @@ pub enum ExecError {
     Closed,
 }
 
-/// What a login offered an upstream host.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Offered {
+/// The keys a login offered an upstream host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OfferedKeys {
     /// The key in a key file.
-    #[error("key file {}", .0.display())]
     KeyFile(std::path::PathBuf),
 
     /// The SSH agent's keys that fit the credential.
-    #[error("the SSH agent key(s)")]
-    AgentKeys,
+    Agent,
+}
+
+impl std::fmt::Display for OfferedKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::KeyFile(path) => write!(f, "key file {}", path.display()),
+            Self::Agent => f.write_str("the SSH agent key(s)"),
+        }
+    }
 }
 
 /// Why logging in to an upstream host failed.
@@ -212,7 +219,7 @@ pub enum LoginError {
         host: String,
 
         /// What was offered.
-        offered: Offered,
+        offered: OfferedKeys,
     },
 
     /// The SSH session failed during the login.
@@ -262,7 +269,7 @@ pub async fn connect(
         }
     };
 
-    let logging_in = log_in(handle, target, credentials, key_files);
+    let logging_in = log_in_with_first(handle, target, credentials, key_files);
     match tokio::time::timeout(target.timeout.get(), logging_in).await {
         Ok(logged_in) => logged_in.map_err(ConnectError::Login),
         Err(_) => Err(ConnectError::Timeout(target_name)),
@@ -271,14 +278,14 @@ pub async fn connect(
 
 /// Logs in on `handle` with the first of `credentials` that works, or returns why each one
 /// tried didn't.
-async fn log_in(
+async fn log_in_with_first(
     mut handle: russh::client::Handle<HostKeyChecker>,
     target: Target<'_>,
     credentials: &Slice1<gr_config::Credential>,
     key_files: &KeyFiles,
 ) -> Result<Connection, Vec1<LoginError>> {
     let (first, rest) = credentials.split_first();
-    let mut failures = match login(&mut handle, target, first, key_files).await {
+    let mut failures = match log_in_with(&mut handle, target, first, key_files).await {
         Ok(()) => {
             return Ok(Connection {
                 handle,
@@ -292,7 +299,7 @@ async fn log_in(
         if matches!(failures.last(), LoginError::Session(_)) {
             break;
         }
-        match login(&mut handle, target, credential, key_files).await {
+        match log_in_with(&mut handle, target, credential, key_files).await {
             Ok(()) => {
                 return Ok(Connection {
                     handle,
@@ -306,7 +313,7 @@ async fn log_in(
 }
 
 /// Logs in to the host `target` names with `credential`.
-async fn login(
+async fn log_in_with(
     handle: &mut russh::client::Handle<HostKeyChecker>,
     target: Target<'_>,
     credential: &gr_config::Credential,
@@ -335,7 +342,7 @@ async fn login(
             } else {
                 Err(LoginError::Rejected {
                     host: address.host.to_string(),
-                    offered: Offered::KeyFile(key_file.path.clone()),
+                    offered: OfferedKeys::KeyFile(key_file.path.clone()),
                 })
             }
         }
@@ -367,7 +374,7 @@ async fn login(
                 Some(error) if !offered => Err(LoginError::AgentSign(Box::new(error))),
                 _ => Err(LoginError::Rejected {
                     host: address.host.to_string(),
-                    offered: Offered::AgentKeys,
+                    offered: OfferedKeys::Agent,
                 }),
             }
         }
