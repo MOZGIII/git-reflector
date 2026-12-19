@@ -2,6 +2,7 @@
 
 mod access;
 mod identity;
+mod ref_glob;
 mod ref_name;
 mod rewrite;
 
@@ -9,6 +10,7 @@ pub use self::access::{
     AccessRule, Permission, PushRules, RefChange, RefFilter, RefUpdateError, WriteGrant,
 };
 pub use self::identity::{IdentityName, ParseIdentityNameError};
+pub use self::ref_glob::{ParseRefGlobError, RefGlob};
 pub use self::ref_name::{ParseRefNameError, RefName};
 pub use self::rewrite::{ResolveError, Rewrite};
 
@@ -191,7 +193,7 @@ mod tests {
                     url: "git@github.com:myorg/backend".parse().unwrap(),
                     permission: crate::Permission::Write(crate::PushRules {
                         refs: crate::RefFilter::Matching(Vec1::from_one(
-                            "refs/heads/agent/*".to_owned(),
+                            "refs/heads/agent/*".parse().unwrap(),
                         )),
                         allow_delete: false,
                     }),

@@ -322,6 +322,7 @@ fn rejects_bad_configs() {
         rule("allow = \"ro\"\npush_refs = [\"refs/heads/*\"]"),
         rule("allow = \"ro\"\nallow_delete = false"),
         rule("allow = \"rw\"\npush_refs = []"),
+        rule("allow = \"rw\"\npush_refs = [\"\"]"),
         rule("allow = \"maybe\""),
         rule("allow = \"ro\"").replace("identities = [\"a\"]", "identities = []"),
         rule("allow = \"ro\"").replace("identities = [\"a\"]", "identities = [\"b\"]"),

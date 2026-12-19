@@ -4,7 +4,9 @@
 fn rules() -> gr_policy::PushRules {
     gr_policy::PushRules {
         refs: gr_policy::RefFilter::Matching(
-            vec!["refs/heads/agent/*".to_owned()].try_into().unwrap(),
+            vec!["refs/heads/agent/*".parse().unwrap()]
+                .try_into()
+                .unwrap(),
         ),
         allow_delete: false,
     }

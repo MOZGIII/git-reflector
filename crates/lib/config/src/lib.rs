@@ -347,6 +347,10 @@ pub enum AccessError {
     /// `push_refs` lists nothing, so no push could change anything.
     #[error("push_refs is empty; leave it out to allow any ref")]
     EmptyPushRefs,
+
+    /// An entry of `push_refs` is no ref glob.
+    #[error("push_refs: {0}")]
+    PushRef(#[from] gr_policy::ParseRefGlobError),
 }
 
 /// Something in a configuration that is allowed but likely a mistake.
@@ -673,9 +677,15 @@ fn parse_access(
         file::Permission::Rw => {
             let refs = match raw.push_refs {
                 None => gr_policy::RefFilter::Any,
-                Some(globs) => gr_policy::RefFilter::Matching(
-                    globs.try_into().map_err(|_| AccessError::EmptyPushRefs)?,
-                ),
+                Some(globs) => {
+                    let globs = globs
+                        .iter()
+                        .map(|glob| glob.parse())
+                        .collect::<Result<Vec<gr_policy::RefGlob>, _>>()?;
+                    gr_policy::RefFilter::Matching(
+                        globs.try_into().map_err(|_| AccessError::EmptyPushRefs)?,
+                    )
+                }
             };
             gr_policy::Permission::Write(gr_policy::PushRules {
                 refs,

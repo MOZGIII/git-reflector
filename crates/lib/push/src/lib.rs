@@ -277,7 +277,7 @@ mod tests {
                 Some(globs) => gr_policy::RefFilter::Matching(
                     globs
                         .iter()
-                        .map(|g| (*g).to_owned())
+                        .map(|glob| glob.parse().unwrap())
                         .collect::<Vec<_>>()
                         .try_into()
                         .unwrap(),

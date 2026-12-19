@@ -45,7 +45,7 @@ pub enum RefFilter {
     Any,
 
     /// Refs that match one of these globs, such as `refs/heads/agent/*`.
-    Matching(Vec1<String>),
+    Matching(Vec1<crate::RefGlob>),
 }
 
 /// What a push does to a ref.
@@ -79,11 +79,7 @@ impl PushRules {
         match &self.refs {
             RefFilter::Any => Ok(()),
             RefFilter::Matching(globs) => {
-                let case = gr_repo::glob::Case::Sensitive;
-                if globs
-                    .iter()
-                    .any(|glob| gr_repo::glob::matches(glob, refname.as_str(), case))
-                {
+                if globs.iter().any(|glob| glob.matches(refname)) {
                     Ok(())
                 } else {
                     Err(RefUpdateError::Ref(refname.clone()))
@@ -119,7 +115,7 @@ mod tests {
     /// Rules that allow pushing to agent branches, without deletes.
     fn agent_branches() -> crate::PushRules {
         crate::PushRules {
-            refs: crate::RefFilter::Matching(Vec1::from_one("refs/heads/agent/*".to_owned())),
+            refs: crate::RefFilter::Matching(Vec1::from_one("refs/heads/agent/*".parse().unwrap())),
             allow_delete: false,
         }
     }

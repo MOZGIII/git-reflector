@@ -878,7 +878,11 @@ fn check(
             if let gr_policy::Permission::Write(push) = &rule.permission {
                 let refs = match &push.refs {
                     gr_policy::RefFilter::Any => "any".to_owned(),
-                    gr_policy::RefFilter::Matching(globs) => globs.join(", "),
+                    gr_policy::RefFilter::Matching(globs) => globs
+                        .iter()
+                        .map(gr_policy::RefGlob::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", "),
                 };
                 println!("  push_refs: {refs}; allow_delete = {}", push.allow_delete);
             }
