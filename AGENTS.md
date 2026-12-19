@@ -17,7 +17,7 @@ On top of the guide:
   `crates/lib/repo-url` holds `gr-repo-url`. The binary keeps the project's full name,
   `git-reflector`, the one exception to the shared prefix.
 - Data types do no I/O. Types that hold data, such as those in `gr-config`, `-policy`,
-  `-repo-url` and `-audit`, don't touch the file system, the clock, the environment or the
+  `-repo-url` and `-audit-log`, don't touch the file system, the clock, the environment or the
   network; the code that uses them does, and passes in what they need.
 - A crate's prelude is imported whole, as preludes are meant to be, an exception to R-USE-1:
   `use mitsein::prelude::*;` in each module that needs it, then `Vec1` and `Slice1` by their bare

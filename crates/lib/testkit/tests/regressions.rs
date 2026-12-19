@@ -142,7 +142,7 @@ async fn a_client_that_leaves_ends_the_relay_even_when_the_upstream_ignores_eof(
     let entry = scenario.reflector.audit.wait_for(0).await;
     assert_eq!(
         entry.outcome,
-        gr_audit::Outcome::Error {
+        gr_audit_log::Outcome::Error {
             reason: "the client went away".to_owned()
         }
     );
@@ -169,7 +169,7 @@ async fn an_upstream_that_closes_without_an_exit_status_is_a_failure() {
     assert_eq!(output.exit_status, Some(1));
     let entry = scenario.reflector.audit.wait_for(0).await;
     assert!(
-        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("without an exit status")),
+        matches!(&entry.outcome, gr_audit_log::Outcome::Error { reason } if reason.contains("without an exit status")),
         "{entry:?}"
     );
 }
@@ -191,7 +191,7 @@ async fn an_upstream_that_refuses_the_command_is_a_failure() {
     assert_eq!(output.exit_status, Some(1));
     let entry = scenario.reflector.audit.wait_for(0).await;
     assert!(
-        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("refused")),
+        matches!(&entry.outcome, gr_audit_log::Outcome::Error { reason } if reason.contains("refused")),
         "{entry:?}"
     );
 }
@@ -219,7 +219,7 @@ async fn upstream_errors_stay_with_the_reflector() {
     // The reason is in the audit entry.
     let entry = scenario.reflector.audit.wait_for(0).await;
     assert!(
-        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("rejected")),
+        matches!(&entry.outcome, gr_audit_log::Outcome::Error { reason } if reason.contains("rejected")),
         "{entry:?}"
     );
 }
@@ -391,7 +391,7 @@ async fn an_upstream_that_never_answers_the_login_times_out() {
     assert_eq!(output.exit_status, Some(1));
     let entry = scenario.reflector.audit.wait_for(0).await;
     assert!(
-        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("timed out")),
+        matches!(&entry.outcome, gr_audit_log::Outcome::Error { reason } if reason.contains("timed out")),
         "{entry:?}"
     );
 }
@@ -413,7 +413,7 @@ async fn an_upstream_that_never_starts_the_command_times_out() {
     assert_eq!(output.exit_status, Some(1));
     let entry = scenario.reflector.audit.wait_for(0).await;
     assert!(
-        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("timed out")),
+        matches!(&entry.outcome, gr_audit_log::Outcome::Error { reason } if reason.contains("timed out")),
         "{entry:?}"
     );
 }
@@ -485,7 +485,7 @@ async fn an_agent_that_signs_with_no_key_is_reported() {
     assert_eq!(output.exit_status, Some(1));
     let entry = reflector.audit.wait_for(0).await;
     assert!(
-        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("refused to sign")),
+        matches!(&entry.outcome, gr_audit_log::Outcome::Error { reason } if reason.contains("refused to sign")),
         "{entry:?}"
     );
 }
@@ -520,7 +520,7 @@ async fn a_hard_stop_ends_a_transfer_whose_client_stopped_reading() {
     );
     let entry = reflector.audit.wait_for(0).await;
     assert!(
-        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("cut off")),
+        matches!(&entry.outcome, gr_audit_log::Outcome::Error { reason } if reason.contains("cut off")),
         "{entry:?}"
     );
     drop(channel);

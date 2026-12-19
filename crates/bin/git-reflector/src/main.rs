@@ -673,7 +673,7 @@ fn serve(
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
         let (audit_path, audit_path_receiver) =
             tokio::sync::watch::channel(setup.config.audit_log.clone());
-        let (audit, audit_writer) = gr_audit_file::Appender::start(audit_path_receiver);
+        let (audit, audit_writer) = gr_audit_log_file::Appender::start(audit_path_receiver);
         let (setup, setup_receiver) = tokio::sync::watch::channel(std::sync::Arc::new(setup));
         let targets = std::sync::Arc::new(reload::Targets {
             config_path,

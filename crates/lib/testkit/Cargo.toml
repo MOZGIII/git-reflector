@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-gr-audit = { workspace = true }
+gr-audit-log = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-server = { workspace = true }

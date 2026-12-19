@@ -845,7 +845,7 @@ dependencies = [
  "clap",
  "dirs",
  "envfury",
- "gr-audit-file",
+ "gr-audit-log-file",
  "gr-config",
  "gr-config-loader",
  "gr-policy",
@@ -866,7 +866,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gr-audit"
+name = "gr-audit-log"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -874,10 +874,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "gr-audit-file"
+name = "gr-audit-log-file"
 version = "0.1.0"
 dependencies = [
- "gr-audit",
+ "gr-audit-log",
  "tokio",
  "tracing",
 ]
@@ -975,7 +975,7 @@ dependencies = [
 name = "gr-ssh-server"
 version = "0.1.0"
 dependencies = [
- "gr-audit",
+ "gr-audit-log",
  "gr-config",
  "gr-git-push-inspection",
  "gr-policy",
@@ -998,7 +998,7 @@ name = "gr-testkit"
 version = "0.1.0"
 dependencies = [
  "futures",
- "gr-audit",
+ "gr-audit-log",
  "gr-config-loader",
  "gr-ssh-client",
  "gr-ssh-server",

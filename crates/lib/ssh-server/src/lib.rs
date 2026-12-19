@@ -72,7 +72,7 @@ impl ShutdownTokens {
 ///
 /// Each connection works from the setup `setup` holds when it is accepted, so a new setup
 /// applies to the connections after it.
-pub async fn run<L: gr_audit::Log>(
+pub async fn run<L: gr_audit_log::Log>(
     setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
     host_keys: Vec1<ssh_key::PrivateKey>,
     listen: std::net::SocketAddr,
@@ -86,7 +86,7 @@ pub async fn run<L: gr_audit::Log>(
 }
 
 /// As [`run`], on a listener bound already.
-pub async fn serve_on<L: gr_audit::Log>(
+pub async fn serve_on<L: gr_audit_log::Log>(
     listener: tokio::net::TcpListener,
     setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
     host_keys: Vec1<ssh_key::PrivateKey>,
@@ -204,7 +204,7 @@ impl SessionConfigs {
 
 /// Runs the SSH session on `stream` until it ends or `disconnect` says to end it. A client
 /// that hasn't logged in, as `login` reports, by `deadline` is disconnected.
-async fn serve<L: gr_audit::Log>(
+async fn serve<L: gr_audit_log::Log>(
     config: std::sync::Arc<russh::server::Config>,
     stream: tokio::net::TcpStream,
     connection: Connection<L>,
@@ -358,7 +358,7 @@ async fn finish(channel: &russh::Channel<russh::server::Msg>, status: u32) {
     let _ = channel.close().await;
 }
 
-impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
+impl<L: gr_audit_log::Log> russh::server::Handler for Connection<L> {
     type Error = russh::Error;
 
     async fn auth_publickey_offered(

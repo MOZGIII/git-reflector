@@ -12,7 +12,7 @@ pub struct Request<L> {
     pub setup: std::sync::Arc<crate::Setup>,
 
     /// The audit entry to fill in.
-    pub entry: gr_audit::Entry,
+    pub entry: gr_audit_log::Entry,
 
     /// The identity the client logged in as.
     pub identity: gr_policy::IdentityName,
@@ -107,7 +107,7 @@ impl AllowedService {
 }
 
 /// Decides `request`, relays it if allowed, and records it in the audit log.
-pub async fn handle<L: gr_audit::Log>(request: Request<L>) {
+pub async fn handle<L: gr_audit_log::Log>(request: Request<L>) {
     let Request {
         client,
         place: _place,
@@ -148,8 +148,8 @@ pub async fn handle<L: gr_audit::Log>(request: Request<L>) {
 }
 
 /// Marks `entry` as refused for `reason`.
-fn mark_denied(entry: &mut gr_audit::Entry, reason: String) {
-    entry.outcome = gr_audit::Outcome::Deny { reason };
+fn mark_denied(entry: &mut gr_audit_log::Entry, reason: String) {
+    entry.outcome = gr_audit_log::Outcome::Deny { reason };
     entry.exit_status = Some(1);
 }
 
@@ -178,7 +178,7 @@ fn decide(
     config: &gr_config::Config,
     identity: &gr_policy::IdentityName,
     command: &str,
-    entry: &mut gr_audit::Entry,
+    entry: &mut gr_audit_log::Entry,
 ) -> Result<Plan, RefusalError> {
     let command: crate::Command = command.parse()?;
     entry.service = Some(command.service.to_string());
@@ -199,7 +199,7 @@ fn decide(
             (grant.index, &grant.rule.upstream_credential, service)
         }
     };
-    entry.rule = Some(gr_audit::AppliedRule {
+    entry.rule = Some(gr_audit_log::AppliedRule {
         repository_rule: index,
         upstream_credential: credential.name.to_string(),
         upstream_credential_index: None,
@@ -212,18 +212,18 @@ fn decide(
 }
 
 /// Records `entry`, finished, in the reflector's log and in `audit`.
-async fn record<L: gr_audit::Log>(audit: &L, entry: gr_audit::Entry) {
+async fn record<L: gr_audit_log::Log>(audit: &L, entry: gr_audit_log::Entry) {
     tracing::info!(target: "audit", "{}", entry.to_line());
     audit.append(entry).await;
 }
 
 /// Runs `plan` upstream and copies data both ways until the upstream is done, checking a push
 /// against its limits on the way.
-async fn relay<L: gr_audit::Log>(
+async fn relay<L: gr_audit_log::Log>(
     client: russh::Channel<russh::server::Msg>,
     setup: &crate::Setup,
     audit: &L,
-    mut entry: gr_audit::Entry,
+    mut entry: gr_audit_log::Entry,
     plan: Plan,
     git_protocol: Option<crate::command::GitProtocol>,
     abort: &tokio_util::sync::CancellationToken,
@@ -299,7 +299,7 @@ async fn relay<L: gr_audit::Log>(
     if let Some(rule) = &mut entry.rule {
         rule.upstream_credential_index = Some(upstream.credential_index);
     }
-    entry.outcome = gr_audit::Outcome::Allow;
+    entry.outcome = gr_audit_log::Outcome::Allow;
 
     let (mut up_rx, up_tx) = channel.split();
     let (mut client_rx, client_tx) = client.split();
@@ -456,7 +456,7 @@ async fn within_grace<F: Future>(future: F) {
 }
 
 /// Marks `entry` as failed for `reason`.
-fn mark_failed(entry: &mut gr_audit::Entry, reason: String) {
-    entry.outcome = gr_audit::Outcome::Error { reason };
+fn mark_failed(entry: &mut gr_audit_log::Entry, reason: String) {
+    entry.outcome = gr_audit_log::Outcome::Error { reason };
     entry.exit_status = Some(1);
 }

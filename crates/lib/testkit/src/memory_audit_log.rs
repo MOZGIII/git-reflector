@@ -4,14 +4,14 @@
 #[derive(Debug, Clone, Default)]
 pub struct MemoryAuditLog {
     /// The entries, in the order they came.
-    entries: std::sync::Arc<std::sync::Mutex<Vec<gr_audit::Entry>>>,
+    entries: std::sync::Arc<std::sync::Mutex<Vec<gr_audit_log::Entry>>>,
 
     /// Told of each new entry.
     added: std::sync::Arc<tokio::sync::Notify>,
 }
 
-impl gr_audit::Log for MemoryAuditLog {
-    async fn append(&self, entry: gr_audit::Entry) {
+impl gr_audit_log::Log for MemoryAuditLog {
+    async fn append(&self, entry: gr_audit_log::Entry) {
         self.entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -22,7 +22,7 @@ impl gr_audit::Log for MemoryAuditLog {
 
 impl MemoryAuditLog {
     /// The entries so far.
-    pub fn entries(&self) -> Vec<gr_audit::Entry> {
+    pub fn entries(&self) -> Vec<gr_audit_log::Entry> {
         self.entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -34,7 +34,7 @@ impl MemoryAuditLog {
     /// # Panics
     ///
     /// If it doesn't come in time.
-    pub async fn wait_for(&self, index: usize) -> gr_audit::Entry {
+    pub async fn wait_for(&self, index: usize) -> gr_audit_log::Entry {
         self.wait_for_within(index, crate::WAIT_TIMEOUT)
             .await
             .unwrap_or_else(|| panic!("no audit entry {index} in time: {:?}", self.entries()))
@@ -45,7 +45,7 @@ impl MemoryAuditLog {
         &self,
         index: usize,
         wait: std::time::Duration,
-    ) -> Option<gr_audit::Entry> {
+    ) -> Option<gr_audit_log::Entry> {
         let deadline = tokio::time::Instant::now() + wait;
         loop {
             let added = self.added.notified();

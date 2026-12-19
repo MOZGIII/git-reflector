@@ -37,7 +37,7 @@ pub struct OpenSession<L> {
     pub audit: L,
 }
 
-impl<L: gr_audit::Log> OpenSession<L> {
+impl<L: gr_audit_log::Log> OpenSession<L> {
     /// Waits for the channel's command and starts it, or ends the channel without one.
     pub async fn run(mut self) {
         let mut git_protocol = None;
@@ -105,7 +105,7 @@ impl<L: gr_audit::Log> OpenSession<L> {
             client: channel,
             place,
             setup,
-            entry: gr_audit::Entry::new(
+            entry: gr_audit_log::Entry::new(
                 std::time::SystemTime::now(),
                 peer.to_string(),
                 identity.to_string(),

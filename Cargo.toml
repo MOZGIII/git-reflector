@@ -3,8 +3,8 @@ resolver = "3"
 members = ["crates/*/*"]
 
 [workspace.dependencies]
-gr-audit = { path = "crates/lib/audit" }
-gr-audit-file = { path = "crates/lib/audit-file" }
+gr-audit-log = { path = "crates/lib/audit-log" }
+gr-audit-log-file = { path = "crates/lib/audit-log-file" }
 gr-config = { path = "crates/lib/config" }
 gr-config-loader = { path = "crates/lib/config-loader" }
 gr-git-push-inspection = { path = "crates/lib/git-push-inspection" }

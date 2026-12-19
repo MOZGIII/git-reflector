@@ -1,11 +1,11 @@
 [package]
-name = "gr-audit-file"
+name = "gr-audit-log-file"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-gr-audit = { workspace = true }
+gr-audit-log = { workspace = true }
 
 tokio = { workspace = true, features = ["rt", "sync"] }
 tracing = { workspace = true }
