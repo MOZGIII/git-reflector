@@ -122,8 +122,37 @@ enum IdentitiesCommand {
         name: gr_policy::IdentityName,
 
         /// The public key file, such as ~/.ssh/id_ed25519.pub, or - to read the key from stdin.
-        key: std::path::PathBuf,
+        key: KeySource,
     },
+}
+
+/// Where `identities add` reads the public key from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeySource {
+    /// Standard input, which the command line spells `-`.
+    Stdin,
+
+    /// A file.
+    File(std::path::PathBuf),
+}
+
+impl From<std::ffi::OsString> for KeySource {
+    fn from(argument: std::ffi::OsString) -> Self {
+        if argument == "-" {
+            Self::Stdin
+        } else {
+            Self::File(argument.into())
+        }
+    }
+}
+
+impl std::fmt::Display for KeySource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stdin => f.write_str("stdin"),
+            Self::File(path) => write!(f, "{}", path.display()),
+        }
+    }
 }
 
 /// What to do with the service.
@@ -144,10 +173,10 @@ enum ServiceCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, strum::Display)]
 #[strum(serialize_all = "lowercase")]
 enum Operation {
-    /// Fetch or clone.
+    /// Fetches or clones.
     Read,
 
-    /// Push.
+    /// Pushes.
     Write,
 }
 
@@ -461,17 +490,24 @@ enum IdentitiesAddCommandError {
     #[error("reading {origin}: {error}")]
     ReadKey {
         /// Where the key was to come from.
-        origin: String,
+        origin: KeySource,
 
         /// What failed.
         error: std::io::Error,
+    },
+
+    /// What was read holds no key: it is empty, or blank lines only.
+    #[error("{origin}: no public key in it")]
+    NoKey {
+        /// Where the key was to come from.
+        origin: KeySource,
     },
 
     /// The key isn't an OpenSSH public key.
     #[error("{origin}: not an OpenSSH public key: {error}")]
     PublicKey {
         /// Where the key came from.
-        origin: String,
+        origin: KeySource,
 
         /// Why it isn't one.
         error: ssh_key::Error,
@@ -1110,7 +1146,7 @@ fn user_id() -> Result<u32, UserIdError> {
 fn identities_add(
     config_path: &std::path::Path,
     identity: &gr_policy::IdentityName,
-    key_path: &std::path::Path,
+    key_source: &KeySource,
 ) -> Result<std::process::ExitCode, IdentitiesAddCommandError> {
     let io = |error| IdentitiesAddCommandError::Io {
         path: config_path.to_owned(),
@@ -1129,31 +1165,30 @@ fn identities_add(
     let config = gr_config_loader::load_text(config_path, &old)
         .map_err(IdentitiesAddCommandError::Config)?;
 
-    let (origin, text) = if key_path == std::path::Path::new("-") {
-        let mut text = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|error| {
-            IdentitiesAddCommandError::ReadKey {
-                origin: "stdin".to_owned(),
-                error,
-            }
-        })?;
-        ("stdin".to_owned(), text)
-    } else {
-        let text = std::fs::read_to_string(key_path).map_err(|error| {
-            IdentitiesAddCommandError::ReadKey {
-                origin: key_path.display().to_string(),
-                error,
-            }
-        })?;
-        (key_path.display().to_string(), text)
+    let read = match key_source {
+        KeySource::Stdin => {
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map(|_| text)
+        }
+        KeySource::File(path) => std::fs::read_to_string(path),
     };
+    let text = read.map_err(|error| IdentitiesAddCommandError::ReadKey {
+        origin: key_source.clone(),
+        error,
+    })?;
     let line = text
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
-        .unwrap_or("");
-    let key = ssh_key::PublicKey::from_openssh(line)
-        .map_err(|error| IdentitiesAddCommandError::PublicKey { origin, error })?;
+        .ok_or_else(|| IdentitiesAddCommandError::NoKey {
+            origin: key_source.clone(),
+        })?;
+    let key = ssh_key::PublicKey::from_openssh(line).map_err(|error| {
+        IdentitiesAddCommandError::PublicKey {
+            origin: key_source.clone(),
+            error,
+        }
+    })?;
     let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
 
     match config.policy.identify(key.key_data()) {
@@ -1355,8 +1390,8 @@ fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
 }
 
 /// Writes `data` to a new file at `path`, opened with `options`, so that the file appears whole
-/// or not at all, even across a crash: through a temporary file that is synced and then linked
-/// into place. An existing file at `path` is an error, and stays as it is.
+/// or not at all, even across a crash. An existing file at `path` is an error, and stays as it
+/// is.
 fn write_whole(
     path: &std::path::Path,
     data: &[u8],
@@ -1473,7 +1508,11 @@ mod tests {
         std::fs::write(dir.join("alice.pub"), format!("{line}\n")).unwrap();
 
         let alice = "alice".parse().unwrap();
-        let added = super::identities_add(&dir.join("config.toml"), &alice, &dir.join("alice.pub"));
+        let added = super::identities_add(
+            &dir.join("config.toml"),
+            &alice,
+            &super::KeySource::File(dir.join("alice.pub")),
+        );
         assert_eq!(added.unwrap(), std::process::ExitCode::SUCCESS);
         assert!(
             std::fs::symlink_metadata(dir.join("config.toml"))
