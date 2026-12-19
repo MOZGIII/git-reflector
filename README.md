@@ -79,6 +79,7 @@ me-or-file = [{ agent = "SHA256:…" }, { key_file = "~/.ssh/id_ed25519" }]   # 
 [hosts."github.com"]
 case = "insensitive"      # paths match regardless of case
 leading_slash = "ignored" # `host:path` and `host:/path` are the same repository
+git_suffix = "ignored"    # `x` and `x.git` are the same repository
 keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"]
 
 [[rewrites]]
@@ -125,8 +126,12 @@ A host with `keys` must present one of them, and `known_hosts` doesn't count for
 without keys is checked against the `known_hosts` file, if one is configured, and refused
 otherwise.
 
+On a plain git server `x` and `x.git` can be two repositories, so by default a rule for one
+doesn't reach the other; `git_suffix = "ignored"` makes them one, as on the forges.
+
 A `[hosts]` key is a host, or a host and port: `[hosts."git.example:2222"]` applies to that port
-only, and wins over `[hosts."git.example"]` there.
+only, and wins over `[hosts."git.example"]` there; options it leaves out come from the host's
+own entry.
 
 ### Host keys
 
@@ -156,7 +161,8 @@ take one. A config that fails to load leaves the one in use.
 ### Limits and the audit log
 
 `[limits]` caps the open connections in total (512) and per identity (64), and disconnects a
-client that hasn't logged in within 30 seconds.
+client that hasn't logged in within 30 seconds; the largest values allowed are a million
+connections and a day.
 
 `audit_log` gets one JSON line per request: identity, repository, rule, credential, decision, refs
 pushed, exit status. It can be rotated by renaming it, as logrotate does by default: the reflector

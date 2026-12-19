@@ -29,6 +29,16 @@ impl InsteadOfRule {
     }
 }
 
+/// The `insteadOf` rules for a client, and the rewrites that got none.
+#[derive(Debug, Default)]
+pub struct InsteadOf {
+    /// The rules.
+    pub rules: Vec<InsteadOfRule>,
+
+    /// Why each rewrite left out got no rule.
+    pub left_out: Vec<String>,
+}
+
 /// The rules that send upstream URLs to the reflector at `base`, such as
 /// `ssh://git@192.0.2.10:2222/`, by reversing `policy`'s rewrites.
 ///
@@ -39,8 +49,13 @@ impl InsteadOfRule {
 /// rules for its URL with and without `.git`, unless a prefix rewrite already covers the URL:
 /// git matches rules by prefix, so the exact one would also catch repositories whose names
 /// merely start the same. Where two rewrites have the same upstream, the first one's rule wins.
-pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> Vec<InsteadOfRule> {
+///
+/// A rule is left out when the reflector wouldn't send what it catches back to the same upstream:
+/// a prefix rewrite that an earlier rewrite shadows, or an exact rewrite whose longer names
+/// another rewrite would send elsewhere.
+pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> InsteadOf {
     let mut rules: Vec<InsteadOfRule> = Vec::new();
+    let mut left_out = Vec::new();
     let mut add = |upstream: String, reflector: String| {
         if !rules.iter().any(|rule| rule.upstream == upstream) {
             rules.push(InsteadOfRule {
@@ -57,6 +72,18 @@ pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> 
                     Some(path) => format!("{base}{path}/"),
                     None => base.to_owned(),
                 };
+                // A repository under the prefix has to come back through this rewrite.
+                let probe: gr_repo::Path = "probe".parse().expect("a valid segment");
+                let request = match path {
+                    Some(path) => format!("{path}/{probe}"),
+                    None => probe.to_string(),
+                };
+                if policy.resolve(&request).ok() != Some(url.join(&probe, false)) {
+                    left_out.push(format!(
+                        "{url} gets no rule: an earlier rewrite takes the paths under {reflector}"
+                    ));
+                    continue;
+                }
                 let rest = url
                     .path
                     .as_ref()
@@ -77,6 +104,20 @@ pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> 
                 if covered {
                     continue;
                 }
+                // git applies the rule to every URL that starts with this one, so the longer
+                // names it catches have to reach their own repositories, or nowhere.
+                let elsewhere = ["-probe", "/probe"].iter().any(|longer| {
+                    policy
+                        .resolve(&format!("{path}{longer}"))
+                        .is_ok_and(|reached| reached.to_string() != format!("{url}{longer}"))
+                });
+                if elsewhere {
+                    left_out.push(format!(
+                        "{url} gets no rule: it would also send repositories whose names start \
+                         the same to another rewrite's upstream; use {base}{path} as the remote"
+                    ));
+                    continue;
+                }
                 let reflector = format!("{base}{path}");
                 for spelling in spellings(&url.address, options.leading_slash, https) {
                     add(format!("{spelling}{}.git", url.path), reflector.clone());
@@ -85,7 +126,7 @@ pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> 
             }
         }
     }
-    rules
+    InsteadOf { rules, left_out }
 }
 
 /// The ways a git remote can spell `address`, up to where the path starts, and with `https`
@@ -113,6 +154,7 @@ mod tests {
                 gr_repo::MatchOptions {
                     case: gr_repo::glob::Case::Insensitive,
                     leading_slash: gr_repo::LeadingSlash::Ignored,
+                    git_suffix: gr_repo::GitSuffix::Ignored,
                 },
             )]
             .into(),
@@ -150,6 +192,7 @@ mod tests {
     /// The rules for `rewrites`, with or without `https` spellings.
     fn rules_with(rewrites: &[(&str, &str)], https: bool) -> Vec<(String, String)> {
         super::instead_of(&policy(rewrites), "ssh://git@gw:2222/", https)
+            .rules
             .into_iter()
             .map(|rule| (rule.upstream, rule.reflector))
             .collect()
@@ -244,6 +287,42 @@ mod tests {
             .len(),
             4
         );
+    }
+
+    #[test]
+    fn shadowed_prefix_rewrites_get_no_rule() {
+        // `/gh/corp/...` resolves through `/gh/*`, to github.com, so a rule sending
+        // git.corp.example to it would push to the wrong host.
+        let rewrites = [
+            ("/gh/*", "git@github.com:*"),
+            ("/gh/corp/*", "git@git.corp.example:*"),
+        ];
+        let config = super::instead_of(&policy(&rewrites), "ssh://git@gw:2222/", false);
+        assert!(
+            config
+                .rules
+                .iter()
+                .all(|rule| !rule.upstream.contains("corp.example"))
+        );
+        assert_eq!(config.left_out.len(), 1, "{:?}", config.left_out);
+    }
+
+    #[test]
+    fn exact_rewrites_that_would_catch_other_repositories_get_no_rule() {
+        // `.../srv/backend-old` would come to the reflector as `backend-old`, which the
+        // catch-all sends to another host.
+        let rewrites = [
+            ("/backend", "ssh://git@h.example:2201/srv/backend.git"),
+            ("*", "git@other.example:*"),
+        ];
+        let config = super::instead_of(&policy(&rewrites), "ssh://git@gw:2222/", false);
+        assert!(
+            config
+                .rules
+                .iter()
+                .all(|rule| !rule.upstream.contains("h.example:2201"))
+        );
+        assert_eq!(config.left_out.len(), 1, "{:?}", config.left_out);
     }
 
     #[test]

@@ -61,13 +61,19 @@ audit_log = "audit.jsonl"
 #                         repository. The default, "significant", fits a plain git server,
 #                         where the first is relative to the login directory and the second
 #                         is absolute.
+#   git_suffix = "ignored"
+#                         `x` and `x.git` are the same repository. The default, "significant",
+#                         fits a plain git server, where both can exist, so a rule for `x`
+#                         doesn't reach `x.git`.
 #   keys                  pinned SSH host keys; a host without keys is checked against
 #                         `known_hosts`.
+# A `host:port` entry takes the options it leaves out from the host's own entry.
 # The keys below are the ones the forges publish.
 
 [hosts."github.com"]
 case = "insensitive"
 leading_slash = "ignored"
+git_suffix = "ignored"
 keys = [
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
   "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=",
@@ -77,6 +83,7 @@ keys = [
 [hosts."gitlab.com"]
 case = "insensitive"
 leading_slash = "ignored"
+git_suffix = "ignored"
 keys = [
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf",
   "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBFSMqzJeV9rUzU4kWitGjeR4PWSa29SPqJ1fVkhtj3Hw9xjLVXVYrU9QlYWrOLXBpQ6KWjbjTDTdDkoohFzgbEY=",
@@ -86,6 +93,7 @@ keys = [
 [hosts."bitbucket.org"]
 case = "insensitive"
 leading_slash = "ignored"
+git_suffix = "ignored"
 keys = [
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO",
   "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBPIQmuzMBuKdWeF4+a2sjSSpBK0iqitSQ+5BM9KhpexuGt20JpTVM7u5BDZngncgrqDMbWdxMWWOGtZ9UgbqgZE=",

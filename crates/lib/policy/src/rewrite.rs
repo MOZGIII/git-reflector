@@ -43,13 +43,12 @@ pub enum ResolveError {
 
 /// Maps `request` through the first of `rewrites` that takes it.
 ///
-/// A request path may start with `/` or `~/`, and may end with `/` or `.git`, as git remotes
-/// spell them.
+/// A request path may start with `/`, and may end with `/` or `.git`, as git remotes spell them.
+/// One that starts with `~/` is refused: the reflector's paths have no home directory, so it
+/// can only be a home-relative upstream URL that an `insteadOf` rule caught, and taking it as
+/// the same path from the root would name another repository.
 pub fn resolve(rewrites: &[Rewrite], request: &str) -> Result<gr_repo::Url, ResolveError> {
-    let trimmed = request
-        .strip_prefix('/')
-        .or_else(|| request.strip_prefix("~/"))
-        .unwrap_or(request);
+    let trimmed = request.strip_prefix('/').unwrap_or(request);
     let (path, git_suffix) =
         gr_repo::Path::parse_with_git_suffix(trimmed).map_err(|source| ResolveError::Path {
             path: request.to_owned(),
@@ -115,10 +114,10 @@ mod tests {
             resolve("github/myorg/backend").upstream_path(),
             "myorg/backend"
         );
-        assert_eq!(
-            resolve("~/github/myorg/backend/").upstream_path(),
-            "myorg/backend"
-        );
+        assert!(matches!(
+            super::resolve(&rewrites(), "~/github/myorg/backend"),
+            Err(crate::ResolveError::Path { .. })
+        ));
 
         let u = resolve("/lab/team/sub/p.git");
         assert_eq!(u.address.port.get(), 2222);

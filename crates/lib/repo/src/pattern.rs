@@ -14,6 +14,10 @@ pub struct Pattern {
 
     /// What the URL's path must look like.
     pub path: PathPattern,
+
+    /// Whether the pattern ends in `.git`. It counts only if [`MatchOptions::git_suffix`]
+    /// says so.
+    pub git_suffix: bool,
 }
 
 /// How an upstream host treats repository paths, which decides what a pattern matches there.
@@ -28,6 +32,23 @@ pub struct MatchOptions {
 
     /// Whether a leading `/` changes which repository a path names.
     pub leading_slash: LeadingSlash,
+
+    /// Whether a `.git` suffix changes which repository a path names.
+    pub git_suffix: GitSuffix,
+}
+
+/// Whether a `.git` suffix changes which repository a path names: whether `x` and `x.git` are
+/// different repositories.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GitSuffix {
+    /// The suffix is part of the name, so a rule for `x` doesn't reach `x.git`, as on a plain
+    /// git server, where both can exist.
+    #[default]
+    Significant,
+
+    /// The suffix makes no difference, as on the forges: `org/repo` and `org/repo.git` are the
+    /// same repository.
+    Ignored,
 }
 
 /// Whether a leading `/` changes which repository a path names: whether `host:path` (relative
@@ -95,7 +116,10 @@ impl std::str::FromStr for Pattern {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let (address, path) = crate::address::split(s)?;
         let path = path.strip_suffix('/').unwrap_or(path);
-        let path = path.strip_suffix(".git").unwrap_or(path);
+        let (path, git_suffix) = match path.strip_suffix(".git") {
+            Some(path) => (path, true),
+            None => (path, false),
+        };
         if path.is_empty() {
             return Err(ParsePatternError::EmptyPath);
         }
@@ -123,7 +147,11 @@ impl std::str::FromStr for Pattern {
         } else {
             PathPattern::Exact(globs.try_into().map_err(|_| ParsePatternError::EmptyPath)?)
         };
-        Ok(Self { address, path })
+        Ok(Self {
+            address,
+            path,
+            git_suffix,
+        })
     }
 }
 
@@ -147,6 +175,14 @@ impl Pattern {
             PathPattern::Exact(globs) => (globs, segments.len() == globs.len().get()),
             PathPattern::Prefix(globs) => (globs, segments.len() > globs.len()),
         };
+        // A `**` pattern stands for every repository under its prefix, suffix or not.
+        let suffix_fits = match (&self.path, options.git_suffix) {
+            (PathPattern::Exact(_), GitSuffix::Significant) => self.git_suffix == url.git_suffix,
+            (PathPattern::Prefix(_), _) | (_, GitSuffix::Ignored) => true,
+        };
+        if !suffix_fits {
+            return false;
+        }
         count_fits
             && globs
                 .iter()
@@ -169,6 +205,8 @@ impl std::fmt::Display for Pattern {
         }
         if prefix {
             write!(f, "{sep}**")?;
+        } else if self.git_suffix {
+            f.write_str(".git")?;
         }
         Ok(())
     }
@@ -194,7 +232,14 @@ mod tests {
     #[test]
     fn single_segment_globs() {
         let p = pattern("git@github.com:myorg/*");
-        assert!(strict(&p, &url("git@github.com:myorg/backend.git")));
+        assert!(strict(&p, &url("git@github.com:myorg/backend")));
+        // By default `x.git` is a name of its own; on a forge it is `x`.
+        assert!(!strict(&p, &url("git@github.com:myorg/backend.git")));
+        let forge = crate::MatchOptions {
+            git_suffix: crate::GitSuffix::Ignored,
+            ..Default::default()
+        };
+        assert!(p.matches(&url("git@github.com:myorg/backend.git"), forge));
         assert!(!strict(&p, &url("git@github.com:myorg/a/b")));
         assert!(!strict(&p, &url("git@gitlab.com:myorg/a")));
         assert!(!strict(&p, &url("other@github.com:myorg/a")));
@@ -248,6 +293,31 @@ mod tests {
         };
         assert!(p.matches(&absolute, any_root));
         assert!(!p.matches(&other_case, any_root));
+    }
+
+    #[test]
+    fn git_suffix() {
+        let plain = pattern("ssh://up@h.example/srv/scratch");
+        let suffixed = pattern("ssh://up@h.example/srv/scratch.git");
+        let bare = url("ssh://up@h.example/srv/scratch");
+        let dot_git = url("ssh://up@h.example/srv/scratch.git");
+        let strict = crate::MatchOptions::default();
+        assert!(plain.matches(&bare, strict));
+        assert!(
+            !plain.matches(&dot_git, strict),
+            "x.git can be another repository"
+        );
+        assert!(suffixed.matches(&dot_git, strict));
+        assert!(!suffixed.matches(&bare, strict));
+        let forge = crate::MatchOptions {
+            git_suffix: crate::GitSuffix::Ignored,
+            ..Default::default()
+        };
+        assert!(plain.matches(&dot_git, forge));
+        assert!(suffixed.matches(&bare, forge));
+        // `**` stands for everything under the prefix.
+        assert!(pattern("ssh://up@h.example/srv/**").matches(&dot_git, strict));
+        assert_eq!(suffixed.to_string(), "up@h.example:/srv/scratch.git");
     }
 
     #[test]

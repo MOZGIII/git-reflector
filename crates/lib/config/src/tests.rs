@@ -210,9 +210,47 @@ fn limits() {
         "[limits]\nconnections = 0",
         "[limits]\nlogin_timeout_seconds = -1",
         "[limits]\nbogus = 1",
+        // Larger than the server can use: these would panic it rather than limit anything.
+        "[limits]\nlogin_timeout_seconds = 9223372036854775807",
+        "[limits]\nconnections = 9223372036854775807",
+        "[limits]\nconnections_per_identity = 1000001",
     ] {
         assert!(try_parse(bad).is_err(), "{bad}");
     }
+    let most = parse("[limits]\nconnections = 1000000\nlogin_timeout_seconds = 86400");
+    assert_eq!(
+        most.limits.connections.get(),
+        crate::Limits::MAX_CONNECTIONS
+    );
+}
+
+#[test]
+fn a_port_entry_takes_the_host_options_it_leaves_out() {
+    let c = parse(&format!(
+        "[hosts.\"github.com\"]\ncase = \"insensitive\"\nleading_slash = \"ignored\"\n\
+         [hosts.\"github.com:22\"]\nkeys = [\"{K1}\"]\n\
+         [hosts.\"github.com:2222\"]\ncase = \"sensitive\""
+    ));
+    let options = |url: &str| {
+        c.policy
+            .match_options(&url.parse::<gr_repo::Url>().unwrap().address)
+    };
+    let port_22 = options("git@github.com:a/b");
+    assert_eq!(port_22.case, gr_repo::glob::Case::Insensitive);
+    assert_eq!(port_22.leading_slash, gr_repo::LeadingSlash::Ignored);
+    let port_2222 = options("ssh://git@github.com:2222/a/b");
+    assert_eq!(port_2222.case, gr_repo::glob::Case::Sensitive);
+    assert_eq!(port_2222.leading_slash, gr_repo::LeadingSlash::Ignored);
+}
+
+#[test]
+fn ipv6_hosts_are_one_host_however_spelled() {
+    let c = parse("[hosts.\"[2001:db8::0:1]\"]\ncase = \"insensitive\"");
+    let url: gr_repo::Url = "git@[2001:0db8::1]:a/b".parse().unwrap();
+    assert_eq!(
+        c.policy.match_options(&url.address).case,
+        gr_repo::glob::Case::Insensitive
+    );
 }
 
 #[test]

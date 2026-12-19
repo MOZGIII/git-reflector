@@ -43,15 +43,17 @@ pub struct Host(String);
 impl Host {
     /// Checks `s` and wraps it in lower case.
     fn parse(s: &str) -> Option<Self> {
-        let valid = match s.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            Some(inner) => inner.parse::<std::net::Ipv6Addr>().is_ok(),
-            None => s.split('.').all(|label| {
-                label.chars().next().is_some_and(|c| c != '-')
-                    && label
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-            }),
-        };
+        // An IPv6 address has many spellings; kept in its canonical one, each names one host.
+        if let Some(inner) = s.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let ip = inner.parse::<std::net::Ipv6Addr>().ok()?;
+            return Some(Self(format!("[{ip}]")));
+        }
+        let valid = s.split('.').all(|label| {
+            label.chars().next().is_some_and(|c| c != '-')
+                && label
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        });
         valid.then(|| Self(s.to_ascii_lowercase()))
     }
 

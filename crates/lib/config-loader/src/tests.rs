@@ -167,6 +167,32 @@ fn jsonc_adds_only_comments_and_trailing_commas() {
 }
 
 #[test]
+fn an_explicit_null_is_refused() {
+    // An empty value in YAML, or `null` in JSONC, is no way to leave a field out: `push_refs`
+    // left without its list would otherwise allow every ref.
+    let yaml = "repositories:\n  - identities: [a]\n    url: git@h.example:x\n    allow: rw\n    \
+                upstream_credential: c\n    push_refs:\n      # - refs/heads/ci/*\n";
+    let jsonc = r#"{ "audit_log": null }"#;
+    assert!(super::Format::Yaml.parse(yaml).is_err());
+    assert!(super::Format::Jsonc.parse(jsonc).is_err());
+    assert!(super::Format::Yaml.parse("audit_log:\n").is_err());
+}
+
+#[test]
+fn jsonc_refuses_a_key_twice() {
+    let text = r#"{ "hosts": { "github.com": { "case": "insensitive" }, "github.com": {} } }"#;
+    match super::Format::Jsonc.parse(text) {
+        Err(super::ParseError::JsoncDuplicateKey(key)) => assert_eq!(key, "hosts.github.com"),
+        other => panic!("{other:?}"),
+    }
+    let nested = r#"{ "repositories": [{ "url": "a", "url": "b" }] }"#;
+    assert!(matches!(
+        super::Format::Jsonc.parse(nested),
+        Err(super::ParseError::JsoncDuplicateKey(key)) if key == "repositories[0].url"
+    ));
+}
+
+#[test]
 fn every_format_rejects_unknown_fields() {
     for (format, text) in [
         (super::Format::Jsonc, r#"{ "bogus": 1 }"#),

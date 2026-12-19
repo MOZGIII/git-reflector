@@ -171,6 +171,7 @@ mod tests {
                 gr_repo::MatchOptions {
                     case: gr_repo::glob::Case::Insensitive,
                     leading_slash: gr_repo::LeadingSlash::Ignored,
+                    git_suffix: gr_repo::GitSuffix::Ignored,
                 },
             )]
             .into(),

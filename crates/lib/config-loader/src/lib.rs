@@ -37,6 +37,10 @@ pub enum ParseError {
     #[error(transparent)]
     Jsonc(jsonc_parser::errors::ParseError),
 
+    /// A JSONC object has the same key twice, which JSONC takes as the last one silently.
+    #[error("{0} appears twice")]
+    JsoncDuplicateKey(String),
+
     /// It isn't TOML of the configuration's shape.
     #[error(transparent)]
     Toml(Box<toml::de::Error>),
@@ -61,12 +65,56 @@ impl Format {
     /// Parses `text` in this format.
     pub fn parse(self, text: &str) -> Result<gr_config::file::Config, ParseError> {
         match self {
-            Self::Jsonc => jsonc_parser::parse_to_serde_value(text, &jsonc_options())
-                .map_err(ParseError::Jsonc),
+            Self::Jsonc => {
+                let root = jsonc_parser::cst::CstRootNode::parse(text, &jsonc_options())
+                    .map_err(ParseError::Jsonc)?;
+                if let Some(key) = root.value().and_then(|value| duplicate_key(&value, "")) {
+                    return Err(ParseError::JsoncDuplicateKey(key));
+                }
+                jsonc_parser::parse_to_serde_value(text, &jsonc_options())
+                    .map_err(ParseError::Jsonc)
+            }
             Self::Toml => toml::from_str(text).map_err(|e| ParseError::Toml(Box::new(e))),
             Self::Yaml => serde_saphyr::from_str(text).map_err(|e| ParseError::Yaml(Box::new(e))),
         }
     }
+}
+
+/// The first key that appears twice in an object in `node`, as a path from `at`, if any does.
+fn duplicate_key(node: &jsonc_parser::cst::CstNode, at: &str) -> Option<String> {
+    if let Some(object) = node.as_object() {
+        let mut seen = std::collections::HashSet::new();
+        for property in object.properties() {
+            // Loose property names are off, so every name is a string literal.
+            let name = property
+                .name()
+                .and_then(|name| name.as_string_lit())
+                .and_then(|literal| literal.decoded_value().ok());
+            let path = match &name {
+                Some(name) if at.is_empty() => name.clone(),
+                Some(name) => format!("{at}.{name}"),
+                None => at.to_owned(),
+            };
+            if let Some(name) = name
+                && !seen.insert(name)
+            {
+                return Some(path);
+            }
+            if let Some(found) = property
+                .value()
+                .and_then(|value| duplicate_key(&value, &path))
+            {
+                return Some(found);
+            }
+        }
+    } else if let Some(array) = node.as_array() {
+        for (index, element) in array.elements().iter().enumerate() {
+            if let Some(found) = duplicate_key(element, &format!("{at}[{index}]")) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 /// JSONC as editors know it: JSON plus comments and trailing commas, and none of JSON5's other

@@ -99,17 +99,39 @@ impl Limits {
         login_timeout: NonZeroDuration::from_secs(std::num::NonZeroU64::new(30).unwrap()),
     };
 
+    /// The most connections a configuration may allow, in total or per identity.
+    pub const MAX_CONNECTIONS: usize = 1_000_000;
+
+    /// The longest login timeout a configuration may set: a day.
+    pub const MAX_LOGIN_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
+
     /// The limits `raw` sets, with the defaults for the rest.
-    fn from_file(raw: file::Limits) -> Self {
-        Self {
-            connections: raw.connections.unwrap_or(Self::DEFAULT.connections),
-            connections_per_identity: raw
-                .connections_per_identity
-                .unwrap_or(Self::DEFAULT.connections_per_identity),
-            login_timeout: raw
-                .login_timeout_seconds
-                .map_or(Self::DEFAULT.login_timeout, NonZeroDuration::from_secs),
-        }
+    fn from_file(raw: file::Limits) -> Result<Self, CheckError> {
+        let connections = |field, value: Option<std::num::NonZeroUsize>, default| match value {
+            Some(value) if value.get() > Self::MAX_CONNECTIONS => Err(CheckError::Limit {
+                field,
+                max: Self::MAX_CONNECTIONS.to_string(),
+            }),
+            value => Ok(value.unwrap_or(default)),
+        };
+        let login_timeout = match raw.login_timeout_seconds {
+            Some(seconds) if seconds.get() > Self::MAX_LOGIN_TIMEOUT_SECONDS => {
+                return Err(CheckError::Limit {
+                    field: "login_timeout_seconds",
+                    max: Self::MAX_LOGIN_TIMEOUT_SECONDS.to_string(),
+                });
+            }
+            seconds => seconds.map_or(Self::DEFAULT.login_timeout, NonZeroDuration::from_secs),
+        };
+        Ok(Self {
+            connections: connections("connections", raw.connections, Self::DEFAULT.connections)?,
+            connections_per_identity: connections(
+                "connections_per_identity",
+                raw.connections_per_identity,
+                Self::DEFAULT.connections_per_identity,
+            )?,
+            login_timeout,
+        })
     }
 }
 
@@ -129,6 +151,16 @@ pub enum CheckError {
     /// `host_keys` names no key.
     #[error("host_keys is empty; the reflector needs a host key")]
     NoHostKeys,
+
+    /// A limit is larger than the reflector supports.
+    #[error("limits.{field}: at most {max}")]
+    Limit {
+        /// The limit.
+        field: &'static str,
+
+        /// The largest value it may have.
+        max: String,
+    },
 
     /// An identity has an invalid name.
     #[error("identities: {0}")]
@@ -375,9 +407,18 @@ impl Config {
 
         let mut hosts = std::collections::HashMap::new();
         let mut upstream_host_keys = std::collections::HashMap::new();
+        // A `host:port` entry takes the options it leaves out from the entry for the whole host.
+        let whole_hosts: std::collections::HashMap<gr_repo::HostSelector, file::Host> = raw
+            .hosts
+            .iter()
+            .filter_map(|(name, raw)| {
+                let selector = name.parse::<gr_repo::HostSelector>().ok()?;
+                selector.port.is_none().then(|| (selector, raw.clone()))
+            })
+            .collect();
         for (name, raw) in raw.hosts {
             let (host, options, keys) =
-                parse_host(&name, raw).map_err(|error| CheckError::Host {
+                parse_host(&name, raw, &whole_hosts).map_err(|error| CheckError::Host {
                     host: name.clone(),
                     error,
                 })?;
@@ -421,7 +462,7 @@ impl Config {
 
         Ok(Self {
             listen: raw.listen,
-            limits: Limits::from_file(raw.limits),
+            limits: Limits::from_file(raw.limits)?,
             host_keys,
             audit_log: raw.audit_log.map(|p| paths.resolve(&p)),
             known_hosts: raw.known_hosts.map(|p| paths.resolve(&p)),
@@ -485,6 +526,7 @@ impl Config {
 fn parse_host(
     name: &str,
     raw: file::Host,
+    whole_hosts: &std::collections::HashMap<gr_repo::HostSelector, file::Host>,
 ) -> Result<
     (
         gr_repo::HostSelector,
@@ -493,15 +535,31 @@ fn parse_host(
     ),
     HostError,
 > {
-    let host = name.parse()?;
+    let host: gr_repo::HostSelector = name.parse()?;
+    let whole_host = gr_repo::HostSelector {
+        port: None,
+        ..host.clone()
+    };
+    let inherited = whole_hosts.get(&whole_host).filter(|_| host.port.is_some());
+    let case = raw.case.or_else(|| inherited.and_then(|whole| whole.case));
+    let leading_slash = raw
+        .leading_slash
+        .or_else(|| inherited.and_then(|whole| whole.leading_slash));
+    let git_suffix = raw
+        .git_suffix
+        .or_else(|| inherited.and_then(|whole| whole.git_suffix));
     let options = gr_repo::MatchOptions {
-        case: match raw.case {
+        case: match case.unwrap_or_default() {
             file::Case::Sensitive => gr_repo::glob::Case::Sensitive,
             file::Case::Insensitive => gr_repo::glob::Case::Insensitive,
         },
-        leading_slash: match raw.leading_slash {
+        leading_slash: match leading_slash.unwrap_or_default() {
             file::LeadingSlash::Significant => gr_repo::LeadingSlash::Significant,
             file::LeadingSlash::Ignored => gr_repo::LeadingSlash::Ignored,
+        },
+        git_suffix: match git_suffix.unwrap_or_default() {
+            file::GitSuffix::Significant => gr_repo::GitSuffix::Significant,
+            file::GitSuffix::Ignored => gr_repo::GitSuffix::Ignored,
         },
     };
     let keys = raw

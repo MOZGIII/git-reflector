@@ -86,6 +86,11 @@ agent = "$W/agent.sock"
 alice = ["$(cat "$W/alice.pub")"]
 bob = ["$(cat "$W/bob.pub")"]
 
+# The test upstream is a plain git server with only backend.git, which git also opens for
+# backend, so the two name one repository there.
+[hosts."127.0.0.1"]
+git_suffix = "ignored"
+
 [upstream_credentials]
 host-agent  = [{ agent = "$FP" }]
 wrong-agent = [{ agent = "$FP_OTHER" }]
@@ -176,7 +181,7 @@ reload
 cp "$W/reflector/config.toml" "$W/reflector/config.toml.orig"
 # A key pinned under [hosts] decides on its own: known_hosts no longer counts for the host.
 pin() { cp "$W/reflector/config.toml.orig" "$W/reflector/config.toml"
-  printf '\n[hosts."127.0.0.1"]\nkeys = ["%s"]\n' "$(cut -d' ' -f1,2 "$1")" >> "$W/reflector/config.toml"; reload; }
+  sed -i "/^\[hosts.\"127.0.0.1\"\]/a keys = [\"$(cut -d' ' -f1,2 "$1")\"]" "$W/reflector/config.toml"; reload; }
 pin "$W/up_hostkey.pub"
 expect_ok   "a pinned upstream host key is trusted"            client alice ls-remote $GW/backend
 pin "$W/alice.pub"

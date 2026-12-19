@@ -9,10 +9,8 @@ pub struct Url {
     /// The repository path.
     pub path: Path,
 
-    /// Whether the path was given with a `.git` suffix.
-    ///
-    /// Matching ignores it, but a plain git server can't find `x.git` as `x`, so the request
-    /// upstream keeps it.
+    /// Whether the path was given with a `.git` suffix. It counts in matching only if
+    /// [`MatchOptions::git_suffix`](crate::MatchOptions::git_suffix) says so.
     pub git_suffix: bool,
 }
 

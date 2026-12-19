@@ -890,7 +890,11 @@ fn client_git_config(
     println!(
         "# The client must also trust the reflector's host keys: see `git-reflector host-key`."
     );
-    for rule in client::instead_of(&config.policy, &base, https) {
+    let instead_of = client::instead_of(&config.policy, &base, https);
+    for left_out in &instead_of.left_out {
+        println!("# {left_out}");
+    }
+    for rule in &instead_of.rules {
         println!("{}", rule.command());
     }
     Ok(std::process::ExitCode::SUCCESS)
