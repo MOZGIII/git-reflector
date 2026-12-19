@@ -945,6 +945,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-ssh-core"
+version = "0.1.0"
+dependencies = [
+ "gr-config",
+ "russh",
+]
+
+[[package]]
 name = "gr-ssh-server"
 version = "0.1.0"
 dependencies = [
@@ -953,6 +961,7 @@ dependencies = [
  "gr-policy",
  "gr-push",
  "gr-repo-url",
+ "gr-ssh-core",
  "gr-upstream",
  "mitsein",
  "proptest",
@@ -990,6 +999,7 @@ dependencies = [
  "envfury",
  "gr-config",
  "gr-repo-url",
+ "gr-ssh-core",
  "hmac",
  "mitsein",
  "proptest",

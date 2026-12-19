@@ -10,6 +10,7 @@ gr-config = { workspace = true }
 gr-policy = { workspace = true }
 gr-push = { workspace = true }
 gr-repo-url = { workspace = true }
+gr-ssh-core = { workspace = true }
 gr-upstream = { workspace = true }
 
 mitsein = { workspace = true }

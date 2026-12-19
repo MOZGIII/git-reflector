@@ -177,10 +177,10 @@ impl SessionConfigs {
                 auth_rejection_time: AUTH_REJECTION_TIME,
                 auth_rejection_time_initial: Some(std::time::Duration::ZERO),
                 inactivity_timeout: Some(INACTIVITY_TIMEOUT),
-                keepalive_interval: Some(gr_upstream::KEEPALIVE_INTERVAL),
-                keepalive_max: gr_upstream::KEEPALIVE_MAX,
+                keepalive_interval: Some(gr_ssh_core::KEEPALIVE_INTERVAL),
+                keepalive_max: gr_ssh_core::KEEPALIVE_MAX,
                 nodelay: true,
-                preferred: gr_upstream::preferred_algorithms(key_exchange),
+                preferred: gr_ssh_core::preferred_algorithms(key_exchange),
                 ..Default::default()
             })
         };
