@@ -228,9 +228,9 @@ async fn relay<L: gr_audit::Log>(
     git_protocol: Option<crate::command::GitProtocol>,
     abort: &tokio_util::sync::CancellationToken,
 ) {
-    let target = gr_upstream::Target {
+    let target = gr_ssh_client::Target {
         address: &plan.repo.address,
-        host_key_trust: gr_upstream::HostKeyTrust::choose(
+        host_key_trust: gr_ssh_client::HostKeyTrust::choose(
             setup.config.pinned_keys(&plan.repo.address),
             setup.known_hosts.as_ref(),
         ),
@@ -238,7 +238,8 @@ async fn relay<L: gr_audit::Log>(
         key_exchange: setup.config.key_exchange,
         timeout: setup.config.limits.upstream_timeout,
     };
-    let connecting = gr_upstream::connect(target, &plan.credentials.credentials, &setup.key_files);
+    let connecting =
+        gr_ssh_client::connect(target, &plan.credentials.credentials, &setup.key_files);
     let connected = tokio::select! {
         connected = connecting => connected,
         () = abort.cancelled() => {

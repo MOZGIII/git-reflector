@@ -52,7 +52,7 @@ pub enum Warning {
         path: std::path::PathBuf,
 
         /// The line.
-        skipped: gr_upstream::known_hosts::SkippedLine,
+        skipped: gr_ssh_client::known_hosts::SkippedLine,
     },
 }
 
@@ -79,7 +79,7 @@ pub fn load(
     let config = gr_config_loader::load(config_path)?;
     let mut warnings: Vec<Warning> = config.warnings().into_iter().map(Into::into).collect();
 
-    let mut key_files = gr_upstream::KeyFiles::new();
+    let mut key_files = gr_ssh_client::KeyFiles::new();
     let mut failed = std::collections::HashSet::new();
     for (name, chain) in &config.credentials {
         for (index, credential) in chain.credentials.iter().enumerate() {
@@ -110,7 +110,7 @@ pub fn load(
         None => None,
         Some(path) => match std::fs::read_to_string(path) {
             Ok(text) => {
-                let (known_hosts, skipped) = gr_upstream::KnownHosts::parse(&text);
+                let (known_hosts, skipped) = gr_ssh_client::KnownHosts::parse(&text);
                 warnings.extend(skipped.into_iter().map(|skipped| Warning::KnownHostsLine {
                     path: path.clone(),
                     skipped,
@@ -197,7 +197,7 @@ mod tests {
                 std::num::NonZeroU16::new(22).unwrap(),
                 key.public_key()
             ),
-            gr_upstream::known_hosts::KeyStanding::Known
+            gr_ssh_client::known_hosts::KeyStanding::Known
         );
         // Past the configuration's own warnings, that `a` and `b` are used by no rule.
         let warnings: Vec<String> = warnings

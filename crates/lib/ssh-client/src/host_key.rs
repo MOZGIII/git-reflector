@@ -1,8 +1,8 @@
-//! Checking upstream host keys.
+//! Checking host keys.
 
 use mitsein::prelude::*;
 
-/// Why an upstream host key isn't trusted.
+/// Why a host key isn't trusted.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// The host presented a certificate.

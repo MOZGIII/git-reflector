@@ -385,7 +385,7 @@ enum AgentKeysCommandError {
 
     /// The agent's keys couldn't be listed.
     #[error(transparent)]
-    Agent(#[from] gr_upstream::agent::KeysError),
+    Agent(#[from] gr_ssh_client::agent::KeysError),
 }
 
 /// Why `service` failed.
@@ -1296,7 +1296,7 @@ fn print_agent_keys(
         None => None,
     };
     let runtime = tokio::runtime::Runtime::new().map_err(AgentKeysCommandError::Runtime)?;
-    let keys = runtime.block_on(gr_upstream::agent::keys_at(agent.as_ref()))?;
+    let keys = runtime.block_on(gr_ssh_client::agent::keys_at(agent.as_ref()))?;
     if keys.is_empty() {
         println!("(the agent has no keys)");
     }

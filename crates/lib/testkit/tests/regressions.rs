@@ -433,7 +433,7 @@ async fn through_agent(
             "up = [{ agent = \"*\" }]"
         )
     );
-    gr_testkit::Reflector::start(&config, gr_upstream::KeyFiles::new()).await
+    gr_testkit::Reflector::start(&config, gr_ssh_client::KeyFiles::new()).await
 }
 
 #[cfg(unix)]

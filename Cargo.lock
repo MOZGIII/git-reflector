@@ -850,8 +850,8 @@ dependencies = [
  "gr-config-loader",
  "gr-policy",
  "gr-repo-url",
+ "gr-ssh-client",
  "gr-ssh-server",
- "gr-upstream",
  "indoc",
  "mitsein",
  "notify",
@@ -945,6 +945,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-ssh-client"
+version = "0.1.0"
+dependencies = [
+ "base64ct",
+ "envfury",
+ "gr-config",
+ "gr-repo-url",
+ "gr-ssh-core",
+ "hmac",
+ "mitsein",
+ "proptest",
+ "russh",
+ "sha1",
+ "ssh-key",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "gr-ssh-core"
 version = "0.1.0"
 dependencies = [
@@ -961,8 +980,8 @@ dependencies = [
  "gr-policy",
  "gr-push",
  "gr-repo-url",
+ "gr-ssh-client",
  "gr-ssh-core",
- "gr-upstream",
  "mitsein",
  "proptest",
  "russh",
@@ -981,32 +1000,13 @@ dependencies = [
  "futures",
  "gr-audit",
  "gr-config-loader",
+ "gr-ssh-client",
  "gr-ssh-server",
- "gr-upstream",
  "indoc",
  "mitsein",
  "rand",
  "russh",
  "ssh-key",
- "tokio",
-]
-
-[[package]]
-name = "gr-upstream"
-version = "0.1.0"
-dependencies = [
- "base64ct",
- "envfury",
- "gr-config",
- "gr-repo-url",
- "gr-ssh-core",
- "hmac",
- "mitsein",
- "proptest",
- "russh",
- "sha1",
- "ssh-key",
- "thiserror",
  "tokio",
 ]
 

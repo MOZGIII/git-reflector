@@ -10,9 +10,9 @@ gr-config-loader = { path = "crates/lib/config-loader" }
 gr-policy = { path = "crates/lib/policy" }
 gr-push = { path = "crates/lib/push" }
 gr-repo-url = { path = "crates/lib/repo-url" }
+gr-ssh-client = { path = "crates/lib/ssh-client" }
 gr-ssh-core = { path = "crates/lib/ssh-core" }
 gr-ssh-server = { path = "crates/lib/ssh-server" }
-gr-upstream = { path = "crates/lib/upstream" }
 
 base64ct = "1"
 clap = "4"

@@ -1,4 +1,5 @@
-//! Connections to upstream git hosts, logged in with credentials only the reflector's host holds.
+//! The reflector's SSH client: connections to git hosts, logged in with credentials only the
+//! reflector's host holds.
 
 pub mod agent;
 pub mod host_key;
@@ -8,10 +9,10 @@ use mitsein::prelude::*;
 
 pub use self::known_hosts::KnownHosts;
 
-/// How long an upstream connection may stay idle before it is dropped.
+/// How long a connection may stay idle before it is dropped.
 const INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
 
-/// What tells an upstream host's key is the right one.
+/// What tells a host's key is the right one.
 #[derive(Debug, Clone, Copy)]
 pub enum HostKeyTrust<'a> {
     /// The key is one of these, pinned for the host.
@@ -59,7 +60,7 @@ pub struct Target<'a> {
     pub timeout: gr_config::NonZeroDuration,
 }
 
-/// A logged-in connection to an upstream host.
+/// A logged-in connection to a host.
 pub struct Connection {
     /// The SSH session with the host, logged in.
     handle: russh::client::Handle<host_key::Checker>,
@@ -68,7 +69,7 @@ pub struct Connection {
     pub credential_index: usize,
 }
 
-/// Why connecting to an upstream host failed.
+/// Why connecting to a host failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectError {
     /// The host didn't finish the key exchange, or the login, in time.
@@ -110,7 +111,7 @@ fn describe_failures(failures: &Slice1<LoginError>) -> String {
     }
 }
 
-/// Why an upstream host didn't run a command.
+/// Why a host didn't run a command.
 #[derive(Debug, thiserror::Error)]
 pub enum ExecError {
     /// The SSH session failed.
@@ -118,15 +119,15 @@ pub enum ExecError {
     Session(Box<russh::Error>),
 
     /// The host refused to run it.
-    #[error("the upstream refused to run it")]
+    #[error("the host refused to run it")]
     Refused,
 
     /// The host closed the channel without answering.
-    #[error("the upstream closed the channel without answering")]
+    #[error("the host closed the channel without answering")]
     Closed,
 }
 
-/// The keys a login offered an upstream host.
+/// The keys a login offered a host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OfferedKeys {
     /// The key in a key file.
@@ -145,7 +146,7 @@ impl std::fmt::Display for OfferedKeys {
     }
 }
 
-/// Why logging in to an upstream host failed.
+/// Why logging in to a host failed.
 #[derive(Debug, thiserror::Error)]
 pub enum LoginError {
     /// The key file isn't among the loaded ones.

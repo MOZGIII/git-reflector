@@ -34,16 +34,16 @@ proptest::proptest! {
                 .iter()
                 .any(|(negate, p)| !negate.is_empty() && reference(p.as_bytes(), host.as_bytes()));
         let text = format!("{} {KEY}\n", list.join(","));
-        let (known_hosts, skipped) = gr_upstream::KnownHosts::parse(&text);
+        let (known_hosts, skipped) = gr_ssh_client::KnownHosts::parse(&text);
         proptest::prop_assume!(skipped.is_empty());
         let key = ssh_key::PublicKey::from_openssh(KEY).unwrap();
         let standing = known_hosts.standing(&host, std::num::NonZeroU16::new(22).unwrap(), &key);
-        proptest::prop_assert_eq!(standing == gr_upstream::known_hosts::KeyStanding::Known, expected);
+        proptest::prop_assert_eq!(standing == gr_ssh_client::known_hosts::KeyStanding::Known, expected);
     }
 
     #[test]
     fn any_known_hosts_text_is_safe(text in "\\PC{0,200}") {
-        let (known_hosts, _) = gr_upstream::KnownHosts::parse(&text);
+        let (known_hosts, _) = gr_ssh_client::KnownHosts::parse(&text);
         let key = ssh_key::PublicKey::from_openssh(KEY).unwrap();
         let _ = known_hosts.standing("h.example", std::num::NonZeroU16::new(2222).unwrap(), &key);
     }

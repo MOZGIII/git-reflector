@@ -33,10 +33,10 @@ pub struct Setup {
     pub config: gr_config::Config,
 
     /// The keys of the configuration's key-file credentials.
-    pub key_files: gr_upstream::KeyFiles,
+    pub key_files: gr_ssh_client::KeyFiles,
 
     /// The entries of the configuration's `known_hosts` file, if it names one.
-    pub known_hosts: Option<std::sync::Arc<gr_upstream::KnownHosts>>,
+    pub known_hosts: Option<std::sync::Arc<gr_ssh_client::KnownHosts>>,
 }
 
 /// How the server is told to stop.
