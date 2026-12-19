@@ -288,10 +288,10 @@ mod tests {
     }
 
     /// The null object name.
-    const Z: &str = "0000000000000000000000000000000000000000";
+    const ZERO_OID: &str = "0000000000000000000000000000000000000000";
 
     /// Some object name.
-    const A: &str = "1111111111111111111111111111111111111111";
+    const SOME_OID: &str = "1111111111111111111111111111111111111111";
 
     /// The names of `refs`.
     fn names(refs: &[gr_policy::RefName]) -> Vec<&str> {
@@ -308,9 +308,12 @@ mod tests {
         let r = rules(Some(&["refs/heads/agent/*"]), false);
         let mut data = pkt(&format!(
             "{}\0report-status side-band-64k\n",
-            command(Z, A, "refs/heads/agent/x")
+            command(ZERO_OID, SOME_OID, "refs/heads/agent/x")
         ));
-        data.extend(pkt(&format!("{}\n", command(Z, A, "refs/heads/agent/y"))));
+        data.extend(pkt(&format!(
+            "{}\n",
+            command(ZERO_OID, SOME_OID, "refs/heads/agent/y")
+        )));
         data.extend(b"0000PACKdata");
         let mut inspector = super::Inspector::default();
         let mut out = Vec::new();
@@ -329,7 +332,10 @@ mod tests {
     fn holds_back_until_the_flush() {
         let r = rules(None, false);
         let mut inspector = super::Inspector::default();
-        let first = pkt(&format!("{}\0caps\n", command(Z, A, "refs/heads/x")));
+        let first = pkt(&format!(
+            "{}\0caps\n",
+            command(ZERO_OID, SOME_OID, "refs/heads/x")
+        ));
         assert!(inspector.feed(&first, &r).unwrap().is_empty());
         assert_eq!(inspector.finish(), first);
     }
@@ -339,8 +345,11 @@ mod tests {
         let r = rules(Some(&["refs/heads/agent/*"]), false);
         let mut inspector = super::Inspector::default();
         let data = [
-            pkt(&format!("{}\0caps\n", command(Z, A, "refs/heads/agent/x"))),
-            pkt(&command(Z, A, "refs/heads/main")),
+            pkt(&format!(
+                "{}\0caps\n",
+                command(ZERO_OID, SOME_OID, "refs/heads/agent/x")
+            )),
+            pkt(&command(ZERO_OID, SOME_OID, "refs/heads/main")),
             b"0000".to_vec(),
         ]
         .concat();
@@ -355,7 +364,10 @@ mod tests {
     #[test]
     fn deletes() {
         let data = [
-            pkt(&format!("{}\0caps\n", command(A, Z, "refs/heads/agent/x"))),
+            pkt(&format!(
+                "{}\0caps\n",
+                command(SOME_OID, ZERO_OID, "refs/heads/agent/x")
+            )),
             b"0000".to_vec(),
         ]
         .concat();
@@ -387,11 +399,11 @@ mod tests {
             b"+001hello".to_vec(),
             b"0001".to_vec(),
             pkt("nonsense\n"),
-            pkt(&command("123", A, "refs/heads/x")),
-            pkt(&command(Z, &"a".repeat(64), "refs/heads/x")),
-            pkt(&command(Z, A, "HEAD")),
-            pkt(&command(Z, A, "refs/heads/a/../../x")),
-            pkt(&command(Z, A, "refs/heads/a b")),
+            pkt(&command("123", SOME_OID, "refs/heads/x")),
+            pkt(&command(ZERO_OID, &"a".repeat(64), "refs/heads/x")),
+            pkt(&command(ZERO_OID, SOME_OID, "HEAD")),
+            pkt(&command(ZERO_OID, SOME_OID, "refs/heads/a/../../x")),
+            pkt(&command(ZERO_OID, SOME_OID, "refs/heads/a b")),
         ];
         for data in bad {
             assert!(
@@ -434,7 +446,7 @@ mod tests {
     #[test]
     fn signed_pushes() {
         let r = rules(Some(&["refs/heads/agent/*"]), false);
-        let allowed = command(Z, A, "refs/heads/agent/x");
+        let allowed = command(ZERO_OID, SOME_OID, "refs/heads/agent/x");
         let data = signed(std::slice::from_ref(&allowed), SIGNATURE);
         let mut inspector = super::Inspector::default();
         // Held back until the flush, then let through unchanged.
@@ -445,7 +457,7 @@ mod tests {
         );
         assert_eq!(names(inspector.refs()), ["refs/heads/agent/x"]);
 
-        let refused = command(Z, A, "refs/heads/main");
+        let refused = command(ZERO_OID, SOME_OID, "refs/heads/main");
         let data = signed(&[allowed.clone(), refused.clone()], SIGNATURE);
         assert!(matches!(
             super::Inspector::default().feed(&data, &r),
@@ -461,9 +473,12 @@ mod tests {
         let r = rules(Some(&["refs/heads/agent/*"]), false);
         let hidden = format!(
             "-----BEGIN SSH SIGNATURE-----\n{}\n{SIGNATURE}",
-            command(Z, A, "refs/heads/main")
+            command(ZERO_OID, SOME_OID, "refs/heads/main")
         );
-        let data = signed(&[command(Z, A, "refs/heads/agent/x")], &hidden);
+        let data = signed(
+            &[command(ZERO_OID, SOME_OID, "refs/heads/agent/x")],
+            &hidden,
+        );
         assert!(matches!(
             super::Inspector::default().feed(&data, &r),
             Err(super::InspectError::Command)
@@ -473,7 +488,7 @@ mod tests {
     #[test]
     fn bad_certificates() {
         let r = rules(None, true);
-        let cmd = command(Z, A, "refs/heads/x");
+        let cmd = command(ZERO_OID, SOME_OID, "refs/heads/x");
         let unfinished = [pkt("push-cert\n"), pkt("nonce 1\n"), b"0000".to_vec()].concat();
         let no_blank_line = [
             pkt("push-cert\n"),
@@ -502,8 +517,8 @@ mod tests {
         // git reads a certificate line only up to a NUL. Here it would see the blank line before
         // `main`, while bytes after the NULs could hide it from a reader of whole payloads.
         let r = rules(Some(&["refs/heads/agent/*"]), false);
-        let main = command(Z, A, "refs/heads/main");
-        let agent = command(Z, A, "refs/heads/agent/x");
+        let main = command(ZERO_OID, SOME_OID, "refs/heads/main");
+        let agent = command(ZERO_OID, SOME_OID, "refs/heads/agent/x");
         let mut hidden = pkt("push-cert\0report-status\n");
         for payload in [
             "certificate version 0.1\n".to_owned(),
@@ -539,8 +554,11 @@ mod tests {
     #[test]
     fn an_unfinished_list_sends_only_checked_commands() {
         let r = rules(None, true);
-        let checked = pkt(&format!("{}\0caps\n", command(Z, A, "refs/heads/x")));
-        let partial = &pkt(&command(Z, A, "refs/heads/y"))[..20];
+        let checked = pkt(&format!(
+            "{}\0caps\n",
+            command(ZERO_OID, SOME_OID, "refs/heads/x")
+        ));
+        let partial = &pkt(&command(ZERO_OID, SOME_OID, "refs/heads/y"))[..20];
         let mut inspector = super::Inspector::default();
         assert_eq!(
             inspector.feed(&[checked.clone(), partial.to_vec()].concat(), &r),
@@ -549,7 +567,7 @@ mod tests {
         assert_eq!(inspector.finish(), checked);
 
         // A certificate's commands are checked only at its end, so none of it goes.
-        let mut unfinished = signed(&[command(Z, A, "refs/heads/x")], SIGNATURE);
+        let mut unfinished = signed(&[command(ZERO_OID, SOME_OID, "refs/heads/x")], SIGNATURE);
         unfinished.truncate(unfinished.len() - 4 - pkt("push-cert-end\n").len());
         let mut inspector = super::Inspector::default();
         assert_eq!(inspector.feed(&unfinished, &r), Ok(Vec::new()));
