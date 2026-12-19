@@ -1,5 +1,7 @@
 //! The SSH agent that holds the host's keys.
 
+use mitsein::prelude::*;
+
 /// A connection to the SSH agent.
 pub type AgentClient = russh::keys::agent::client::AgentClient<
     Box<dyn russh::keys::agent::client::AgentStream + Send + Unpin + 'static>,
@@ -103,12 +105,12 @@ pub async fn connect(
     }
 }
 
-/// The agent's keys that `selector` picks, in the agent's order.
+/// The agent's keys that `selector` picks, in the agent's order, or `None` if it picks none.
 pub async fn keys(
     agent: &mut AgentClient,
     selector: &gr_config::AgentKeySelector,
-) -> Result<Vec<ssh_key::PublicKey>, AgentListError> {
-    Ok(list(agent)
+) -> Result<Option<Vec1<ssh_key::PublicKey>>, AgentListError> {
+    let keys: Vec<_> = list(agent)
         .await?
         .into_iter()
         .map(|(key, _)| key)
@@ -118,7 +120,8 @@ pub async fn keys(
                 key.fingerprint(ssh_key::HashAlg::Sha256) == *fingerprint
             }
         })
-        .collect())
+        .collect();
+    Ok(Vec1::try_from(keys).ok())
 }
 
 /// The agent's plain public keys and their comments. Certificates are left out.

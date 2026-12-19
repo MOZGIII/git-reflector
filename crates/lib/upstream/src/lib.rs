@@ -348,10 +348,9 @@ async fn log_in_with(
         }
         gr_config::Credential::Agent(selector) => {
             let mut agent = agent::connect(target.agent).await?;
-            let keys = agent::keys(&mut agent, selector).await?;
-            if keys.is_empty() {
-                return Err(LoginError::NoAgentKey);
-            }
+            let keys = agent::keys(&mut agent, selector)
+                .await?
+                .ok_or(LoginError::NoAgentKey)?;
             // A key the agent won't sign with, such as one that needs a touch, leaves the
             // others to try.
             let mut refusal = None;
