@@ -504,9 +504,13 @@ enum IdentitiesAddError {
         key: String,
     },
 
-    /// The edited configuration would be invalid.
+    /// The configuration file is invalid as it is.
     #[error(transparent)]
-    Invalid(#[from] gr_config_loader::TextError),
+    Config(gr_config_loader::TextError),
+
+    /// The configuration would be invalid with the key added.
+    #[error("adding the key would leave the configuration invalid: {0}")]
+    Invalid(gr_config_loader::TextError),
 }
 
 /// Why `client-git-config` failed.
@@ -1113,11 +1117,12 @@ fn identities_add(
     let _lock = lock_file(&target).map_err(io)?;
     let old = std::fs::read_to_string(&target).map_err(io)?;
     let format = gr_config_loader::Format::from_path(config_path).ok_or_else(|| {
-        gr_config_loader::TextError::UnknownFormat {
+        IdentitiesAddError::Config(gr_config_loader::TextError::UnknownFormat {
             path: config_path.to_owned(),
-        }
+        })
     })?;
-    let config = gr_config_loader::load_text(config_path, &old)?;
+    let config =
+        gr_config_loader::load_text(config_path, &old).map_err(IdentitiesAddError::Config)?;
 
     let (origin, text) = if key_path == std::path::Path::new("-") {
         let mut text = String::new();
@@ -1163,7 +1168,7 @@ fn identities_add(
             }
         })?;
     // Nothing is written unless the result is a valid configuration.
-    gr_config_loader::load_text(config_path, &new)?;
+    gr_config_loader::load_text(config_path, &new).map_err(IdentitiesAddError::Invalid)?;
     replace_file(&target, &new).map_err(io)?;
     println!(
         "added key {fingerprint} to identity {identity} in {}",
