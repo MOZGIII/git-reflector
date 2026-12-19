@@ -24,11 +24,11 @@ pub fn key_files<'a>(
 /// # Panics
 ///
 /// If the configuration isn't valid.
-pub fn setup(config: &str, key_files: gr_upstream::KeyFiles) -> gr_server::Setup {
+pub fn setup(config: &str, key_files: gr_upstream::KeyFiles) -> gr_ssh_server::Setup {
     let path = std::path::Path::new(CONFIG_DIR).join("config.toml");
     let config = gr_config_loader::load_text(&path, config)
         .unwrap_or_else(|error| panic!("the test configuration is invalid: {error}\n{config}"));
-    gr_server::Setup {
+    gr_ssh_server::Setup {
         config,
         key_files,
         known_hosts: None,
@@ -47,10 +47,10 @@ pub struct Reflector {
     pub audit: crate::MemoryAuditLog,
 
     /// How it is told to stop.
-    pub shutdown: gr_server::ShutdownTokens,
+    pub shutdown: gr_ssh_server::ShutdownTokens,
 
     /// Where its setup comes from, for reloads.
-    setup: tokio::sync::watch::Sender<std::sync::Arc<gr_server::Setup>>,
+    setup: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Setup>>,
 
     /// The server.
     task: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
@@ -76,9 +76,9 @@ impl Reflector {
             .expect("binding the reflector");
         let addr = listener.local_addr().expect("the reflector's address");
         let audit = crate::MemoryAuditLog::default();
-        let shutdown = gr_server::ShutdownTokens::default();
+        let shutdown = gr_ssh_server::ShutdownTokens::default();
         let (sender, receiver) = tokio::sync::watch::channel(std::sync::Arc::new(setup));
-        let task = tokio::spawn(gr_server::serve_on(
+        let task = tokio::spawn(gr_ssh_server::serve_on(
             listener,
             receiver,
             Vec1::from_one(host_key),

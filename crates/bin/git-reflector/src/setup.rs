@@ -73,7 +73,9 @@ pub enum KeyFileError {
 }
 
 /// Reads the configuration at `config_path`, and the key files and `known_hosts` file it names.
-pub fn load(config_path: &std::path::Path) -> Result<(gr_server::Setup, Vec<Warning>), LoadError> {
+pub fn load(
+    config_path: &std::path::Path,
+) -> Result<(gr_ssh_server::Setup, Vec<Warning>), LoadError> {
     let config = gr_config_loader::load(config_path)?;
     let mut warnings: Vec<Warning> = config.warnings().into_iter().map(Into::into).collect();
 
@@ -128,7 +130,7 @@ pub fn load(config_path: &std::path::Path) -> Result<(gr_server::Setup, Vec<Warn
         },
     };
 
-    let setup = gr_server::Setup {
+    let setup = gr_ssh_server::Setup {
         config,
         key_files,
         known_hosts,

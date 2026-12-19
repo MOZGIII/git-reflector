@@ -18,7 +18,7 @@ pub struct Targets {
     pub config_path: std::path::PathBuf,
 
     /// Where the server gets its setup.
-    pub setup: tokio::sync::watch::Sender<std::sync::Arc<gr_server::Setup>>,
+    pub setup: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Setup>>,
 
     /// Where the audit log gets its path.
     pub audit_path: tokio::sync::watch::Sender<Option<std::path::PathBuf>>,
@@ -191,7 +191,7 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
 /// The files `setup` was read from: the configuration at `config_path`, and the files it names.
 fn watched_files(
     config_path: &std::path::Path,
-    setup: &gr_server::Setup,
+    setup: &gr_ssh_server::Setup,
 ) -> std::collections::HashSet<std::path::PathBuf> {
     let config = &setup.config;
     let key_files = config
@@ -217,7 +217,7 @@ struct WatchedFiles {
 
 impl WatchedFiles {
     /// The files `setup` was read from, `config_path` among them, as they resolve now.
-    fn of(config_path: &std::path::Path, setup: &gr_server::Setup) -> Self {
+    fn of(config_path: &std::path::Path, setup: &gr_ssh_server::Setup) -> Self {
         let resolved = watched_files(config_path, setup)
             .into_iter()
             .map(|path| {
@@ -327,7 +327,7 @@ mod tests {
     /// Watches the configuration at `config_path`, and returns what sees each reload.
     async fn watch(
         config_path: &std::path::Path,
-    ) -> tokio::sync::watch::Receiver<std::sync::Arc<gr_server::Setup>> {
+    ) -> tokio::sync::watch::Receiver<std::sync::Arc<gr_ssh_server::Setup>> {
         let (setup, _) = crate::setup::load(config_path).unwrap();
         let (audit_path, _) = tokio::sync::watch::channel(None);
         let (setup, reloads) = tokio::sync::watch::channel(std::sync::Arc::new(setup));
@@ -345,7 +345,7 @@ mod tests {
 
     /// The port the next reload listens on, or `None` if there is none within `wait`.
     async fn next_reload(
-        reloads: &mut tokio::sync::watch::Receiver<std::sync::Arc<gr_server::Setup>>,
+        reloads: &mut tokio::sync::watch::Receiver<std::sync::Arc<gr_ssh_server::Setup>>,
         wait: std::time::Duration,
     ) -> Option<u16> {
         tokio::time::timeout(wait, reloads.changed())

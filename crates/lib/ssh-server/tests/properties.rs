@@ -3,7 +3,7 @@
 proptest::proptest! {
     #[test]
     fn an_accepted_command_names_a_plain_path(text in "\\PC{0,80}") {
-        if let Ok(command) = text.parse::<gr_server::Command>() {
+        if let Ok(command) = text.parse::<gr_ssh_server::Command>() {
             let path = command.path.as_str();
             proptest::prop_assert!(!path.is_empty());
             proptest::prop_assert!(
@@ -20,7 +20,7 @@ proptest::proptest! {
         quoted in proptest::prelude::any::<bool>(),
     ) {
         let text = if quoted { format!("{service} '{path}'") } else { format!("{service} {path}") };
-        if let Ok(command) = text.parse::<gr_server::Command>() {
+        if let Ok(command) = text.parse::<gr_ssh_server::Command>() {
             proptest::prop_assert!(!command.path.as_str().contains(['\'', ' ', '"', '\\']));
         }
     }

@@ -669,7 +669,7 @@ fn serve(
     let limits = setup.config.limits;
     let runtime = tokio::runtime::Runtime::new().map_err(ServeCommandError::Runtime)?;
     runtime.block_on(async {
-        let shutdown = gr_server::ShutdownTokens::default();
+        let shutdown = gr_ssh_server::ShutdownTokens::default();
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
         let (audit_path, audit_path_receiver) =
             tokio::sync::watch::channel(setup.config.audit_log.clone());
@@ -683,7 +683,8 @@ fn serve(
         });
         let hangups = tokio::spawn(reload::on_hangup(std::sync::Arc::clone(&targets)));
         let changes = tokio::spawn(reload::on_changes(targets));
-        let result = gr_server::run(setup_receiver, keys, listen, limits, audit, shutdown).await;
+        let result =
+            gr_ssh_server::run(setup_receiver, keys, listen, limits, audit, shutdown).await;
         signals.abort();
         hangups.abort();
         changes.abort();
@@ -702,7 +703,7 @@ const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Turns stop signals into `shutdown`: the first one drains the server, and a second one, or
 /// [`SHUTDOWN_GRACE`] later, aborts what is still running.
-async fn stop_on_signals(shutdown: gr_server::ShutdownTokens) {
+async fn stop_on_signals(shutdown: gr_ssh_server::ShutdownTokens) {
     if let Err(error) = stop_signal().await {
         tracing::warn!("listening for stop signals: {error}");
         return;

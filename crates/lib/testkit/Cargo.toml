@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 gr-audit = { workspace = true }
 gr-config-loader = { workspace = true }
-gr-server = { workspace = true }
+gr-ssh-server = { workspace = true }
 gr-upstream = { workspace = true }
 
 futures = { workspace = true }

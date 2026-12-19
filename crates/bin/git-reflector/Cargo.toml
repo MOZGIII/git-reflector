@@ -10,7 +10,7 @@ gr-config = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-policy = { workspace = true }
 gr-repo-url = { workspace = true }
-gr-server = { workspace = true }
+gr-ssh-server = { workspace = true }
 gr-upstream = { workspace = true }
 
 clap = { workspace = true, features = ["derive", "env"] }
