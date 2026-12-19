@@ -1,6 +1,10 @@
 //! Loading the reflector's configuration: finding the file, parsing it into
 //! [`gr_config::file::Config`] in the format its extension names, and checking it.
 
+mod edit;
+
+pub use self::edit::{EditError, EditTextError, add_identity_key};
+
 /// A configuration to start from, in TOML.
 pub const STARTER: &str = include_str!("starter.toml");
 
@@ -245,10 +249,6 @@ pub fn load_text(path: &std::path::Path, text: &str) -> Result<gr_config::Config
         error: Box::new(error),
     })
 }
-
-mod edit;
-
-pub use self::edit::{EditError, EditTextError, add_identity_key};
 
 #[cfg(test)]
 mod tests;
