@@ -53,10 +53,12 @@ struct OpenLog {
 impl OpenLog {
     /// Opens the log file at `path` for appending, creating it if needed.
     fn open(path: &std::path::Path) -> std::io::Result<Self> {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).append(true);
+        // Who did what, from where: for the reflector's own user only.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(path)?;
         Ok(Self {
             path: path.to_owned(),
             file: std::io::BufWriter::new(file),

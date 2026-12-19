@@ -64,7 +64,7 @@ impl Service {
             .as_ref()
             .map(|socket| {
                 let assignment = format!("SSH_AUTH_SOCK={}", socket.display());
-                format!("Environment={}\n", systemd_quote(&assignment))
+                format!("Environment={}\n", systemd_quote_value(&assignment))
             })
             .unwrap_or_default();
         let stop_timeout = STOP_TIMEOUT.as_secs();
@@ -132,14 +132,25 @@ impl Service {
 /// `arg` as one word of a systemd command line or assignment: in double quotes, with `\`, `"`,
 /// `%` and `$` escaped so systemd takes them literally.
 fn systemd_quote(arg: &str) -> String {
-    let mut quoted = String::with_capacity(arg.len() + 2);
+    quote_for_systemd(arg, true)
+}
+
+/// `value` as the value of an `Environment=` assignment: as [`systemd_quote`], except that `$`
+/// stays as it is, since systemd doesn't expand variables there.
+fn systemd_quote_value(value: &str) -> String {
+    quote_for_systemd(value, false)
+}
+
+/// `text` in double quotes, with `\`, `"` and `%`, and `$` if `dollar` says so, escaped.
+fn quote_for_systemd(text: &str, dollar: bool) -> String {
+    let mut quoted = String::with_capacity(text.len() + 2);
     quoted.push('"');
-    for c in arg.chars() {
+    for c in text.chars() {
         match c {
             '\\' => quoted.push_str("\\\\"),
             '"' => quoted.push_str("\\\""),
             '%' => quoted.push_str("%%"),
-            '$' => quoted.push_str("$$"),
+            '$' if dollar => quoted.push_str("$$"),
             c => quoted.push(c),
         }
     }
@@ -176,6 +187,12 @@ mod tests {
         assert!(unit.contains("Environment=\"SSH_AUTH_SOCK=/run/user/1000/ssh-agent.socket\"\n"));
         assert!(unit.contains("TimeoutStopSec=75\n"));
         assert!(!service(None).systemd_unit().contains("Environment"));
+        // systemd expands no variables in Environment=, so `$` stays as it is there.
+        let dollar = service(Some("/tmp/a$b")).systemd_unit();
+        assert!(
+            dollar.contains("Environment=\"SSH_AUTH_SOCK=/tmp/a$b\"\n"),
+            "{dollar}"
+        );
     }
 
     #[test]

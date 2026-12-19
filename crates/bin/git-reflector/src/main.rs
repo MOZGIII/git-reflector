@@ -397,6 +397,10 @@ enum ServiceDefinitionError {
     /// The configuration file has no absolute path.
     #[error(transparent)]
     File(#[from] ServiceFileError),
+
+    /// A path the service names has a control character, which no service file can hold.
+    #[error("{0:?} has a control character, which a service file can't hold")]
+    ControlCharacter(std::path::PathBuf),
 }
 
 /// A file the service involves couldn't be found, written or removed.
@@ -1008,6 +1012,14 @@ fn service_for(
     } else {
         None
     };
+    for path in [&exe, &config_path]
+        .into_iter()
+        .chain(agent_socket.as_ref())
+    {
+        if path.to_string_lossy().chars().any(char::is_control) {
+            return Err(ServiceDefinitionError::ControlCharacter(path.clone()));
+        }
+    }
     Ok(Service {
         exe,
         config: config_path,
@@ -1091,7 +1103,11 @@ fn identities_add(
         path: config_path.to_owned(),
         error,
     };
-    let old = std::fs::read_to_string(config_path).map_err(io)?;
+    // The file a symlink leads to is the one edited, so the link stays a link.
+    let target = std::fs::canonicalize(config_path).map_err(io)?;
+    // Held until the edit is in place, so two edits don't overwrite each other.
+    let _lock = lock_file(&target).map_err(io)?;
+    let old = std::fs::read_to_string(&target).map_err(io)?;
     let format = gr_config_loader::Format::from_path(config_path).ok_or_else(|| {
         gr_config_loader::TextError::UnknownFormat {
             path: config_path.to_owned(),
@@ -1144,7 +1160,7 @@ fn identities_add(
         })?;
     // Nothing is written unless the result is a valid configuration.
     gr_config_loader::load_text(config_path, &new)?;
-    replace_file(config_path, &new).map_err(io)?;
+    replace_file(&target, &new).map_err(io)?;
     println!(
         "added key {fingerprint} to identity {identity} in {}",
         config_path.display()
@@ -1152,15 +1168,63 @@ fn identities_add(
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// Replaces the file at `path` with `text` in one step, keeping its permissions.
+/// An exclusive lock on the file at `path`, taken once it is the file at `path`: one that was
+/// replaced while waiting for the lock is locked again.
+fn lock_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    loop {
+        let file = std::fs::File::open(path)?;
+        file.lock()?;
+        if same_file(&file.metadata()?, &std::fs::metadata(path)?) {
+            return Ok(file);
+        }
+    }
+}
+
+/// Whether two files' metadata are of one file.
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        a.dev() == b.dev() && a.ino() == b.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (a, b);
+        true
+    }
+}
+
+/// Replaces the file at `path` with `text` in one step, keeping its permissions and, where
+/// this process may, its owner.
 fn replace_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    let permissions = std::fs::metadata(path)?.permissions();
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(".new");
-    let temp = std::path::PathBuf::from(temp);
-    std::fs::write(&temp, text)?;
-    std::fs::set_permissions(&temp, permissions)?;
-    std::fs::rename(&temp, path)
+    let metadata = std::fs::metadata(path)?;
+    let temp = temp_path(path);
+    let written = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut file = options.open(&temp)?;
+        std::io::Write::write_all(&mut file, text.as_bytes())?;
+        file.set_permissions(metadata.permissions())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            if let Err(error) =
+                std::os::unix::fs::chown(&temp, Some(metadata.uid()), Some(metadata.gid()))
+            {
+                tracing::warn!(
+                    "{} gets this user as its owner: keeping the old one failed: {error}",
+                    path.display()
+                );
+            }
+        }
+        file.sync_all()
+    })();
+    let replaced = written.and_then(|()| std::fs::rename(&temp, path));
+    if replaced.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    replaced?;
+    sync_dir(path)
 }
 
 /// The `agent-keys` command.
@@ -1247,7 +1311,10 @@ fn load_or_create_host_key(
     let private = key.to_openssh(ssh_key::LineEnding::LF).map_err(key_error)?;
     write_private(path, private.as_bytes()).map_err(io(path))?;
     let public = key.public_key().to_openssh().map_err(key_error)?;
-    let public_path = path.with_extension("pub");
+    // The key's own name with `.pub` after it, as OpenSSH names it, so no two keys share one.
+    let mut public_path = path.as_os_str().to_owned();
+    public_path.push(".pub");
+    let public_path = std::path::PathBuf::from(public_path);
     std::fs::write(&public_path, format!("{public}\n")).map_err(io(&public_path))?;
     tracing::info!("generated host key {}", path.display());
     Ok(key)
@@ -1256,25 +1323,61 @@ fn load_or_create_host_key(
 /// Writes a new file that only the owner can read.
 #[cfg(unix)]
 fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?
-        .write_all(data)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true).mode(0o600);
+    write_whole(path, data, &options)
 }
 
 /// Writes a new file. The directory's permissions decide who can read it.
 #[cfg(not(unix))]
 fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    write_whole(path, data, &options)
+}
+
+/// Writes `data` to a new file at `path`, opened with `options`, so that the file appears whole
+/// or not at all, even across a crash: through a temporary file that is synced and then linked
+/// into place. An existing file at `path` is an error, and stays as it is.
+fn write_whole(
+    path: &std::path::Path,
+    data: &[u8],
+    options: &std::fs::OpenOptions,
+) -> std::io::Result<()> {
     use std::io::Write as _;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?
-        .write_all(data)
+    let temp = temp_path(path);
+    let written = options.open(&temp).and_then(|mut file| {
+        file.write_all(data)?;
+        file.sync_all()
+    });
+    let linked = written.and_then(|()| std::fs::hard_link(&temp, path));
+    // The temporary name goes either way; the key is at `path` if linking worked.
+    let _ = std::fs::remove_file(&temp);
+    linked?;
+    sync_dir(path)
+}
+
+/// A name next to `path` for a temporary file that no other process picks.
+fn temp_path(path: &std::path::Path) -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_nanos());
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(format!(".{}.{nanos}.tmp", std::process::id()));
+    std::path::PathBuf::from(temp)
+}
+
+/// Syncs the directory `path` is in, so that a file just linked or renamed there stays after a
+/// crash.
+fn sync_dir(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1306,5 +1409,68 @@ mod tests {
         );
         assert_eq!(algorithm("rsa/host_key"), None, "only the file name counts");
         assert_eq!(algorithm("host_key"), None);
+    }
+
+    /// An empty directory of its own for a test.
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("git-reflector-main-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn each_host_key_gets_its_own_public_key_file() {
+        let dir = temp_dir("pub");
+        let a = super::load_or_create_host_key(&dir.join("host.ed25519")).unwrap();
+        let b = super::load_or_create_host_key(&dir.join("host.ecdsa")).unwrap();
+        let public = |name: &str| {
+            let text = std::fs::read_to_string(dir.join(name)).unwrap();
+            ssh_key::PublicKey::from_openssh(text.trim()).unwrap()
+        };
+        assert_eq!(
+            public("host.ed25519.pub").key_data(),
+            a.public_key().key_data()
+        );
+        assert_eq!(
+            public("host.ecdsa.pub").key_data(),
+            b.public_key().key_data()
+        );
+        // A key that is there is read, never replaced.
+        let again = super::load_or_create_host_key(&dir.join("host.ed25519")).unwrap();
+        assert_eq!(again.public_key().key_data(), a.public_key().key_data());
+        assert!(super::write_private(&dir.join("host.ed25519"), b"other").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn identities_add_edits_the_file_a_symlink_leads_to() {
+        let dir = temp_dir("identities");
+        std::fs::write(dir.join("real.toml"), "[identities]\nalice = []\n").unwrap();
+        std::os::unix::fs::symlink("real.toml", dir.join("config.toml")).unwrap();
+        let key =
+            ssh_key::PrivateKey::random(&mut rand::rng(), ssh_key::Algorithm::Ed25519).unwrap();
+        let line = key.public_key().to_openssh().unwrap();
+        std::fs::write(dir.join("alice.pub"), format!("{line}\n")).unwrap();
+
+        let alice = "alice".parse().unwrap();
+        let added = super::identities_add(&dir.join("config.toml"), &alice, &dir.join("alice.pub"));
+        assert_eq!(added.unwrap(), std::process::ExitCode::SUCCESS);
+        assert!(
+            std::fs::symlink_metadata(dir.join("config.toml"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(
+            std::fs::read_to_string(dir.join("real.toml"))
+                .unwrap()
+                .contains(&line)
+        );
+        // No temporary file is left behind.
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
