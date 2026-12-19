@@ -1,6 +1,7 @@
 //! The SSH server identities connect to: public-key login, git services only, each request
 //! checked against the policy and relayed to the upstream.
 
+mod channel;
 mod command;
 mod relay;
 mod slots;
@@ -109,9 +110,12 @@ pub async fn run<L: gr_audit::Log>(
         let (logged_in, login) = tokio::sync::oneshot::channel();
         let connection = Connection {
             setup: current,
+            setup_updates: setup.clone(),
             peer,
-            channels: std::collections::HashMap::new(),
-            git_protocol: std::collections::HashMap::new(),
+            waiting_channels: std::sync::Arc::new(tokio::sync::Semaphore::new(
+                channel::MAX_WAITING,
+            )),
+            started: std::collections::HashSet::new(),
             shutdown: shutdown.clone(),
             relays: relays.clone(),
             audit: audit.clone(),
@@ -161,6 +165,8 @@ impl SessionConfigs {
                 auth_rejection_time: AUTH_REJECTION_TIME,
                 auth_rejection_time_initial: Some(std::time::Duration::ZERO),
                 inactivity_timeout: Some(INACTIVITY_TIMEOUT),
+                keepalive_interval: Some(gr_upstream::KEEPALIVE_INTERVAL),
+                keepalive_max: gr_upstream::KEEPALIVE_MAX,
                 nodelay: true,
                 preferred: gr_upstream::preferred_algorithms(key_exchange),
                 ..Default::default()
@@ -259,17 +265,20 @@ async fn serve<L: gr_audit::Log>(
 
 /// One client connection.
 struct Connection<L> {
-    /// What the connection works from.
+    /// What the connection's login works from.
     setup: std::sync::Arc<Setup>,
+
+    /// The current setup, which each command works from.
+    setup_updates: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
 
     /// The client's address.
     peer: std::net::SocketAddr,
 
-    /// Session channels opened but not yet given a command.
-    channels: std::collections::HashMap<russh::ChannelId, russh::Channel<russh::server::Msg>>,
+    /// Places for the connection's channels without a command.
+    waiting_channels: std::sync::Arc<tokio::sync::Semaphore>,
 
-    /// The `GIT_PROTOCOL` each channel asked for.
-    git_protocol: std::collections::HashMap<russh::ChannelId, GitProtocol>,
+    /// The open channels that have been given a command.
+    started: std::collections::HashSet<russh::ChannelId>,
 
     /// How the server is told to stop.
     shutdown: ShutdownTokens,
@@ -296,6 +305,9 @@ enum LoginState {
     LoggedIn {
         /// The identity it logged in as.
         identity: gr_policy::IdentityName,
+
+        /// The key it logged in with.
+        key: russh::keys::ssh_key::public::KeyData,
 
         /// Its place in the identity's count of connections, held for as long as the connection
         /// lasts: dropping it gives the place back.
@@ -360,6 +372,7 @@ impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
                 tracing::debug!(peer = %self.peer, %identity, "logged in");
                 let logged_in = LoginState::LoggedIn {
                     identity,
+                    key: key.public_key.key_data().clone(),
                     _slot: slot,
                 };
                 if let LoginState::Pending(notify) = std::mem::replace(&mut self.login, logged_in) {
@@ -382,8 +395,40 @@ impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
         reply: russh::server::ChannelOpenHandle,
         _session: &mut russh::server::Session,
     ) -> Result<(), Self::Error> {
-        self.channels.insert(channel.id(), channel);
+        let LoginState::LoggedIn { identity, key, .. } = &self.login else {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        };
+        let Ok(place) = std::sync::Arc::clone(&self.waiting_channels).try_acquire_owned() else {
+            reply
+                .reject(russh::ChannelOpenFailure::ResourceShortage)
+                .await;
+            return Ok(());
+        };
+        let waiting = channel::Waiting {
+            channel,
+            place,
+            identity: identity.clone(),
+            key: key.clone(),
+            peer: self.peer,
+            setup: self.setup_updates.clone(),
+            shutdown: self.shutdown.clone(),
+            relays: self.relays.clone(),
+            audit: self.audit.clone(),
+        };
         reply.accept().await;
+        tokio::spawn(waiting.run());
+        Ok(())
+    }
+
+    async fn channel_close(
+        &mut self,
+        channel: russh::ChannelId,
+        _session: &mut russh::server::Session,
+    ) -> Result<(), Self::Error> {
+        self.started.remove(&channel);
         Ok(())
     }
 
@@ -394,16 +439,11 @@ impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
         value: &str,
         session: &mut russh::server::Session,
     ) -> Result<(), Self::Error> {
-        match value
-            .parse::<GitProtocol>()
-            .ok()
-            .filter(|_| name == "GIT_PROTOCOL")
-        {
-            Some(protocol) => {
-                self.git_protocol.insert(channel, protocol);
-                session.channel_success(channel)
-            }
-            None => session.channel_failure(channel),
+        // The channel's task reads the value itself; this only answers the request.
+        if name == "GIT_PROTOCOL" && value.parse::<GitProtocol>().is_ok() {
+            session.channel_success(channel)
+        } else {
+            session.channel_failure(channel)
         }
     }
 
@@ -435,53 +475,21 @@ impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
         channel: russh::ChannelId,
         session: &mut russh::server::Session,
     ) -> Result<(), Self::Error> {
-        session.channel_success(channel)?;
-        let identity = match &self.login {
-            LoginState::LoggedIn { identity, .. } => Some(identity.clone()),
-            LoginState::Pending(_) => None,
-        };
-        if let Some(channel) = self.channels.remove(&channel) {
-            tokio::spawn(async move {
-                let who = identity.map_or_else(String::new, |i| format!(" {i}"));
-                let message =
-                    format!("hi{who}, you are logged in, but there is no shell access here");
-                refuse(&channel, message).await;
-            });
-        }
-        Ok(())
+        // The channel's task tells the client there is no shell.
+        session.channel_success(channel)
     }
 
     async fn exec_request(
         &mut self,
         channel: russh::ChannelId,
-        data: &[u8],
+        _data: &[u8],
         session: &mut russh::server::Session,
     ) -> Result<(), Self::Error> {
-        let Some(client) = self.channels.remove(&channel) else {
-            return session.channel_failure(channel);
-        };
-        session.channel_success(channel)?;
-        let LoginState::LoggedIn { identity, .. } = &self.login else {
-            return Ok(());
-        };
-        let identity = identity.clone();
-        let command = String::from_utf8_lossy(data).into_owned();
-        let request = relay::Request {
-            client,
-            setup: std::sync::Arc::clone(&self.setup),
-            entry: gr_audit::Entry::new(
-                std::time::SystemTime::now(),
-                self.peer.to_string(),
-                identity.to_string(),
-                command.clone(),
-            ),
-            identity,
-            command,
-            git_protocol: self.git_protocol.remove(&channel),
-            shutdown: self.shutdown.clone(),
-            audit: self.audit.clone(),
-        };
-        self.relays.spawn(relay::handle(request));
-        Ok(())
+        // The channel's task runs the command; a channel runs only one.
+        if self.started.insert(channel) {
+            session.channel_success(channel)
+        } else {
+            session.channel_failure(channel)
+        }
     }
 }

@@ -27,8 +27,31 @@ pub struct Request<L> {
     pub audit: L,
 }
 
-/// How long the client gets to acknowledge the end of its channel.
+/// How long the client gets to acknowledge the end of its channel, and how long any last
+/// message to either side may take.
 const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How long the upstream gets to start the command.
+const EXEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// What the client sees when the upstream can't be reached or logged in to; the reflector's
+/// log and the audit entry say why.
+const UPSTREAM_UNREACHED: &str = "the reflector couldn't reach the upstream repository";
+
+/// How the upstream's side of a request ended.
+enum UpstreamEnd {
+    /// It sent an exit status.
+    Exited(u32),
+
+    /// It refused to run the command.
+    Refused,
+
+    /// It closed the channel, or the connection went, without an exit status.
+    Vanished,
+
+    /// The client went away while the upstream was still sending.
+    ClientGone,
+}
 
 /// Why a request in progress was cut off.
 const ABORTED: &str = "the reflector is shutting down; the request was cut off";
@@ -207,24 +230,42 @@ async fn relay<L: gr_audit::Log>(
             tracing::warn!("upstream {}: {error}", plan.repo);
             mark_failed(&mut entry, error.to_string());
             record(audit, entry).await;
-            crate::refuse(&client, format!("upstream error: {error}")).await;
+            crate::refuse(&client, UPSTREAM_UNREACHED.to_owned()).await;
             return;
         }
     };
     let command = format!("{} '{}'", plan.service, plan.repo.upstream_path());
-    let channel = match upstream
-        .exec(
+    let executing = tokio::time::timeout(
+        EXEC_TIMEOUT,
+        upstream.exec(
             &command,
             git_protocol.as_ref().map(crate::GitProtocol::as_str),
-        )
-        .await
-    {
-        Ok(channel) => channel,
-        Err(error) => {
+        ),
+    );
+    let started = tokio::select! {
+        started = executing => started,
+        () = abort.cancelled() => {
+            mark_failed(&mut entry, ABORTED.to_owned());
+            record(audit, entry).await;
+            crate::refuse(&client, ABORTED.to_owned()).await;
+            within_grace(upstream.disconnect()).await;
+            return;
+        }
+    };
+    let channel = match started {
+        Ok(Ok(channel)) => channel,
+        Ok(Err(error)) => {
             mark_failed(&mut entry, format!("running {command}: {error}"));
             record(audit, entry).await;
             crate::refuse(&client, "the upstream refused the request".to_owned()).await;
-            upstream.disconnect().await;
+            within_grace(upstream.disconnect()).await;
+            return;
+        }
+        Err(_) => {
+            mark_failed(&mut entry, format!("running {command}: timed out"));
+            record(audit, entry).await;
+            crate::refuse(&client, "the upstream didn't start the request".to_owned()).await;
+            within_grace(upstream.disconnect()).await;
             return;
         }
     };
@@ -239,14 +280,14 @@ async fn relay<L: gr_audit::Log>(
     // may still be running when the downward one ends the relay.
     let refs = std::sync::Mutex::new(Vec::new());
 
-    // Upstream to client, until the upstream closes. Returns its exit status.
+    // Upstream to client, until the upstream closes.
     let down = async {
         let mut status = None;
         while let Some(msg) = up_rx.wait().await {
             match msg {
                 russh::ChannelMsg::Data { data } => {
                     if client_tx.data_bytes(data).await.is_err() {
-                        break;
+                        return UpstreamEnd::ClientGone;
                     }
                 }
                 russh::ChannelMsg::ExtendedData { data, ext } => {
@@ -257,11 +298,13 @@ async fn relay<L: gr_audit::Log>(
                     let _ = client_tx.eof().await;
                 }
                 russh::ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+                // The answer to the command, the only request that asks for one.
+                russh::ChannelMsg::Failure => return UpstreamEnd::Refused,
                 russh::ChannelMsg::Close => break,
                 _ => {}
             }
         }
-        status
+        status.map_or(UpstreamEnd::Vanished, UpstreamEnd::Exited)
     };
 
     // Client to upstream, until the client closes, with a push held back until its ref
@@ -274,7 +317,10 @@ async fn relay<L: gr_audit::Log>(
                     let out = match &plan.authorization {
                         Authorization::Write { push_rules: rules } => {
                             let out = inspector.feed(&data, rules);
-                            if let Ok(mut refs) = refs.lock() {
+                            // The list only grows, and only until the commands are read.
+                            if let Ok(mut refs) = refs.lock()
+                                && refs.len() != inspector.refs().len()
+                            {
                                 inspector.refs().clone_into(&mut refs);
                             }
                             out?
@@ -302,27 +348,59 @@ async fn relay<L: gr_audit::Log>(
     tokio::pin!(down);
     tokio::pin!(up);
     let mut up_done = false;
-    let status = loop {
-        tokio::select! {
-            status = &mut down => break status,
-            () = abort.cancelled() => {
-                // Nothing more goes either way; a push cut off mid-pack leaves the upstream
-                // without the update.
-                let _ = up_tx.close().await;
-                let message = format!("git-reflector: {ABORTED}\n");
-                let _ = client_tx.extended_data_bytes(1, message.into_bytes()).await;
-                mark_failed(&mut entry, ABORTED.to_owned());
-                break Some(1);
+    let status = tokio::select! {
+        end = &mut down => match end {
+            UpstreamEnd::Exited(status) => status,
+            UpstreamEnd::Refused => {
+                let message = "git-reflector: the upstream refused the request\n";
+                within_grace(client_tx.extended_data_bytes(1, message.as_bytes().to_vec()))
+                    .await;
+                mark_failed(&mut entry, format!("the upstream refused to run {command}"));
+                1
             }
-            result = &mut up, if !up_done => {
-                up_done = true;
-                if let Err(error) = result {
-                    // Nothing of the push has gone upstream; dropping the channel discards it.
-                    let _ = up_tx.close().await;
+            UpstreamEnd::Vanished => {
+                let message = "git-reflector: the upstream ended the request unfinished\n";
+                within_grace(client_tx.extended_data_bytes(1, message.as_bytes().to_vec()))
+                    .await;
+                mark_failed(
+                    &mut entry,
+                    "the upstream ended the request without an exit status".to_owned(),
+                );
+                1
+            }
+            UpstreamEnd::ClientGone => {
+                within_grace(up_tx.close()).await;
+                mark_failed(&mut entry, "the client went away".to_owned());
+                1
+            }
+        },
+        () = abort.cancelled() => {
+            // Nothing more goes either way; a push cut off mid-pack leaves the upstream
+            // without the update.
+            within_grace(up_tx.close()).await;
+            let message = format!("git-reflector: {ABORTED}\n");
+            within_grace(client_tx.extended_data_bytes(1, message.into_bytes())).await;
+            mark_failed(&mut entry, ABORTED.to_owned());
+            1
+        }
+        result = &mut up => {
+            up_done = true;
+            match result {
+                Err(error) => {
+                    // Nothing of the push has gone upstream; dropping the channel discards
+                    // it.
+                    within_grace(up_tx.close()).await;
                     let message = format!("git-reflector: access denied: {error}\n");
-                    let _ = client_tx.extended_data_bytes(1, message.into_bytes()).await;
+                    within_grace(client_tx.extended_data_bytes(1, message.into_bytes())).await;
                     mark_denied(&mut entry, error.to_string());
-                    break Some(1);
+                    1
+                }
+                // The client closed its channel before the upstream was done, so nobody
+                // waits for the rest.
+                Ok(()) => {
+                    within_grace(up_tx.close()).await;
+                    mark_failed(&mut entry, "the client went away".to_owned());
+                    1
                 }
             }
         }
@@ -332,24 +410,28 @@ async fn relay<L: gr_audit::Log>(
         .lock()
         .map(|refs| refs.iter().map(ToString::to_string).collect())
         .unwrap_or_default();
-    let status = status.unwrap_or(match entry.outcome {
-        gr_audit::Outcome::Allow => 0,
-        gr_audit::Outcome::Pending
-        | gr_audit::Outcome::Deny { .. }
-        | gr_audit::Outcome::Error { .. } => 1,
-    });
     entry.exit_status = Some(status);
     // The client may have gone; the record below is what matters then.
-    let _ = client_tx.exit_status(status).await;
-    let _ = client_tx.eof().await;
-    let _ = client_tx.close().await;
+    within_grace(async {
+        let _ = client_tx.exit_status(status).await;
+        let _ = client_tx.eof().await;
+        let _ = client_tx.close().await;
+    })
+    .await;
     // The client answers the close once it has everything sent before it. Until then the
     // session must stay up: a disconnect can overtake what is still on its way.
     if !up_done {
-        let _ = tokio::time::timeout(CLOSE_GRACE, &mut up).await;
+        within_grace(&mut up).await;
     }
-    upstream.disconnect().await;
+    within_grace(upstream.disconnect()).await;
     record(audit, entry).await;
+}
+
+/// Waits for `future`, but no longer than [`CLOSE_GRACE`]: for a last message to a peer that
+/// may have stopped reading.
+async fn within_grace<F: Future>(future: F) {
+    // Whether it got there or not, the request ends.
+    let _ = tokio::time::timeout(CLOSE_GRACE, future).await;
 }
 
 /// Marks `entry` as failed for `reason`.

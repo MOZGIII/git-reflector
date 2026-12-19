@@ -14,6 +14,14 @@ W=$(mktemp -d /tmp/git-reflector-e2e.XXXX); chmod 755 "$W"
 PASS=0; FAIL=0
 ok()  { echo "  ok   $*"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL $*"; FAIL=$((FAIL+1)); }
+# Expects "$@" to fail with the generic upstream error, and the reflector's log to give the reason
+# $2: the client is told nothing about the upstream beyond that it couldn't be reached.
+expect_upstream_refused() { local d=$1 reason=$2 before; shift 2; before=$(wc -l < "$W/reflector.log")
+  if out=$("$@" 2>&1); then bad "$d (unexpectedly succeeded)"
+  elif ! grep -q "couldn't reach the upstream repository" <<<"$out"; then bad "$d (wrong error)"; sed 's/^/       /' <<<"$out"
+  elif grep -q "$reason" <<<"$out"; then bad "$d (the client saw the reason)"
+  elif tail -n +"$((before + 1))" "$W/reflector.log" | grep -q -- "$reason"; then ok "$d"
+  else bad "$d (no reason in the log)"; tail -5 "$W/reflector.log"; fi; }
 expect_ok()   { local d=$1; shift; if out=$("$@" 2>&1); then ok "$d"; else bad "$d"; sed 's/^/       /' <<<"$out"; fi; }
 expect_deny() { local d=$1 pat=$2; shift 2; if out=$("$@" 2>&1); then bad "$d (unexpectedly succeeded)"; elif grep -q -- "$pat" <<<"$out"; then ok "$d"; else bad "$d (wrong error)"; sed 's/^/       /' <<<"$out"; fi; }
 
@@ -159,10 +167,10 @@ expect_deny "bob cannot read alice's repo"              "no access rule allows b
 expect_deny "paths are case-sensitive on a plain host" "no access rule allows alice"  client alice ls-remote $GW/up/MyOrg/backend
 expect_deny "path without a rewrite is refused"       "not a known repository path" client alice ls-remote $GW/elsewhere/a/b
 expect_deny "unknown key is refused by SSH"           "Permission denied"          client rogue ls-remote $GW/up/myorg/backend
-expect_deny "wrong agent key is rejected upstream"    "rejected the SSH agent key" client bob ls-remote $GW/up/otherorg/secret
+expect_upstream_refused "wrong agent key is rejected upstream"    "rejected the SSH agent key" client bob ls-remote $GW/up/otherorg/secret
 echo "[127.0.0.1]:2201 $(cut -d' ' -f1,2 "$W/alice.pub")" > "$W/reflector/known_hosts"   # wrong key for the upstream
 reload
-expect_deny "untrusted upstream host key is refused"  "host key"                   client alice ls-remote $GW/backend
+expect_upstream_refused "untrusted upstream host key is refused"  "host key"            client alice ls-remote $GW/backend
 echo "[127.0.0.1]:2201 $(cut -d' ' -f1,2 "$W/up_hostkey.pub")" > "$W/reflector/known_hosts"
 reload
 cp "$W/reflector/config.toml" "$W/reflector/config.toml.orig"
@@ -172,7 +180,7 @@ pin() { cp "$W/reflector/config.toml.orig" "$W/reflector/config.toml"
 pin "$W/up_hostkey.pub"
 expect_ok   "a pinned upstream host key is trusted"            client alice ls-remote $GW/backend
 pin "$W/alice.pub"
-expect_deny "a host key other than the pinned one is refused" "not one pinned"     client alice ls-remote $GW/backend
+expect_upstream_refused "a host key other than the pinned one is refused" "not one pinned" client alice ls-remote $GW/backend
 cp "$W/reflector/config.toml.orig" "$W/reflector/config.toml"; reload
 
 echo "== client git config"
@@ -195,6 +203,20 @@ client bob clone -q $GW/up/myorg/docs "$W/c3"; client bob -C "$W/c3" commit -q -
 expect_ok   "bob pushes to main, falling back to a key file"   client bob -C "$W/c3" push -q origin HEAD:main
 expect_ok   "bob creates and deletes a branch"                 bash -c "$(declare -f client); W=$W; client bob -C $W/c3 push -q origin HEAD:tmp && client bob -C $W/c3 push -q origin :tmp"
 expect_ok   "nothing-to-push is fine"                          client alice -C "$W/c1" push -q origin HEAD:refs/heads/agent/x
+
+echo "== a client that leaves mid-request"
+# The client reads the ref advertisement and then disappears; the relay ends the request instead
+# of keeping the upstream session open for it.
+mkfifo "$W/leave.in"
+entries=$(wc -l < "$W/reflector/audit.jsonl")
+client_ssh alice "git-upload-pack '/up/myorg/backend'" < "$W/leave.in" > "$W/leave.out" 2>&1 &
+LEAVER=$!; exec 7> "$W/leave.in"
+for _ in $(seq 50); do [ -s "$W/leave.out" ] && break; sleep 0.1; done
+# SIGKILL, so ssh says no goodbye: to the reflector the connection just ends, as when the
+# network drops.
+kill -KILL "$LEAVER"; wait "$LEAVER" 2>/dev/null || true; exec 7>&-
+for _ in $(seq 50); do [ "$(wc -l < "$W/reflector/audit.jsonl")" -gt "$entries" ] && break; sleep 0.1; done
+if [ "$(wc -l < "$W/reflector/audit.jsonl")" -gt "$entries" ]; then ok "the relay ends a request whose client left"; else bad "the relay kept a request whose client left"; fi
 
 echo "== signed push"
 ssh-keygen -q -t ed25519 -N '' -f "$W/signer" -C "signer"
