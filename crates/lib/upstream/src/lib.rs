@@ -235,7 +235,7 @@ pub type KeyFiles =
 /// `credentials` that works, taking the keys of key-file credentials from `key_files`.
 ///
 /// Every credential is tried on the same connection, so a host that limits login attempts
-/// counts them all: GitHub, for one, gives up after about six keys.
+/// counts them all.
 pub async fn connect(
     target: Target<'_>,
     credentials: &Slice1<gr_config::Credential>,
