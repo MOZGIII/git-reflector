@@ -15,9 +15,13 @@ pub enum EditError {
 /// Why a configuration's text, in a format that can be edited, couldn't be.
 #[derive(Debug, thiserror::Error)]
 pub enum EditTextError {
-    /// The text isn't valid in its format.
-    #[error("{0}")]
-    Syntax(String),
+    /// The text isn't valid TOML.
+    #[error(transparent)]
+    Toml(Box<toml_edit::TomlError>),
+
+    /// The text isn't valid JSONC.
+    #[error(transparent)]
+    Jsonc(Box<jsonc_parser::errors::ParseError>),
 
     /// The text is valid, but `identities` or the identity's entry isn't of the right type.
     #[error("{0} isn't of the right type to add a key to")]
@@ -43,7 +47,7 @@ pub fn add_identity_key(
 fn add_toml(text: &str, identity: &str, key: &str) -> Result<String, EditTextError> {
     let mut document: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|error: toml_edit::TomlError| EditTextError::Syntax(error.to_string()))?;
+        .map_err(|error| EditTextError::Toml(Box::new(error)))?;
     let identities = document
         .entry("identities")
         .or_insert_with(toml_edit::table)
@@ -61,7 +65,7 @@ fn add_toml(text: &str, identity: &str, key: &str) -> Result<String, EditTextErr
 /// [`add_identity_key`] for JSONC.
 fn add_jsonc(text: &str, identity: &str, key: &str) -> Result<String, EditTextError> {
     let root = jsonc_parser::cst::CstRootNode::parse(text, &crate::jsonc_options())
-        .map_err(|error| EditTextError::Syntax(error.to_string()))?;
+        .map_err(|error| EditTextError::Jsonc(Box::new(error)))?;
     let config = root
         .object_value_or_create()
         .ok_or_else(|| EditTextError::Shape("the top level".to_owned()))?;
