@@ -231,4 +231,20 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_log_is_for_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = temp_dir("mode");
+        let path = dir.join("audit.jsonl");
+        let (_path, path_receiver) = tokio::sync::watch::channel(Some(path.clone()));
+        let (log, writer) = super::Appender::start(path_receiver);
+        log.append(entry("x")).await;
+        drop(log);
+        writer.await.unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

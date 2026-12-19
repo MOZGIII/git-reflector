@@ -968,6 +968,7 @@ dependencies = [
 name = "gr-testkit"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gr-audit",
  "gr-config-loader",
  "gr-server",

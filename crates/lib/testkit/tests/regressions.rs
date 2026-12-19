@@ -371,3 +371,137 @@ async fn an_upstream_that_never_starts_the_command_times_out() {
         "{entry:?}"
     );
 }
+
+/// A reflector in front of `upstream` that logs in with the keys of the agent at `agent`.
+#[cfg(unix)]
+async fn through_agent(
+    upstream: &gr_testkit::FakeUpstream,
+    agent: &gr_testkit::FakeAgent,
+    alice: &ssh_key::PrivateKey,
+) -> gr_testkit::Reflector {
+    let config = format!(
+        "agent = \"{}\"\n{}",
+        agent.socket.display(),
+        gr_testkit::Scenario::config(upstream, alice, "").replace(
+            "up = [{ key_file = \"upstream_key\" }]",
+            "up = [{ agent = \"*\" }]"
+        )
+    );
+    gr_testkit::Reflector::start(&config, gr_upstream::KeyFiles::new()).await
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_key_that_wont_sign_leaves_the_others_to_try() {
+    let good = gr_testkit::keys::generate();
+    let refusing: Vec<_> = (0..9).map(|_| gr_testkit::keys::generate()).collect();
+    let upstream = gr_testkit::FakeUpstream::start(
+        gr_testkit::Login::Only(good.public_key().key_data().clone()),
+        gr_testkit::ExecReply::Run,
+        receive_pack,
+    )
+    .await;
+    let mut keys = refusing.clone();
+    keys.push(good.clone());
+    let agent = gr_testkit::FakeAgent::start(&keys, &refusing.iter().collect::<Vec<_>>()).await;
+    let alice = gr_testkit::keys::generate();
+    let reflector = through_agent(&upstream, &agent, &alice).await;
+    let output = gr_testkit::Client::connect(reflector.addr, &alice)
+        .await
+        .run("git-receive-pack '/up/repo'", &gr_testkit::pkt::push(&[]))
+        .await;
+    assert_eq!(
+        output.exit_status,
+        Some(0),
+        "{output:?} {:?}",
+        reflector.audit.entries()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_signs_with_no_key_is_reported() {
+    let refusing: Vec<_> = (0..2).map(|_| gr_testkit::keys::generate()).collect();
+    let upstream = gr_testkit::FakeUpstream::start(
+        gr_testkit::Login::Accept,
+        gr_testkit::ExecReply::Run,
+        receive_pack,
+    )
+    .await;
+    let agent = gr_testkit::FakeAgent::start(&refusing, &refusing.iter().collect::<Vec<_>>()).await;
+    let alice = gr_testkit::keys::generate();
+    let reflector = through_agent(&upstream, &agent, &alice).await;
+    let output = gr_testkit::Client::connect(reflector.addr, &alice)
+        .await
+        .run("git-upload-pack '/up/repo'", b"")
+        .await;
+    assert_eq!(output.exit_status, Some(1));
+    let entry = reflector.audit.wait_for(1).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("refused to sign")),
+        "{entry:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hard_stop_ends_a_transfer_whose_client_stopped_reading() {
+    let scenario = gr_testkit::Scenario::start(
+        gr_testkit::Login::Accept,
+        gr_testkit::ExecReply::Run,
+        "",
+        |exec: gr_testkit::Exec| async move {
+            // Far more than any window holds: the reflector blocks writing it to the client.
+            let chunk = vec![b'x'; 32 * 1024];
+            loop {
+                exec.send(&chunk).await;
+            }
+        },
+    )
+    .await;
+    let alice = scenario.alice().await;
+    let channel = alice.channel().await;
+    channel
+        .exec(true, "git-upload-pack '/up/repo'")
+        .await
+        .unwrap();
+    // The client reads nothing from here on.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let mut reflector = scenario.reflector;
+    assert!(
+        reflector.abort_within(gr_testkit::PATIENCE).await,
+        "the reflector didn't stop"
+    );
+    let entry = reflector.audit.wait_for(1).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("cut off")),
+        "{entry:?}"
+    );
+    drop(channel);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_push_in_small_pieces_goes_through_promptly() {
+    let scenario = pushing("").await;
+    let refs: Vec<String> = (0..35_000)
+        .map(|n| gr_testkit::pkt::create(&format!("refs/heads/b{n}")))
+        .collect();
+    let list = gr_testkit::pkt::push(&refs);
+    let alice = scenario.alice().await;
+    let mut channel = alice.channel().await;
+    channel
+        .exec(true, "git-receive-pack '/up/repo'")
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    channel.data_bytes(list).await.unwrap();
+    // The pack, in many small messages.
+    for _ in 0..20_000 {
+        channel.data_bytes(&b"pack"[..]).await.unwrap();
+    }
+    channel.eof().await.unwrap();
+    let output = gr_testkit::client::collect(&mut channel).await;
+    assert_eq!(output.exit_status, Some(0), "{output:?}");
+    let entry = scenario.reflector.audit.wait_for(1).await;
+    assert_eq!(entry.refs.len(), 35_000);
+    assert!(started.elapsed() < gr_testkit::PATIENCE);
+}

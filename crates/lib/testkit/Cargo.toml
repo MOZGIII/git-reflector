@@ -10,6 +10,7 @@ gr-config-loader = { workspace = true }
 gr-server = { workspace = true }
 gr-upstream = { workspace = true }
 
+futures = { workspace = true }
 mitsein = { workspace = true }
 rand = { workspace = true, features = ["thread_rng"] }
 russh = { workspace = true }

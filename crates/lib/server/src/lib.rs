@@ -17,6 +17,10 @@ pub use self::command::{
 /// How long a client gets between a failed login attempt and the next.
 const AUTH_REJECTION_TIME: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// How long a session gets to say goodbye: to send its disconnect, and then to end. A client
+/// that stopped reading never lets the disconnect through, so its connection is dropped then.
+const GOODBYE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// How long a client connection may stay idle before it is dropped.
 const INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
 
@@ -247,16 +251,20 @@ async fn serve<L: gr_audit::Log>(
                 .await;
         }
     };
+    // Dropping the session, when it doesn't end in time, closes the stream.
+    let goodbye = async |session: &mut russh::server::RunningSession<Connection<L>>,
+                         reason: &'static str| {
+        let _ = tokio::time::timeout(GOODBYE_GRACE, end(reason)).await;
+        tokio::time::timeout(GOODBYE_GRACE, session).await.ok()
+    };
     let logged_in = tokio::select! {
-        result = &mut session => Err(result),
+        result = &mut session => Err(Some(result)),
         () = disconnect.cancelled() => {
-            end("the reflector is shutting down").await;
-            Err((&mut session).await)
+            Err(goodbye(&mut session, "the reflector is shutting down").await)
         }
         () = tokio::time::sleep_until(deadline) => {
             tracing::info!(%peer, "the login timed out");
-            end("the login timed out").await;
-            Err((&mut session).await)
+            Err(goodbye(&mut session, "the login timed out").await)
         }
         // A login that fails for good drops the sender, which ends the wait too.
         Ok(()) = login => Ok(()),
@@ -264,12 +272,15 @@ async fn serve<L: gr_audit::Log>(
     let result = match logged_in {
         Err(result) => result,
         Ok(()) => tokio::select! {
-            result = &mut session => result,
+            result = &mut session => Some(result),
             () = disconnect.cancelled() => {
-                end("the reflector is shutting down").await;
-                session.await
+                goodbye(&mut session, "the reflector is shutting down").await
             }
         },
+    };
+    let Some(result) = result else {
+        tracing::debug!(%peer, "the session didn't end in time; dropping its connection");
+        return;
     };
     if let Err(error) = result {
         tracing::debug!(%peer, "session ended with an error: {error}");

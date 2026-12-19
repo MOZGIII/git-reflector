@@ -1,10 +1,13 @@
 //! A fake upstream: an SSH server that runs whatever a test scripts instead of git.
 
 /// How the upstream answers a login.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Login {
     /// It takes any key.
     Accept,
+
+    /// It takes this key only.
+    Only(ssh_key::public::KeyData),
 
     /// It turns every key down.
     Reject,
@@ -151,7 +154,7 @@ impl FakeUpstream {
             async move {
                 while let Ok((stream, _)) = listener.accept().await {
                     let session = Session {
-                        login,
+                        login: login.clone(),
                         reply,
                         script: std::sync::Arc::clone(&script),
                         channels: std::collections::HashMap::new(),
@@ -230,10 +233,14 @@ impl russh::server::Handler for Session {
     async fn auth_publickey(
         &mut self,
         _user: &str,
-        _key: russh::server::VerifiedPublicKey<'_>,
+        key: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<russh::server::Auth, Self::Error> {
-        match self.login {
+        match &self.login {
             Login::Accept => Ok(russh::server::Auth::Accept),
+            Login::Only(only) if key.public_key.key_data() == only => {
+                Ok(russh::server::Auth::Accept)
+            }
+            Login::Only(_) => Ok(russh::server::Auth::reject()),
             Login::Reject => Ok(russh::server::Auth::reject()),
             Login::Never => std::future::pending().await,
         }

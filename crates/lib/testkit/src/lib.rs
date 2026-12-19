@@ -5,6 +5,8 @@
 //! A test sets up a [`Scenario`]: an upstream, a reflector in front of it, and a client key the
 //! reflector knows, then drives it with a [`Client`].
 
+#[cfg(unix)]
+pub mod agent;
 pub mod audit;
 pub mod client;
 pub mod keys;
@@ -12,6 +14,8 @@ pub mod pkt;
 pub mod reflector;
 pub mod upstream;
 
+#[cfg(unix)]
+pub use self::agent::FakeAgent;
 pub use self::audit::MemoryAudit;
 pub use self::client::{Client, Output};
 pub use self::reflector::Reflector;

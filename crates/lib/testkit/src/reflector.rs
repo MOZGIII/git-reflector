@@ -100,6 +100,13 @@ impl Reflector {
             .send_replace(std::sync::Arc::new(setup(config, key_files)));
     }
 
+    /// Stops the reflector at once, cutting off transfers in progress, as a second stop signal
+    /// does, and waits up to `wait` for it to finish. Returns whether it did.
+    pub async fn abort_within(&mut self, wait: std::time::Duration) -> bool {
+        self.shutdown.abort.cancel();
+        self.stop_within(wait).await
+    }
+
     /// Stops the reflector gracefully, and waits up to `wait` for it to finish. Returns whether
     /// it did.
     pub async fn stop_within(&mut self, wait: std::time::Duration) -> bool {
