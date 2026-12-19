@@ -583,12 +583,12 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
                 operation,
                 refname.as_ref(),
             )?,
-            Subcommand::HostKey { name } => host_key(&find_config(config)?, &name)?,
+            Subcommand::HostKey { name } => print_host_keys(&find_config(config)?, &name)?,
             Subcommand::ClientGitConfig { host, port, https } => {
                 client_git_config(&find_config(config)?, host, port, https)?
             }
             // The agent's keys are worth listing without a configuration, too.
-            Subcommand::AgentKeys => agent_keys(find_config(config).ok().as_deref())?,
+            Subcommand::AgentKeys => print_agent_keys(find_config(config).ok().as_deref())?,
             Subcommand::Identities {
                 command: IdentitiesCommand::Add { name, key },
             } => identities_add(&find_config(config)?, &name, &key)?,
@@ -857,7 +857,7 @@ fn check(
 
 /// The `host-key` command: prints the reflector's host keys as `known_hosts` lines for `name`,
 /// generating the missing ones.
-fn host_key(
+fn print_host_keys(
     config_path: &std::path::Path,
     name: &str,
 ) -> Result<std::process::ExitCode, HostKeyCommandError> {
@@ -1243,7 +1243,7 @@ fn replace_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
 }
 
 /// The `agent-keys` command: prints the SSH agent's public keys with their fingerprints.
-fn agent_keys(
+fn print_agent_keys(
     config_path: Option<&std::path::Path>,
 ) -> Result<std::process::ExitCode, AgentKeysCommandError> {
     // The configuration may name the agent; without one, the default agent will do. One that

@@ -70,7 +70,7 @@ impl std::fmt::Display for LeftOutRewrite {
 
 /// The `insteadOf` rules for a client, and the rewrites that got none.
 #[derive(Debug, Default)]
-pub struct InsteadOf {
+pub struct InsteadOfRules {
     /// The rules, in the order of the rewrites they come from. No two have the same upstream.
     pub rules: Vec<InsteadOfRule>,
 
@@ -92,7 +92,7 @@ pub struct InsteadOf {
 /// A rule is left out when the reflector wouldn't send what it catches back to the same upstream:
 /// a prefix rewrite that an earlier rewrite shadows, or an exact rewrite whose longer names
 /// another rewrite would send elsewhere.
-pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> InsteadOf {
+pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> InsteadOfRules {
     let mut rules: Vec<InsteadOfRule> = Vec::new();
     let mut left_out = Vec::new();
     let mut add = |upstream: String, reflector: String| {
@@ -166,7 +166,7 @@ pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> 
             }
         }
     }
-    InsteadOf { rules, left_out }
+    InsteadOfRules { rules, left_out }
 }
 
 /// The ways a git remote can spell `address`, up to where the path starts, and with `https`

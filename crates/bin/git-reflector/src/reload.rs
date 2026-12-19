@@ -41,7 +41,7 @@ pub async fn on_hangup(targets: std::sync::Arc<Targets>) {
         };
         while hangup.recv().await.is_some() {
             tracing::info!("SIGHUP: reloading the configuration");
-            once(&targets).await;
+            run_once(&targets).await;
         }
     }
     #[cfg(not(unix))]
@@ -52,7 +52,7 @@ pub async fn on_hangup(targets: std::sync::Arc<Targets>) {
 
 /// Loads the setup again and hands it to `targets`, or keeps the one in use if it fails to
 /// load.
-pub async fn once(targets: &Targets) {
+pub async fn run_once(targets: &Targets) {
     let _reloading = targets.reloading.lock().await;
     let config_path = targets.config_path.clone();
     let loaded = tokio::task::spawn_blocking(move || crate::setup::load(&config_path)).await;
@@ -176,14 +176,14 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
         // Where the files led when the load began: if a swap lands while it reads them, what it
         // read may already be old, so the files are read again.
         let before = WatchedFiles::of(&targets.config_path, &targets.setup.borrow()).resolved;
-        once(&targets).await;
+        run_once(&targets).await;
         let after = WatchedFiles::of(&targets.config_path, &targets.setup.borrow()).resolved;
         if before
             .iter()
             .any(|(path, target)| after.get(path).is_some_and(|now| now != target))
         {
             tracing::info!("the configuration changed while it was read: reloading it again");
-            once(&targets).await;
+            run_once(&targets).await;
         }
     }
 }
