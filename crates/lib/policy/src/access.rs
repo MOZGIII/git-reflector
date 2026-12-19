@@ -100,7 +100,7 @@ pub struct WriteGrant<'a, C> {
     /// The rule's index.
     pub index: usize,
 
-    /// The rule.
+    /// The first rule that names the identity for the repository.
     pub rule: &'a AccessRule<C>,
 
     /// The rule's limits on pushes.

@@ -9,7 +9,7 @@ pub const MAX_OPEN: usize = 16;
 /// Its task reads every message the client sends on the channel until a command arrives, so
 /// the channel's queue never fills while it waits.
 pub struct Waiting<L> {
-    /// The channel.
+    /// The channel the command is awaited on.
     pub channel: russh::Channel<russh::server::Msg>,
 
     /// Its place among the connection's open channels.
@@ -24,7 +24,7 @@ pub struct Waiting<L> {
     /// The client's address.
     pub peer: std::net::SocketAddr,
 
-    /// The current setup.
+    /// The setup, as of the latest reload.
     pub setup: tokio::sync::watch::Receiver<std::sync::Arc<crate::Setup>>,
 
     /// How the server is told to stop.

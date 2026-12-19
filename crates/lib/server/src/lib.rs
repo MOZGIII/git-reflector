@@ -31,7 +31,7 @@ const ACCEPT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis
 /// What the server works from: the configuration, and the files it names, read in advance.
 #[derive(Debug)]
 pub struct Setup {
-    /// The configuration.
+    /// The checked configuration every request is decided under.
     pub config: gr_config::Config,
 
     /// The keys of the configuration's key-file credentials.

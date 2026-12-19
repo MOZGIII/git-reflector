@@ -3,7 +3,7 @@
 /// An upstream host, or one port of it: `host`, `host:port`, `[v6]` or `[v6]:port`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HostSelector {
-    /// The host.
+    /// The host, whatever the user and the path.
     pub host: crate::Host,
 
     /// The port, or none for every port of the host.

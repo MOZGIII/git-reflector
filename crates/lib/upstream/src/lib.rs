@@ -105,7 +105,7 @@ pub struct Target<'a> {
 
 /// A logged-in connection to an upstream host.
 pub struct Connection {
-    /// The russh client.
+    /// The SSH session with the host, logged in.
     handle: russh::client::Handle<HostKeyChecker>,
 
     /// The index, in the chain [`connect`] got, of the credential that logged in.
@@ -215,7 +215,7 @@ pub enum LoginError {
     /// The host turned down every key offered.
     #[error("{host} rejected {offered}")]
     Rejected {
-        /// The host.
+        /// The host's name, as the repository's address has it.
         host: String,
 
         /// What was offered.

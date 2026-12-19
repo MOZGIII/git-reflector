@@ -10,7 +10,7 @@ use mitsein::prelude::*;
 
 use self::service::Service;
 
-/// The command line.
+/// The command line: the options every subcommand takes, and the subcommand.
 #[derive(Debug, clap::Parser)]
 #[command(
     version,
@@ -118,7 +118,7 @@ enum IdentitiesCommand {
     /// Adds a client's public key to an identity, creating the identity if needed. The rest of
     /// the configuration file, comments included, stays as it is.
     Add {
-        /// The identity.
+        /// The identity to add the key to.
         name: gr_policy::IdentityName,
 
         /// The public key file, such as ~/.ssh/id_ed25519.pub, or - to read the key from stdin.
@@ -617,7 +617,7 @@ fn find_config(
     Ok(located.path)
 }
 
-/// The `serve` command.
+/// The `serve` command: runs the reflector until it is told to stop.
 fn serve(
     config_path: std::path::PathBuf,
     listen: Option<std::net::SocketAddr>,
@@ -749,7 +749,8 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// The `validate` command.
+/// The `validate` command: loads the setup as `serve` would, and prints what it holds and its
+/// warnings.
 fn validate(config_path: &std::path::Path) -> Result<std::process::ExitCode, setup::LoadError> {
     let (setup, warnings) = setup::load(config_path)?;
     let config = &setup.config;
@@ -796,7 +797,8 @@ fn parse_reflector_host(s: &str) -> Result<gr_repo::Host, gr_repo::ParseHostErro
     }
 }
 
-/// The `check` command.
+/// The `check` command: prints what the policy decides for a request, without making it. The
+/// exit code says whether the request is allowed.
 fn check(
     config_path: &std::path::Path,
     identity: &gr_policy::IdentityName,
@@ -853,7 +855,8 @@ fn check(
     }
 }
 
-/// The `host-key` command.
+/// The `host-key` command: prints the reflector's host keys as `known_hosts` lines for `name`,
+/// generating the missing ones.
 fn host_key(
     config_path: &std::path::Path,
     name: &str,
@@ -871,7 +874,8 @@ fn host_key(
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// The `client-git-config` command.
+/// The `client-git-config` command: prints the `git config` commands that send a client's
+/// upstream URLs to the reflector.
 fn client_git_config(
     config_path: &std::path::Path,
     host: Option<gr_repo::Host>,
@@ -912,7 +916,8 @@ fn client_git_config(
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// The `service` commands.
+/// The `service` commands: they install, remove or show the reflector as a service of the
+/// current user.
 fn service(
     config_path: &std::path::Path,
     command: ServiceCommand,
@@ -1236,7 +1241,7 @@ fn replace_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     sync_dir(path)
 }
 
-/// The `agent-keys` command.
+/// The `agent-keys` command: prints the SSH agent's public keys with their fingerprints.
 fn agent_keys(
     config_path: Option<&std::path::Path>,
 ) -> Result<std::process::ExitCode, AgentKeysCommandError> {

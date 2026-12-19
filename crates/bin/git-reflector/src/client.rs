@@ -71,7 +71,7 @@ impl std::fmt::Display for LeftOutRewrite {
 /// The `insteadOf` rules for a client, and the rewrites that got none.
 #[derive(Debug, Default)]
 pub struct InsteadOf {
-    /// The rules.
+    /// The rules, in the order of the rewrites they come from. No two have the same upstream.
     pub rules: Vec<InsteadOfRule>,
 
     /// The rewrites that got no rule, each with why.

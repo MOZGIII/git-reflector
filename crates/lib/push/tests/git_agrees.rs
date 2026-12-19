@@ -34,7 +34,7 @@ fn empty_pack() -> Vec<u8> {
 /// A scratch bare repository with one commit, and a `pre-receive` hook that writes the updates
 /// it gets to a file and refuses them.
 struct Upstream {
-    /// The repository.
+    /// The repository's directory.
     repo: std::path::PathBuf,
 
     /// The file the hook writes.

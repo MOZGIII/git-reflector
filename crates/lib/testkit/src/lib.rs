@@ -27,10 +27,10 @@ pub const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
 /// A fake upstream, a reflector in front of it, and a client key the reflector knows as
 /// `alice`, with the standard configuration: [`Scenario::config`].
 pub struct Scenario {
-    /// The upstream.
+    /// The upstream the reflector's rewrites lead to.
     pub upstream: FakeUpstream,
 
-    /// The reflector.
+    /// The reflector, in front of `upstream`.
     pub reflector: Reflector,
 
     /// The key alice logs in with.

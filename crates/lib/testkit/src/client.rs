@@ -22,7 +22,7 @@ impl Output {
 
 /// A client's SSH connection to the reflector.
 pub struct Client {
-    /// The connection.
+    /// The SSH connection to the reflector.
     handle: russh::client::Handle<TrustAll>,
 }
 

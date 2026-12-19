@@ -21,7 +21,7 @@ pub enum GitService {
 /// A command a client asked to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Command {
-    /// The git service.
+    /// The service the command names.
     pub service: GitService,
 
     /// The repository path, unquoted.
@@ -41,7 +41,7 @@ impl RequestPath {
         valid.then_some(Self(path))
     }
 
-    /// The path.
+    /// The path as the client sent it, less the quotes around it.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -75,7 +75,7 @@ impl GitProtocol {
     /// The longest value allowed.
     const MAX_LEN: usize = 64;
 
-    /// The value.
+    /// The value as the client sent it.
     pub fn as_str(&self) -> &str {
         &self.0
     }

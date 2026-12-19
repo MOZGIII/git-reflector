@@ -6,7 +6,7 @@ pub struct Url {
     /// Where the repository lives.
     pub address: crate::Address,
 
-    /// The repository path.
+    /// Where the repository is on the host, less any `.git` suffix.
     pub path: Path,
 
     /// Whether the path was given with a `.git` suffix. It counts in matching only if
