@@ -84,14 +84,11 @@ pub struct InsteadOfRules {
 /// With `https`, the `https://host/` spellings of upstreams on SSH's default port count too.
 /// That assumes the host serves the same paths over HTTPS as over SSH, as the big forges do.
 ///
-/// A prefix rewrite gets a rule for every spelling of its upstream prefix. An exact rewrite gets
-/// rules for its URL with and without `.git`, unless a prefix rewrite already covers the URL:
-/// git matches rules by prefix, so the exact one would also catch repositories whose names
-/// merely start the same. Where two rewrites have the same upstream, the first one's rule wins.
+/// The rules cover every spelling of each upstream. Where two rewrites have the same upstream,
+/// the first one's rule wins.
 ///
-/// A rule is left out when the reflector wouldn't send what it catches back to the same upstream:
-/// a prefix rewrite that an earlier rewrite shadows, or an exact rewrite whose longer names
-/// another rewrite would send elsewhere.
+/// A rewrite gets no rule when the reflector wouldn't send what the rule catches back to the same
+/// upstream: [`InsteadOfRules::left_out`] names those.
 pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> InsteadOfRules {
     let mut rules: Vec<InsteadOfRule> = Vec::new();
     let mut left_out = Vec::new();
@@ -134,6 +131,8 @@ pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> 
             }
             gr_policy::Rewrite::Exact { path, url } => {
                 let options = policy.match_options(&url.address);
+                // git matches rules by prefix, so where a prefix rewrite covers the URL, a rule
+                // for the exact one would add nothing.
                 let covered = policy.rewrites.iter().any(|other| {
                     matches!(
                         other,
