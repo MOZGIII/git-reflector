@@ -47,21 +47,6 @@ impl Client {
     ///
     /// If it can't connect or log in.
     pub async fn connect(addr: std::net::SocketAddr, key: &ssh_key::PrivateKey) -> Self {
-        let (client, logged_in) = Self::try_connect(addr, key).await;
-        assert!(logged_in, "the reflector turned the key down");
-        client
-    }
-
-    /// Connects to the reflector at `addr` and tries to log in with `key`; returns the
-    /// connection and whether the login worked.
-    ///
-    /// # Panics
-    ///
-    /// If it can't connect.
-    pub async fn try_connect(
-        addr: std::net::SocketAddr,
-        key: &ssh_key::PrivateKey,
-    ) -> (Self, bool) {
         let config = std::sync::Arc::new(russh::client::Config::default());
         let mut handle = russh::client::connect(config, addr, TrustAll)
             .await
@@ -71,7 +56,8 @@ impl Client {
             .authenticate_publickey("git", key)
             .await
             .expect("logging in to the reflector");
-        (Self { handle }, result.success())
+        assert!(result.success(), "the reflector turned the key down");
+        Self { handle }
     }
 
     /// Opens a session channel.

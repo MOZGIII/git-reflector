@@ -96,14 +96,14 @@ impl Reflector {
         }
     }
 
-    /// Hands the reflector a new setup, as a reload does.
+    /// Hands the reflector a new setup.
     pub fn reload(&self, config: &str, key_files: gr_upstream::KeyFiles) {
         self.setup
             .send_replace(std::sync::Arc::new(setup(config, key_files)));
     }
 
-    /// Stops the reflector at once, cutting off transfers in progress, as a second stop signal
-    /// does, and waits up to `wait` for it to finish. Returns whether it did.
+    /// Stops the reflector at once, cutting off transfers in progress, and waits up to `wait` for
+    /// it to finish. Returns whether it did.
     pub async fn abort_within(&mut self, wait: std::time::Duration) -> bool {
         self.shutdown.abort.cancel();
         self.stop_within(wait).await

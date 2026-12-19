@@ -446,9 +446,7 @@ async fn an_agent_key_that_wont_sign_leaves_the_others_to_try() {
         receive_pack,
     )
     .await;
-    let mut keys = refusing.clone();
-    keys.push(good.clone());
-    let agent = gr_testkit::FakeAgent::start(&keys, &refusing.iter().collect::<Vec<_>>()).await;
+    let agent = gr_testkit::FakeAgent::start(&refusing, std::slice::from_ref(&good)).await;
     let alice = gr_testkit::keys::generate();
     let reflector = through_agent(&upstream, &agent, &alice).await;
     let output = gr_testkit::Client::connect(reflector.addr, &alice)
@@ -473,7 +471,7 @@ async fn an_agent_that_signs_with_no_key_is_reported() {
         receive_pack,
     )
     .await;
-    let agent = gr_testkit::FakeAgent::start(&refusing, &refusing.iter().collect::<Vec<_>>()).await;
+    let agent = gr_testkit::FakeAgent::start(&refusing, &[]).await;
     let alice = gr_testkit::keys::generate();
     let reflector = through_agent(&upstream, &agent, &alice).await;
     let output = gr_testkit::Client::connect(reflector.addr, &alice)

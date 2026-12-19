@@ -38,8 +38,9 @@ impl russh::keys::agent::server::Agent for Signer {
 }
 
 impl FakeAgent {
-    /// Starts an agent holding `keys`, which won't sign with those in `refused`.
-    pub async fn start(keys: &[ssh_key::PrivateKey], refused: &[&ssh_key::PrivateKey]) -> Self {
+    /// Starts an agent holding `refusing`, keys it won't sign with, and after them `signing`,
+    /// keys it will.
+    pub async fn start(refusing: &[ssh_key::PrivateKey], signing: &[ssh_key::PrivateKey]) -> Self {
         static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir =
@@ -54,7 +55,7 @@ impl FakeAgent {
         }));
         let signer = Signer {
             refused: std::sync::Arc::new(
-                refused
+                refusing
                     .iter()
                     .map(|key| key.public_key().key_data().clone())
                     .collect(),
@@ -66,18 +67,13 @@ impl FakeAgent {
         let mut client = russh::keys::agent::client::AgentClient::connect_uds(&socket)
             .await
             .expect("connecting to the agent");
-        for key in keys {
-            // The agent asks whether to sign only for keys added as needing a confirmation.
-            let needs_confirmation = refused
-                .iter()
-                .any(|refused| refused.public_key().key_data() == key.public_key().key_data());
-            let constraints = if needs_confirmation {
-                vec![russh::keys::agent::Constraint::Confirm]
-            } else {
-                Vec::new()
-            };
+        // The agent asks whether to sign only for keys added as needing a confirmation.
+        let confirm = [russh::keys::agent::Constraint::Confirm];
+        let refusing = refusing.iter().map(|key| (key, confirm.as_slice()));
+        let signing = signing.iter().map(|key| (key, [].as_slice()));
+        for (key, constraints) in refusing.chain(signing) {
             client
-                .add_identity(key, &constraints)
+                .add_identity(key, constraints)
                 .await
                 .expect("adding a key to the agent");
         }
