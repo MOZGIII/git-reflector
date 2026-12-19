@@ -153,6 +153,11 @@ impl Inspector {
             };
             *read += len;
             if let CertState::Reading(text) = cert {
+                // git reads each certificate line only up to a NUL, so a NUL would make it
+                // see other lines than the ones checked here.
+                if payload.contains(&0) {
+                    return Err(InspectError::Certificate);
+                }
                 if payload == b"push-cert-end\n" {
                     for line in cert_commands(text).ok_or(InspectError::Certificate)? {
                         let (refname, change) = parse_command(line).ok_or(InspectError::Command)?;
@@ -189,12 +194,21 @@ impl Inspector {
         }
     }
 
-    /// The bytes still held back when the client stops sending: a command list it never
-    /// finished, which the upstream may as well see and reject.
+    /// What may still go upstream when the client stops sending before its command list is
+    /// complete: the commands it checked, which the upstream may as well see and reject as an
+    /// unfinished list. Nothing goes while a certificate is unfinished, since its commands are
+    /// checked only at its end, and neither does a packet that never arrived whole.
     pub fn finish(self) -> Vec<u8> {
         match self.state {
-            State::Reading { held, .. } => held,
-            State::Passing => Vec::new(),
+            State::Reading {
+                cert: CertState::Reading(_),
+                ..
+            }
+            | State::Passing => Vec::new(),
+            State::Reading { mut held, read, .. } => {
+                held.truncate(read);
+                held
+            }
         }
     }
 
@@ -481,5 +495,64 @@ mod tests {
                 String::from_utf8_lossy(&data)
             );
         }
+    }
+
+    #[test]
+    fn nul_bytes_in_certificates() {
+        // git reads a certificate line only up to a NUL. Here it would see the blank line before
+        // `main`, while bytes after the NULs could hide it from a reader of whole payloads.
+        let r = rules(Some(&["refs/heads/agent/*"]), false);
+        let main = command(Z, A, "refs/heads/main");
+        let agent = command(Z, A, "refs/heads/agent/x");
+        let mut hidden = pkt("push-cert\0report-status\n");
+        for payload in [
+            "certificate version 0.1\n".to_owned(),
+            "pusher x 1 +0000\n".to_owned(),
+            "\0".to_owned(),
+            "\n".to_owned(),
+            format!("{main}\n"),
+            "\0\n\n".to_owned(),
+            format!("{agent}\n"),
+        ] {
+            hidden.extend(pkt(&payload));
+        }
+        for line in SIGNATURE.lines() {
+            hidden.extend(pkt(&format!("{line}\n")));
+        }
+        hidden.extend(pkt("push-cert-end\n"));
+        hidden.extend(b"0000");
+        // `push-cert-end` with bytes after a NUL ends the certificate for git, too.
+        let mut early_end = signed(std::slice::from_ref(&agent), SIGNATURE);
+        let end = pkt("push-cert-end\n");
+        let at = early_end.len() - 4 - end.len();
+        early_end.splice(at..at + end.len(), pkt("push-cert-end\n\0x"));
+        for data in [hidden, early_end] {
+            assert_eq!(
+                super::Inspector::default().feed(&data, &r),
+                Err(super::InspectError::Certificate),
+                "{}",
+                String::from_utf8_lossy(&data)
+            );
+        }
+    }
+
+    #[test]
+    fn an_unfinished_list_sends_only_checked_commands() {
+        let r = rules(None, true);
+        let checked = pkt(&format!("{}\0caps\n", command(Z, A, "refs/heads/x")));
+        let partial = &pkt(&command(Z, A, "refs/heads/y"))[..20];
+        let mut inspector = super::Inspector::default();
+        assert_eq!(
+            inspector.feed(&[checked.clone(), partial.to_vec()].concat(), &r),
+            Ok(Vec::new())
+        );
+        assert_eq!(inspector.finish(), checked);
+
+        // A certificate's commands are checked only at its end, so none of it goes.
+        let mut unfinished = signed(&[command(Z, A, "refs/heads/x")], SIGNATURE);
+        unfinished.truncate(unfinished.len() - 4 - pkt("push-cert-end\n").len());
+        let mut inspector = super::Inspector::default();
+        assert_eq!(inspector.feed(&unfinished, &r), Ok(Vec::new()));
+        assert_eq!(inspector.finish(), Vec::<u8>::new());
     }
 }
