@@ -1,9 +1,9 @@
 //! Properties of the push inspector, over generated inputs.
 
 /// Rules that allow `refs/heads/agent/*` only.
-fn rules() -> gr_policy::PushRules {
-    gr_policy::PushRules {
-        refs: gr_policy::RefFilter::Matching(
+fn rules() -> gr_policy::access::PushRules {
+    gr_policy::access::PushRules {
+        refs: gr_policy::access::RefFilter::Matching(
             vec!["refs/heads/agent/*".parse().unwrap()]
                 .try_into()
                 .unwrap(),

@@ -147,7 +147,7 @@ fn full_config() {
             .push
             .check(
                 &"refs/heads/main".parse().unwrap(),
-                gr_policy::RefChange::Set
+                gr_policy::access::RefChange::Set
             )
             .is_err()
     );

@@ -8,9 +8,9 @@
 //! turn the hook off. Without `git` on the PATH, the tests say so and pass.
 
 /// Rules that allow every update.
-fn rules() -> gr_policy::PushRules {
-    gr_policy::PushRules {
-        refs: gr_policy::RefFilter::Any,
+fn rules() -> gr_policy::access::PushRules {
+    gr_policy::access::PushRules {
+        refs: gr_policy::access::RefFilter::Any,
         allow_delete: true,
     }
 }

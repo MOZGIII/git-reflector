@@ -4,7 +4,7 @@ use mitsein::prelude::*;
 
 /// Who may use which repositories, how, and with which upstream credential.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AccessRule<C> {
+pub struct Rule<C> {
     /// The identities the rule is for.
     pub identities: Vec1<crate::IdentityName>,
 
@@ -97,7 +97,7 @@ pub struct WriteGrant<'a, C> {
     pub index: usize,
 
     /// The first rule that names the identity for the repository.
-    pub rule: &'a AccessRule<C>,
+    pub rule: &'a Rule<C>,
 
     /// The rule's limits on pushes.
     pub push: &'a PushRules,
@@ -113,9 +113,11 @@ mod tests {
     }
 
     /// Rules that allow pushing to agent branches, without deletes.
-    fn agent_branches() -> crate::PushRules {
-        crate::PushRules {
-            refs: crate::RefFilter::Matching(Vec1::from_one("refs/heads/agent/*".parse().unwrap())),
+    fn agent_branches() -> crate::access::PushRules {
+        crate::access::PushRules {
+            refs: crate::access::RefFilter::Matching(Vec1::from_one(
+                "refs/heads/agent/*".parse().unwrap(),
+            )),
             allow_delete: false,
         }
     }
@@ -125,21 +127,21 @@ mod tests {
         let rules = agent_branches();
         assert!(
             rules
-                .check(&r("refs/heads/agent/x"), crate::RefChange::Set)
+                .check(&r("refs/heads/agent/x"), crate::access::RefChange::Set)
                 .is_ok()
         );
         assert!(
             rules
-                .check(&r("refs/heads/agent/a/b"), crate::RefChange::Set)
+                .check(&r("refs/heads/agent/a/b"), crate::access::RefChange::Set)
                 .is_ok()
         );
         assert_eq!(
-            rules.check(&r("refs/heads/main"), crate::RefChange::Set),
-            Err(crate::RefUpdateError::Ref(r("refs/heads/main")))
+            rules.check(&r("refs/heads/main"), crate::access::RefChange::Set),
+            Err(crate::access::RefUpdateError::Ref(r("refs/heads/main")))
         );
         assert!(
             rules
-                .check(&r("refs/heads/Agent/x"), crate::RefChange::Set)
+                .check(&r("refs/heads/Agent/x"), crate::access::RefChange::Set)
                 .is_err()
         );
     }
@@ -148,21 +150,23 @@ mod tests {
     fn deletes() {
         let rules = agent_branches();
         assert_eq!(
-            rules.check(&r("refs/heads/agent/x"), crate::RefChange::Delete),
-            Err(crate::RefUpdateError::Delete(r("refs/heads/agent/x")))
+            rules.check(&r("refs/heads/agent/x"), crate::access::RefChange::Delete),
+            Err(crate::access::RefUpdateError::Delete(r(
+                "refs/heads/agent/x"
+            )))
         );
-        let rules = crate::PushRules {
+        let rules = crate::access::PushRules {
             allow_delete: true,
             ..agent_branches()
         };
         assert!(
             rules
-                .check(&r("refs/heads/agent/x"), crate::RefChange::Delete)
+                .check(&r("refs/heads/agent/x"), crate::access::RefChange::Delete)
                 .is_ok()
         );
         assert!(
             rules
-                .check(&r("refs/heads/main"), crate::RefChange::Delete)
+                .check(&r("refs/heads/main"), crate::access::RefChange::Delete)
                 .is_err()
         );
     }

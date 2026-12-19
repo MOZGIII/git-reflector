@@ -118,7 +118,7 @@ mod tests {
         );
         assert!(matches!(
             super::resolve(&rewrites(), "~/github/myorg/backend"),
-            Err(crate::ResolveError::Path { .. })
+            Err(crate::rewrite::ResolveError::Path { .. })
         ));
 
         let u = resolve("/lab/team/sub/p.git");

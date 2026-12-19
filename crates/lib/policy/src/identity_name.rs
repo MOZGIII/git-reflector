@@ -10,10 +10,10 @@ pub struct IdentityName(String);
 /// A string that isn't a valid identity name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid identity name {0:?}: use letters, digits, `.`, `_` and `-`")]
-pub struct ParseIdentityNameError(pub String);
+pub struct ParseError(pub String);
 
 impl std::str::FromStr for IdentityName {
-    type Err = ParseIdentityNameError;
+    type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let mut chars = s.chars();
@@ -24,7 +24,7 @@ impl std::str::FromStr for IdentityName {
         if valid {
             Ok(Self(s.to_owned()))
         } else {
-            Err(ParseIdentityNameError(s.to_owned()))
+            Err(ParseError(s.to_owned()))
         }
     }
 }

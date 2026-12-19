@@ -1,18 +1,15 @@
 //! Who may reach which upstream repository, and how: identities, rewrites and access rules.
 
-mod access;
-mod identity;
-mod ref_glob;
-mod ref_name;
-mod rewrite;
+pub mod access;
+pub mod identity_name;
+pub mod ref_glob;
+pub mod ref_name;
+pub mod rewrite;
 
-pub use self::access::{
-    AccessRule, Permission, PushRules, RefChange, RefFilter, RefUpdateError, WriteGrant,
-};
-pub use self::identity::{IdentityName, ParseIdentityNameError};
-pub use self::ref_glob::{ParseRefGlobError, RefGlob};
-pub use self::ref_name::{ParseRefNameError, RefName};
-pub use self::rewrite::{ResolveError, Rewrite};
+pub use self::identity_name::IdentityName;
+pub use self::ref_glob::RefGlob;
+pub use self::ref_name::RefName;
+pub use self::rewrite::Rewrite;
 
 /// The whole policy, generic over what an access rule names as its upstream credential.
 #[derive(Debug, Clone)]
@@ -29,7 +26,7 @@ pub struct Policy<C> {
 
     /// The access rules, in order: the first that names the identity and matches the
     /// repository decides.
-    pub access: Vec<AccessRule<C>>,
+    pub access: Vec<access::Rule<C>>,
 }
 
 /// An access rule that allows reading, and where it stands in [`Policy::access`].
@@ -39,7 +36,7 @@ pub struct ReadGrant<'a, C> {
     pub index: usize,
 
     /// The first rule that names the identity for the repository.
-    pub rule: &'a AccessRule<C>,
+    pub rule: &'a access::Rule<C>,
 }
 
 /// No access rule names the identity for the repository.
@@ -85,7 +82,7 @@ impl<C> Policy<C> {
     }
 
     /// Maps a path a client asked for to the upstream repository it names.
-    pub fn resolve(&self, request: &str) -> Result<gr_repo::Url, ResolveError> {
+    pub fn resolve(&self, request: &str) -> Result<gr_repo::Url, rewrite::ResolveError> {
         crate::rewrite::resolve(&self.rewrites, request)
     }
 
@@ -94,7 +91,7 @@ impl<C> Policy<C> {
         &self,
         identity: &IdentityName,
         repo: &gr_repo::Url,
-    ) -> Result<(usize, &AccessRule<C>), NoRuleError> {
+    ) -> Result<(usize, &access::Rule<C>), NoRuleError> {
         let options = self.match_options(&repo.address);
         self.access
             .iter()
@@ -121,14 +118,14 @@ impl<C> Policy<C> {
         &self,
         identity: &IdentityName,
         repo: &gr_repo::Url,
-    ) -> Result<WriteGrant<'_, C>, AuthorizeWriteError> {
+    ) -> Result<access::WriteGrant<'_, C>, AuthorizeWriteError> {
         let (index, rule) = self.find(identity, repo)?;
         match &rule.permission {
-            Permission::Read => Err(AuthorizeWriteError::ReadOnly {
+            access::Permission::Read => Err(AuthorizeWriteError::ReadOnly {
                 identity: identity.clone(),
                 repo: repo.clone(),
             }),
-            Permission::Write(push) => Ok(WriteGrant { index, rule, push }),
+            access::Permission::Write(push) => Ok(access::WriteGrant { index, rule, push }),
         }
     }
 }
@@ -188,21 +185,21 @@ mod tests {
                 },
             ],
             access: vec![
-                crate::AccessRule {
+                crate::access::Rule {
                     identities: Vec1::from_one(id("alice")),
                     url: "git@github.com:myorg/backend".parse().unwrap(),
-                    permission: crate::Permission::Write(crate::PushRules {
-                        refs: crate::RefFilter::Matching(Vec1::from_one(
+                    permission: crate::access::Permission::Write(crate::access::PushRules {
+                        refs: crate::access::RefFilter::Matching(Vec1::from_one(
                             "refs/heads/agent/*".parse().unwrap(),
                         )),
                         allow_delete: false,
                     }),
                     upstream_credential: "me",
                 },
-                crate::AccessRule {
+                crate::access::Rule {
                     identities: vec![id("alice"), id("bob")].try_into().unwrap(),
                     url: "git@github.com:myorg/*".parse().unwrap(),
-                    permission: crate::Permission::Read,
+                    permission: crate::access::Permission::Read,
                     upstream_credential: "deploy",
                 },
             ],

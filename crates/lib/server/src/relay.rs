@@ -91,7 +91,7 @@ enum AllowedService {
     /// `git-receive-pack`, with the ref updates these rules allow.
     ReceivePack {
         /// The rules every ref update of the push is checked against.
-        push_rules: gr_policy::PushRules,
+        push_rules: gr_policy::access::PushRules,
     },
 }
 
@@ -162,7 +162,7 @@ enum RefusalError {
 
     /// The request path names no repository.
     #[error(transparent)]
-    Resolve(#[from] gr_policy::ResolveError),
+    Resolve(#[from] gr_policy::rewrite::ResolveError),
 
     /// No rule lets the identity fetch from the repository.
     #[error(transparent)]

@@ -107,7 +107,7 @@ pub enum InspectError {
 
     /// The rules refuse a ref update.
     #[error(transparent)]
-    Refused(#[from] gr_policy::RefUpdateError),
+    Refused(#[from] gr_policy::access::RefUpdateError),
 }
 
 impl Inspector {
@@ -116,7 +116,7 @@ impl Inspector {
     pub fn feed(
         &mut self,
         data: &[u8],
-        rules: &gr_policy::PushRules,
+        rules: &gr_policy::access::PushRules,
     ) -> Result<Vec<u8>, InspectError> {
         let State::Reading { held, read, cert } = &mut self.state else {
             return Ok(data.to_vec());
@@ -245,7 +245,7 @@ fn cert_commands(cert: &[u8]) -> Option<Vec<&str>> {
 }
 
 /// Parses `<old-oid> <new-oid> <refname>`, if `line` is one.
-fn parse_command(line: &str) -> Option<(gr_policy::RefName, gr_policy::RefChange)> {
+fn parse_command(line: &str) -> Option<(gr_policy::RefName, gr_policy::access::RefChange)> {
     let mut parts = line.splitn(3, ' ');
     let (old, new, refname) = (parts.next()?, parts.next()?, parts.next()?);
     // SHA-1 or SHA-256 object names, both of the same kind.
@@ -255,9 +255,9 @@ fn parse_command(line: &str) -> Option<(gr_policy::RefName, gr_policy::RefChange
     }
     let refname = refname.parse().ok()?;
     let change = if new.bytes().all(|b| b == b'0') {
-        gr_policy::RefChange::Delete
+        gr_policy::access::RefChange::Delete
     } else {
-        gr_policy::RefChange::Set
+        gr_policy::access::RefChange::Set
     };
     Some((refname, change))
 }
@@ -270,11 +270,11 @@ mod tests {
     }
 
     /// Push rules with these ref globs and delete setting.
-    fn rules(globs: Option<&[&str]>, allow_delete: bool) -> gr_policy::PushRules {
-        gr_policy::PushRules {
+    fn rules(globs: Option<&[&str]>, allow_delete: bool) -> gr_policy::access::PushRules {
+        gr_policy::access::PushRules {
             refs: match globs {
-                None => gr_policy::RefFilter::Any,
-                Some(globs) => gr_policy::RefFilter::Matching(
+                None => gr_policy::access::RefFilter::Any,
+                Some(globs) => gr_policy::access::RefFilter::Matching(
                     globs
                         .iter()
                         .map(|glob| glob.parse().unwrap())
@@ -356,7 +356,7 @@ mod tests {
         assert_eq!(
             inspector.feed(&data, &r),
             Err(super::InspectError::Refused(
-                gr_policy::RefUpdateError::Ref("refs/heads/main".parse().unwrap())
+                gr_policy::access::RefUpdateError::Ref("refs/heads/main".parse().unwrap())
             ))
         );
     }

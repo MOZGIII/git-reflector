@@ -809,7 +809,7 @@ fn validate(config_path: &std::path::Path) -> Result<std::process::ExitCode, set
 enum DenialError {
     /// The request path names no repository.
     #[error(transparent)]
-    Resolve(#[from] gr_policy::ResolveError),
+    Resolve(#[from] gr_policy::rewrite::ResolveError),
 
     /// No rule lets the identity fetch from the repository.
     #[error(transparent)]
@@ -821,7 +821,7 @@ enum DenialError {
 
     /// The rule doesn't let the push change the ref.
     #[error(transparent)]
-    Ref(#[from] gr_policy::RefUpdateError),
+    Ref(#[from] gr_policy::access::RefUpdateError),
 }
 
 /// The host or address a client reaches the reflector at, from `--host`: a host as URLs spell
@@ -859,7 +859,9 @@ fn check(
             Operation::Write => {
                 let grant = policy.authorize_write(identity, &repo)?;
                 if let Some(refname) = refname {
-                    grant.push.check(refname, gr_policy::RefChange::Set)?;
+                    grant
+                        .push
+                        .check(refname, gr_policy::access::RefChange::Set)?;
                 }
                 (grant.index, grant.rule)
             }
@@ -870,17 +872,17 @@ fn check(
         Ok((repo, index, rule)) => {
             println!("ALLOW {identity} {operation} {}", repo.exact_spelling());
             let permission = match &rule.permission {
-                gr_policy::Permission::Read => "ro",
-                gr_policy::Permission::Write(_) => "rw",
+                gr_policy::access::Permission::Read => "ro",
+                gr_policy::access::Permission::Write(_) => "rw",
             };
             println!(
                 "  repositories[{index}]: {} {permission}, upstream_credential = {}",
                 rule.url, rule.upstream_credential.name
             );
-            if let gr_policy::Permission::Write(push) = &rule.permission {
+            if let gr_policy::access::Permission::Write(push) = &rule.permission {
                 let refs = match &push.refs {
-                    gr_policy::RefFilter::Any => "any".to_owned(),
-                    gr_policy::RefFilter::Matching(globs) => globs
+                    gr_policy::access::RefFilter::Any => "any".to_owned(),
+                    gr_policy::access::RefFilter::Matching(globs) => globs
                         .iter()
                         .map(gr_policy::RefGlob::as_str)
                         .collect::<Vec<_>>()

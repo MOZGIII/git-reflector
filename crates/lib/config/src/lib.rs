@@ -173,7 +173,7 @@ pub enum CheckError {
 
     /// An identity has an invalid name.
     #[error("identities: {0}")]
-    IdentityName(#[from] gr_policy::ParseIdentityNameError),
+    IdentityName(#[from] gr_policy::identity_name::ParseError),
 
     /// An identity key isn't an OpenSSH public key.
     #[error("identities.{identity}: invalid public key: {error}")]
@@ -350,7 +350,7 @@ pub enum AccessError {
 
     /// An entry of `push_refs` is no ref glob.
     #[error("push_refs: {0}")]
-    PushRef(#[from] gr_policy::ParseRefGlobError),
+    PushRef(#[from] gr_policy::ref_glob::ParseError),
 }
 
 /// Something in a configuration that is allowed but likely a mistake.
@@ -649,7 +649,7 @@ fn parse_access(
     raw: file::Repository,
     identities: &std::collections::BTreeSet<gr_policy::IdentityName>,
     credentials: &std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
-) -> Result<gr_policy::AccessRule<std::sync::Arc<CredentialChain>>, AccessError> {
+) -> Result<gr_policy::access::Rule<std::sync::Arc<CredentialChain>>, AccessError> {
     let rule_identities = raw
         .identities
         .iter()
@@ -674,28 +674,28 @@ fn parse_access(
             if raw.push_refs.is_some() || raw.allow_delete.is_some() {
                 return Err(AccessError::PushRulesNeedWrite);
             }
-            gr_policy::Permission::Read
+            gr_policy::access::Permission::Read
         }
         file::Permission::Rw => {
             let refs = match raw.push_refs {
-                None => gr_policy::RefFilter::Any,
+                None => gr_policy::access::RefFilter::Any,
                 Some(globs) => {
                     let globs = globs
                         .iter()
                         .map(|glob| glob.parse())
                         .collect::<Result<Vec<gr_policy::RefGlob>, _>>()?;
-                    gr_policy::RefFilter::Matching(
+                    gr_policy::access::RefFilter::Matching(
                         globs.try_into().map_err(|_| AccessError::EmptyPushRefs)?,
                     )
                 }
             };
-            gr_policy::Permission::Write(gr_policy::PushRules {
+            gr_policy::access::Permission::Write(gr_policy::access::PushRules {
                 refs,
                 allow_delete: raw.allow_delete.unwrap_or(false),
             })
         }
     };
-    Ok(gr_policy::AccessRule {
+    Ok(gr_policy::access::Rule {
         identities: rule_identities,
         url,
         permission,

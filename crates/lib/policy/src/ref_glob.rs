@@ -10,15 +10,13 @@ pub struct RefGlob(String1);
 /// An empty string, which is no ref glob.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("an empty ref glob matches no ref")]
-pub struct ParseRefGlobError;
+pub struct ParseError;
 
 impl std::str::FromStr for RefGlob {
-    type Err = ParseRefGlobError;
+    type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        String1::try_from(s)
-            .map(Self)
-            .map_err(|_| ParseRefGlobError)
+        String1::try_from(s).map(Self).map_err(|_| ParseError)
     }
 }
 

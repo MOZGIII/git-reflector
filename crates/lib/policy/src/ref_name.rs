@@ -11,10 +11,10 @@ pub struct RefName(String);
 /// A string that isn't a valid ref name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid ref name {0:?}")]
-pub struct ParseRefNameError(pub String);
+pub struct ParseError(pub String);
 
 impl std::str::FromStr for RefName {
-    type Err = ParseRefNameError;
+    type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let valid = s.starts_with("refs/")
@@ -28,7 +28,7 @@ impl std::str::FromStr for RefName {
         if valid {
             Ok(Self(s.to_owned()))
         } else {
-            Err(ParseRefNameError(s.to_owned()))
+            Err(ParseError(s.to_owned()))
         }
     }
 }
