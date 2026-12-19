@@ -111,7 +111,7 @@ OpenSSH agent pipe or Pageant, unless `agent` names another.
 
 The first `[[repositories]]` rule that matches decides. In repository patterns, `*` and `?` match
 within one path segment, and a final `**` matches any depth (for GitLab subgroups). `push_refs`
-globs match across `/`.
+globs match across `/`; an empty list or an empty glob is an error, since no push could pass it.
 
 Paths match exactly, case and leading `/` included, unless the host's entry under `[hosts]` says
 otherwise. Set `case = "insensitive"` for every host that ignores case: with exact matching, a
@@ -129,7 +129,8 @@ otherwise.
 On a plain git server `x` and `x.git` can be two repositories, so by default a rule for one
 doesn't reach the other; `git_suffix = "ignored"` makes them one, as on the forges. Where the
 suffix counts, it is part of the name, and wildcards match it as they match the rest: `org/*`
-covers `org/x` and `org/x.git`, and `org/*.git` only the names with the suffix.
+covers `org/x` and `org/x.git`, and `org/*.git` only the names with the suffix. A `**` takes
+names with the suffix too, so a pattern with `.git` after it, such as `org/**.git`, is refused.
 
 A `[hosts]` key is a host, or a host and port: `[hosts."git.example:2222"]` applies to that port
 only, and wins over `[hosts."git.example"]` there; options it leaves out come from the host's
@@ -169,9 +170,10 @@ upstream gets to connect, to log the reflector in, and to start a command; unlik
 limits it changes without a restart. The largest values allowed are a million connections and a
 day.
 
-`audit_log` gets one JSON line per request: identity, repository, rule, credential, decision, refs
-pushed, exit status. It can be rotated by renaming it, as logrotate does by default: the reflector
-notices and starts a new file.
+`audit_log` gets one JSON line per request, written once the request is over: identity,
+repository, decision (`allow`, `deny` or `error`), the rule and credential that applied, a reason
+unless it went through, refs pushed, exit status. It can be rotated by renaming it, as logrotate
+does by default: the reflector notices and starts a new file.
 
 ## Running as a service
 
@@ -192,7 +194,8 @@ configuration it found or the one `--config` names, and starts it; `service stat
 
 1. Give it its own key pair, and add the public key to an identity:
    `git-reflector identities add dev-box dev-box.pub`. That keeps the rest of the configuration
-   file, comments included, as it is; in a YAML configuration, it prints the lines to add.
+   file, comments included, as it is; in a YAML configuration, it prints the lines to add. With
+   `-` in place of the file, the key is read from standard input.
 2. Trust the reflector: `git-reflector host-key "[192.0.2.10]:2222" >> ~/.ssh/known_hosts` (run
    it on the reflector's host, then copy the lines over, one per host key).
 3. Point git at the reflector, in one of two ways:
