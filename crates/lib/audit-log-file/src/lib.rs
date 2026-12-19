@@ -142,14 +142,23 @@ fn flush(log: &mut OpenLog) {
 mod tests {
     use gr_audit_log::Log as _;
 
-    /// An entry for `command`.
+    /// An entry for `command`, refused.
     fn entry(command: &str) -> gr_audit_log::Entry {
-        gr_audit_log::Entry::new(
-            std::time::UNIX_EPOCH,
-            "127.0.0.1:5000".to_owned(),
-            "alice".to_owned(),
-            command.to_owned(),
-        )
+        gr_audit_log::Entry {
+            ts: 0,
+            peer: "127.0.0.1:5000".parse().unwrap(),
+            identity: "alice".to_owned(),
+            command: command.to_owned(),
+            service: None,
+            url: None,
+            outcome: gr_audit_log::Outcome::Deny {
+                rule: None,
+                upstream_credential_index: None,
+                reason: "refused".to_owned(),
+            },
+            refs: Vec::new(),
+            exit_status: 1,
+        }
     }
 
     /// An empty directory of its own for a test.

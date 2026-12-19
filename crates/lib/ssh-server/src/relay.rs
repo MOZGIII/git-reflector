@@ -11,8 +11,11 @@ pub struct Request<L> {
     /// The setup the command runs under.
     pub setup: std::sync::Arc<crate::Setup>,
 
-    /// The audit entry to fill in.
-    pub entry: gr_audit_log::Entry,
+    /// When the command came in.
+    pub received_at: std::time::SystemTime,
+
+    /// The client's address.
+    pub peer: std::net::SocketAddr,
 
     /// The identity the client logged in as.
     pub identity: gr_policy::IdentityName,
@@ -106,33 +109,167 @@ impl AllowedService {
     }
 }
 
+/// What the audit log gets to know of a request before a rule has allowed it. Such a request
+/// can only end refused.
+struct Received {
+    /// When the command came in.
+    at: std::time::SystemTime,
+
+    /// The client's address.
+    peer: std::net::SocketAddr,
+
+    /// The identity the client logged in as.
+    identity: String,
+
+    /// The command, as the client sent it.
+    command: String,
+
+    /// The git service the command names, once it has parsed.
+    service: Option<String>,
+
+    /// The upstream repository the request path maps to, once it has resolved.
+    url: Option<String>,
+}
+
+impl Received {
+    /// The entry for the request, ended with `outcome` and `exit_status`.
+    fn ended(
+        self,
+        outcome: gr_audit_log::Outcome,
+        refs: Vec<String>,
+        exit_status: u32,
+    ) -> gr_audit_log::Entry {
+        gr_audit_log::Entry {
+            ts: gr_audit_log::unix_seconds(self.at),
+            peer: self.peer,
+            identity: self.identity,
+            command: self.command,
+            service: self.service,
+            url: self.url,
+            outcome,
+            refs,
+            exit_status,
+        }
+    }
+
+    /// The entry for the request, refused for `reason` before any rule allowed it.
+    fn denied(self, reason: String) -> gr_audit_log::Entry {
+        let outcome = gr_audit_log::Outcome::Deny {
+            rule: None,
+            upstream_credential_index: None,
+            reason,
+        };
+        self.ended(outcome, Vec::new(), 1)
+    }
+}
+
+/// What the audit log gets to know of a request a rule has allowed.
+struct Authorized {
+    /// What was known before the rule applied.
+    received: Received,
+
+    /// The rule that allowed the request.
+    rule: gr_audit_log::AppliedRule,
+}
+
+/// How a relayed request ended.
+enum Ending {
+    /// The upstream ran it to the end, and exited with this status.
+    Finished(u32),
+
+    /// It failed on the way, for this reason.
+    Failed(String),
+
+    /// The policy refused it after all, for this reason: a push, for the refs it updates.
+    Denied(String),
+}
+
+impl Authorized {
+    /// The entry for the request, which failed for `reason` before it was relayed.
+    fn failed(self, reason: String) -> gr_audit_log::Entry {
+        let outcome = gr_audit_log::Outcome::Error {
+            rule: self.rule,
+            upstream_credential_index: None,
+            reason,
+        };
+        self.received.ended(outcome, Vec::new(), 1)
+    }
+
+    /// The entry for the request, relayed with the credential at `credential_index` of the
+    /// rule's chain, which updated or tried to update `refs` and came to `ending`.
+    fn relayed(
+        self,
+        credential_index: usize,
+        refs: Vec<String>,
+        ending: Ending,
+    ) -> gr_audit_log::Entry {
+        let Self { received, rule } = self;
+        let upstream_credential_index = Some(credential_index);
+        let (outcome, exit_status) = match ending {
+            Ending::Finished(status) => (
+                gr_audit_log::Outcome::Allow {
+                    rule,
+                    upstream_credential_index: credential_index,
+                },
+                status,
+            ),
+            Ending::Failed(reason) => (
+                gr_audit_log::Outcome::Error {
+                    rule,
+                    upstream_credential_index,
+                    reason,
+                },
+                1,
+            ),
+            Ending::Denied(reason) => (
+                gr_audit_log::Outcome::Deny {
+                    rule: Some(rule),
+                    upstream_credential_index,
+                    reason,
+                },
+                1,
+            ),
+        };
+        received.ended(outcome, refs, exit_status)
+    }
+}
+
 /// Decides `request`, relays it if allowed, and records it in the audit log.
 pub async fn handle<L: gr_audit_log::Log>(request: Request<L>) {
     let Request {
         client,
         place: _place,
         setup,
-        mut entry,
+        received_at,
+        peer,
         identity,
         command,
         git_protocol,
         shutdown,
         audit,
     } = request;
+    let mut received = Received {
+        at: received_at,
+        peer,
+        identity: identity.to_string(),
+        command: command.clone(),
+        service: None,
+        url: None,
+    };
     if shutdown.is_stopping() {
         let reason = "the reflector is shutting down".to_owned();
-        mark_denied(&mut entry, reason.clone());
-        record(&audit, entry).await;
+        record(&audit, received.denied(reason.clone())).await;
         crate::refuse(&client, reason).await;
         return;
     }
-    match decide(&setup.config, &identity, &command, &mut entry) {
-        Ok(plan) => {
+    match decide(&setup.config, &identity, &command, &mut received) {
+        Ok((plan, rule)) => {
+            let authorized = Authorized { received, rule };
             relay(
                 client,
                 &setup,
                 &audit,
-                entry,
+                authorized,
                 plan,
                 git_protocol,
                 &shutdown.abort,
@@ -140,17 +277,10 @@ pub async fn handle<L: gr_audit_log::Log>(request: Request<L>) {
             .await;
         }
         Err(refusal) => {
-            mark_denied(&mut entry, refusal.to_string());
-            record(&audit, entry).await;
+            record(&audit, received.denied(refusal.to_string())).await;
             crate::refuse(&client, format!("access denied: {refusal}")).await;
         }
     }
-}
-
-/// Marks `entry` as refused for `reason`.
-fn mark_denied(entry: &mut gr_audit_log::Entry, reason: String) {
-    entry.outcome = gr_audit_log::Outcome::Deny { reason };
-    entry.exit_status = Some(1);
 }
 
 /// Why a request is refused.
@@ -173,17 +303,18 @@ enum RefusalError {
     Write(#[from] gr_policy::AuthorizeWriteError),
 }
 
-/// Checks `command` from `identity` against the policy, noting in `entry` what it finds.
+/// Checks `command` from `identity` against the policy, noting in `received` what it finds
+/// on the way. An allowed request comes with the rule that allowed it.
 fn decide(
     config: &gr_config::Config,
     identity: &gr_policy::IdentityName,
     command: &str,
-    entry: &mut gr_audit_log::Entry,
-) -> Result<Plan, RefusalError> {
+    received: &mut Received,
+) -> Result<(Plan, gr_audit_log::AppliedRule), RefusalError> {
     let command: crate::Command = command.parse()?;
-    entry.service = Some(command.service.to_string());
+    received.service = Some(command.service.to_string());
     let repo = config.policy.resolve(command.path.as_str())?;
-    entry.url = Some(repo.exact_spelling());
+    received.url = Some(repo.exact_spelling());
     let read = |service| {
         let grant = config.policy.authorize_read(identity, &repo)?;
         Ok::<_, RefusalError>((grant.index, &grant.rule.upstream_credential, service))
@@ -199,16 +330,16 @@ fn decide(
             (grant.index, &grant.rule.upstream_credential, service)
         }
     };
-    entry.rule = Some(gr_audit_log::AppliedRule {
+    let rule = gr_audit_log::AppliedRule {
         repository_rule: index,
         upstream_credential: credential.name.to_string(),
-        upstream_credential_index: None,
-    });
-    Ok(Plan {
+    };
+    let plan = Plan {
         service,
         repo,
         credentials: std::sync::Arc::clone(credential),
-    })
+    };
+    Ok((plan, rule))
 }
 
 /// Records `entry`, finished, in the reflector's log and in `audit`.
@@ -223,7 +354,7 @@ async fn relay<L: gr_audit_log::Log>(
     client: russh::Channel<russh::server::Msg>,
     setup: &crate::Setup,
     audit: &L,
-    mut entry: gr_audit_log::Entry,
+    authorized: Authorized,
     plan: Plan,
     git_protocol: Option<crate::command::GitProtocol>,
     abort: &tokio_util::sync::CancellationToken,
@@ -243,8 +374,7 @@ async fn relay<L: gr_audit_log::Log>(
     let connected = tokio::select! {
         connected = connecting => connected,
         () = abort.cancelled() => {
-            mark_failed(&mut entry, ABORTED_REASON.to_owned());
-            record(audit, entry).await;
+            record(audit, authorized.failed(ABORTED_REASON.to_owned())).await;
             crate::refuse(&client, ABORTED_REASON.to_owned()).await;
             return;
         }
@@ -253,8 +383,7 @@ async fn relay<L: gr_audit_log::Log>(
         Ok(upstream) => upstream,
         Err(error) => {
             tracing::warn!("upstream {}: {error}", plan.repo.exact_spelling());
-            mark_failed(&mut entry, error.to_string());
-            record(audit, entry).await;
+            record(audit, authorized.failed(error.to_string())).await;
             crate::refuse(&client, UPSTREAM_UNREACHED_MESSAGE.to_owned()).await;
             return;
         }
@@ -272,8 +401,7 @@ async fn relay<L: gr_audit_log::Log>(
     let started = tokio::select! {
         started = executing => started,
         () = abort.cancelled() => {
-            mark_failed(&mut entry, ABORTED_REASON.to_owned());
-            record(audit, entry).await;
+            record(audit, authorized.failed(ABORTED_REASON.to_owned())).await;
             crate::refuse(&client, ABORTED_REASON.to_owned()).await;
             within_grace(upstream.disconnect()).await;
             return;
@@ -282,25 +410,26 @@ async fn relay<L: gr_audit_log::Log>(
     let channel = match started {
         Ok(Ok(channel)) => channel,
         Ok(Err(error)) => {
-            mark_failed(&mut entry, format!("running {command}: {error}"));
-            record(audit, entry).await;
+            record(
+                audit,
+                authorized.failed(format!("running {command}: {error}")),
+            )
+            .await;
             crate::refuse(&client, "the upstream refused the request".to_owned()).await;
             within_grace(upstream.disconnect()).await;
             return;
         }
         Err(_) => {
-            mark_failed(&mut entry, format!("running {command}: timed out"));
-            record(audit, entry).await;
+            record(
+                audit,
+                authorized.failed(format!("running {command}: timed out")),
+            )
+            .await;
             crate::refuse(&client, "the upstream didn't start the request".to_owned()).await;
             within_grace(upstream.disconnect()).await;
             return;
         }
     };
-    if let Some(rule) = &mut entry.rule {
-        rule.upstream_credential_index = Some(upstream.credential_index);
-    }
-    entry.outcome = gr_audit_log::Outcome::Allow;
-
     let (mut up_rx, up_tx) = channel.split();
     let (mut client_rx, client_tx) = client.split();
     // The refs a push updates, as far as the inspector got; shared with the upward copy, which
@@ -374,19 +503,17 @@ async fn relay<L: gr_audit_log::Log>(
     tokio::pin!(down);
     tokio::pin!(up);
     let mut up_done = false;
-    let status = tokio::select! {
+    let ending = tokio::select! {
         end = &mut down => match end {
-            UpstreamEnd::Exited(status) => status,
+            UpstreamEnd::Exited(status) => Ending::Finished(status),
             UpstreamEnd::Vanished => {
                 let message = UPSTREAM_UNFINISHED_MESSAGE.as_bytes().to_vec();
                 within_grace(client_tx.extended_data_bytes(1, message)).await;
-                mark_failed(&mut entry, UPSTREAM_VANISHED_REASON.to_owned());
-                1
+                Ending::Failed(UPSTREAM_VANISHED_REASON.to_owned())
             }
             UpstreamEnd::ClientGone => {
                 within_grace(up_tx.close()).await;
-                mark_failed(&mut entry, "the client went away".to_owned());
-                1
+                Ending::Failed("the client went away".to_owned())
             }
         },
         () = abort.cancelled() => {
@@ -395,8 +522,7 @@ async fn relay<L: gr_audit_log::Log>(
             within_grace(up_tx.close()).await;
             let message = format!("git-reflector: {ABORTED_REASON}\n");
             within_grace(client_tx.extended_data_bytes(1, message.into_bytes())).await;
-            mark_failed(&mut entry, ABORTED_REASON.to_owned());
-            1
+            Ending::Failed(ABORTED_REASON.to_owned())
         }
         result = &mut up => {
             up_done = true;
@@ -407,31 +533,29 @@ async fn relay<L: gr_audit_log::Log>(
                     within_grace(up_tx.close()).await;
                     let message = format!("git-reflector: access denied: {error}\n");
                     within_grace(client_tx.extended_data_bytes(1, message.into_bytes())).await;
-                    mark_denied(&mut entry, error.to_string());
-                    1
+                    Ending::Denied(error.to_string())
                 }
                 // The client closed its channel before the upstream was done, so nobody
                 // waits for the rest.
                 Ok(ClientEnd::Closed) => {
                     within_grace(up_tx.close()).await;
-                    mark_failed(&mut entry, "the client went away".to_owned());
-                    1
+                    Ending::Failed("the client went away".to_owned())
                 }
                 Ok(ClientEnd::UpstreamGone) => {
                     let message = UPSTREAM_UNFINISHED_MESSAGE.as_bytes().to_vec();
                     within_grace(client_tx.extended_data_bytes(1, message)).await;
-                    mark_failed(&mut entry, UPSTREAM_VANISHED_REASON.to_owned());
-                    1
+                    Ending::Failed(UPSTREAM_VANISHED_REASON.to_owned())
                 }
             }
         }
     };
 
-    entry.refs = refs
+    let refs = refs
         .lock()
         .map(|refs| refs.iter().map(ToString::to_string).collect())
         .unwrap_or_default();
-    entry.exit_status = Some(status);
+    let entry = authorized.relayed(upstream.credential_index, refs, ending);
+    let status = entry.exit_status;
     // The client may have gone; the record below is what matters then.
     within_grace(async {
         let _ = client_tx.exit_status(status).await;
@@ -453,10 +577,4 @@ async fn relay<L: gr_audit_log::Log>(
 async fn within_grace<F: Future>(future: F) {
     // Whether it got there or not, the request ends.
     let _ = tokio::time::timeout(CLOSE_GRACE, future).await;
-}
-
-/// Marks `entry` as failed for `reason`.
-fn mark_failed(entry: &mut gr_audit_log::Entry, reason: String) {
-    entry.outcome = gr_audit_log::Outcome::Error { reason };
-    entry.exit_status = Some(1);
 }
