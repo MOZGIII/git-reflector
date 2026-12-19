@@ -230,8 +230,6 @@ before a command, floods of requests, hand-built pushes, a connection that just 
 Property tests check the matchers, parsers and push inspector over generated inputs, and
 `crates/lib/push/tests/git_agrees.rs` feeds thousands of generated command lists to both the
 inspector and a real `git receive-pack`: git must read no ref update the inspector didn't check.
-`fuzz/` holds targets for [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):
-`cargo fuzz run push_inspector`, and `command`, `config`, `known_hosts` and `url`.
 
 `test/e2e-in-docker.sh [binary]` runs the whole path: stock `git` and `ssh` → reflector → an
 OpenSSH upstream, logged in through a real `ssh-agent`. It covers clone, fetch, protocol v0 and v2,

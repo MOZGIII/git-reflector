@@ -41,7 +41,6 @@ cargo sort --check --workspace --grouped
 cargo shear
 typos
 cargo deny check
-cargo check --manifest-path fuzz/Cargo.toml
 ```
 
 A bug in the server, the relay or the upstream client gets a regression test in
