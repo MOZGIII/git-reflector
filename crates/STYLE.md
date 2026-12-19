@@ -141,13 +141,24 @@ crate. Re-export only when there's a real need to keep the dependency out of
 consumers' dependency graphs, and then re-export the whole crate as a module
 under its short name, never individual items.
 
+The same holds inside a crate: don't re-export the crate's own items. An item
+is public at one path, the path of the module that defines it. To make an
+item part of the crate's API, make its module `pub`; don't lift the item into
+a parent module with `pub use self::module::Item`. The re-export that the
+exception to R-NAME-1 describes, `pub use self::framebuffer::Framebuffer;`
+there, is allowed, exactly as that exception defines it and no further.
+
 **Why:** A re-export hides a dependency that exists: the consumer uses a
 crate's API without depending on it, and the dependency graph no longer shows
 that. Hiding the dependency is the only thing a re-export achieves, so it's
-justified only by a concern that requires hiding it. Most of the time the
-reason is convenience alone, and that isn't valid. When a re-export is
-justified, re-exporting the whole crate keeps every path below it the same as
-in the original crate.
+justified only by a concern that requires hiding it. Inside a crate, a
+re-export strips the module path that the item's name relies on (R-NAME-1):
+the item then needs a qualifier in its own name to stay readable at the
+shorter path, such as `acme_ssh::AgentConnectError` for what is
+`agent::ConnectError`, and the name repeats its module where it is defined.
+Most of the time the reason is convenience alone, and that isn't valid. When
+a re-export is justified, re-exporting the whole crate keeps every path below
+it the same as in the original crate.
 
 **Example:**
 
@@ -162,6 +173,16 @@ acme_core::SshHop
 pub use ::acme_transport as transport;
 // no
 pub use ::acme_transport::BoxedTransport;
+
+// inside a crate
+// yes: the module is public, and its items keep their path
+pub mod agent; // acme_ssh::agent::ConnectError
+// yes: R-NAME-1's exception
+mod framebuffer;
+pub use self::framebuffer::Framebuffer;
+// no: items lifted out of their module
+mod agent;
+pub use self::agent::{AgentConnectError, AgentListError};
 ```
 
 ## Visibility
