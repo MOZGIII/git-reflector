@@ -11,7 +11,7 @@ use mitsein::prelude::*;
 use self::slots::{IdentitySlot, IdentitySlots};
 
 pub use self::command::{
-    Command, CommandError, GitProtocol, GitService, ParseGitProtocolError, RequestPath,
+    Command, GitProtocol, GitService, ParseCommandError, ParseGitProtocolError, RequestPath,
 };
 
 /// How long a client gets between a failed login attempt and the next.
@@ -304,7 +304,7 @@ struct Connection<L> {
     /// How the server is told to stop.
     shutdown: ShutdownTokens,
 
-    /// The server's relays, which it waits for before it stops.
+    /// Tracks the relays in progress.
     relays: tokio_util::task::TaskTracker,
 
     /// Where audit entries go.
@@ -428,7 +428,7 @@ impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
                 .await;
             return Ok(());
         };
-        let waiting = channel::Waiting {
+        let waiting = channel::OpenSession {
             channel,
             place,
             identity: identity.clone(),

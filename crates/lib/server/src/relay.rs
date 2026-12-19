@@ -35,7 +35,7 @@ pub struct Request<L> {
 const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What the client sees when the upstream can't be reached or logged in to. It leaves out why.
-const UPSTREAM_UNREACHED: &str = "the reflector couldn't reach the upstream repository";
+const UPSTREAM_UNREACHED_MESSAGE: &str = "the reflector couldn't reach the upstream repository";
 
 /// How the upstream's side of a request ended.
 enum UpstreamEnd {
@@ -59,13 +59,14 @@ enum ClientEnd {
 }
 
 /// What the client sees when the upstream ends a request without finishing it.
-const UPSTREAM_UNFINISHED: &str = "git-reflector: the upstream ended the request unfinished\n";
+const UPSTREAM_UNFINISHED_MESSAGE: &str =
+    "git-reflector: the upstream ended the request unfinished\n";
 
 /// The audit reason for a request the upstream ended without finishing it.
-const UPSTREAM_VANISHED: &str = "the upstream ended the request without an exit status";
+const UPSTREAM_VANISHED_REASON: &str = "the upstream ended the request without an exit status";
 
 /// Why a request in progress was cut off.
-const ABORTED: &str = "the reflector is shutting down; the request was cut off";
+const ABORTED_REASON: &str = "the reflector is shutting down; the request was cut off";
 
 /// What an allowed request does.
 struct Plan {
@@ -157,7 +158,7 @@ fn mark_denied(entry: &mut gr_audit::Entry, reason: String) {
 enum RefusalError {
     /// The command isn't one the reflector runs.
     #[error(transparent)]
-    Command(#[from] crate::CommandError),
+    Command(#[from] crate::ParseCommandError),
 
     /// The request path names no repository.
     #[error(transparent)]
@@ -173,7 +174,6 @@ enum RefusalError {
 }
 
 /// Checks `command` from `identity` against the policy, noting in `entry` what it finds.
-/// Returns what to do, or why not.
 fn decide(
     config: &gr_config::Config,
     identity: &gr_policy::IdentityName,
@@ -211,7 +211,7 @@ fn decide(
     })
 }
 
-/// Writes `entry` to the log, and to `audit`.
+/// Records `entry`, finished, in the reflector's log and in `audit`.
 async fn record<L: gr_audit::Log>(audit: &L, entry: gr_audit::Entry) {
     tracing::info!(target: "audit", "{}", entry.to_line());
     audit.append(entry).await;
@@ -242,9 +242,9 @@ async fn relay<L: gr_audit::Log>(
     let connected = tokio::select! {
         connected = connecting => connected,
         () = abort.cancelled() => {
-            mark_failed(&mut entry, ABORTED.to_owned());
+            mark_failed(&mut entry, ABORTED_REASON.to_owned());
             record(audit, entry).await;
-            crate::refuse(&client, ABORTED.to_owned()).await;
+            crate::refuse(&client, ABORTED_REASON.to_owned()).await;
             return;
         }
     };
@@ -254,7 +254,7 @@ async fn relay<L: gr_audit::Log>(
             tracing::warn!("upstream {}: {error}", plan.repo.exact_spelling());
             mark_failed(&mut entry, error.to_string());
             record(audit, entry).await;
-            crate::refuse(&client, UPSTREAM_UNREACHED.to_owned()).await;
+            crate::refuse(&client, UPSTREAM_UNREACHED_MESSAGE.to_owned()).await;
             return;
         }
     };
@@ -269,9 +269,9 @@ async fn relay<L: gr_audit::Log>(
     let started = tokio::select! {
         started = executing => started,
         () = abort.cancelled() => {
-            mark_failed(&mut entry, ABORTED.to_owned());
+            mark_failed(&mut entry, ABORTED_REASON.to_owned());
             record(audit, entry).await;
-            crate::refuse(&client, ABORTED.to_owned()).await;
+            crate::refuse(&client, ABORTED_REASON.to_owned()).await;
             within_grace(upstream.disconnect()).await;
             return;
         }
@@ -375,9 +375,9 @@ async fn relay<L: gr_audit::Log>(
         end = &mut down => match end {
             UpstreamEnd::Exited(status) => status,
             UpstreamEnd::Vanished => {
-                let message = UPSTREAM_UNFINISHED.as_bytes().to_vec();
+                let message = UPSTREAM_UNFINISHED_MESSAGE.as_bytes().to_vec();
                 within_grace(client_tx.extended_data_bytes(1, message)).await;
-                mark_failed(&mut entry, UPSTREAM_VANISHED.to_owned());
+                mark_failed(&mut entry, UPSTREAM_VANISHED_REASON.to_owned());
                 1
             }
             UpstreamEnd::ClientGone => {
@@ -390,9 +390,9 @@ async fn relay<L: gr_audit::Log>(
             // Nothing more goes either way; a push cut off mid-pack leaves the upstream
             // without the update.
             within_grace(up_tx.close()).await;
-            let message = format!("git-reflector: {ABORTED}\n");
+            let message = format!("git-reflector: {ABORTED_REASON}\n");
             within_grace(client_tx.extended_data_bytes(1, message.into_bytes())).await;
-            mark_failed(&mut entry, ABORTED.to_owned());
+            mark_failed(&mut entry, ABORTED_REASON.to_owned());
             1
         }
         result = &mut up => {
@@ -415,9 +415,9 @@ async fn relay<L: gr_audit::Log>(
                     1
                 }
                 Ok(ClientEnd::UpstreamGone) => {
-                    let message = UPSTREAM_UNFINISHED.as_bytes().to_vec();
+                    let message = UPSTREAM_UNFINISHED_MESSAGE.as_bytes().to_vec();
                     within_grace(client_tx.extended_data_bytes(1, message)).await;
-                    mark_failed(&mut entry, UPSTREAM_VANISHED.to_owned());
+                    mark_failed(&mut entry, UPSTREAM_VANISHED_REASON.to_owned());
                     1
                 }
             }
