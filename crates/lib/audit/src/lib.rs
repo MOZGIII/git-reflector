@@ -2,8 +2,7 @@
 
 /// Where audit entries are kept.
 ///
-/// Implementations may make the caller wait while they can't take more, so the requests that
-/// make entries slow down with the log rather than pile up in memory.
+/// Implementations may make the caller wait while they can't take more.
 pub trait Log: Clone + Send + Sync + 'static {
     /// Keeps `entry`.
     fn append(&self, entry: Entry) -> impl Future<Output = ()> + Send;
@@ -12,7 +11,7 @@ pub trait Log: Clone + Send + Sync + 'static {
 /// What happened to one request.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Entry {
-    /// When the request was decided, in seconds since the Unix epoch.
+    /// When the entry was made, in seconds since the Unix epoch; 0 for a time before it.
     pub ts: u64,
 
     /// The client's address.
@@ -110,8 +109,7 @@ impl Entry {
 
     /// The entry as one line of JSON, without the line break.
     pub fn to_line(&self) -> String {
-        // Every field serialises to plain JSON, so this can't fail.
-        serde_json::to_string(self).unwrap_or_default()
+        serde_json::to_string(self).expect("every field serialises to plain JSON")
     }
 }
 

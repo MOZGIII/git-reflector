@@ -1,6 +1,5 @@
 //! The reflector's configuration: the data model a configuration file holds, and the checks
-//! that turn it into a policy. Reading files, in whichever format, is
-//! `gr-config-loader`'s job.
+//! that turn it into a policy. This crate reads no files.
 
 mod credential;
 pub mod file;
@@ -179,7 +178,7 @@ pub enum CheckError {
     /// An identity key isn't an OpenSSH public key.
     #[error("identities.{identity}: invalid public key: {error}")]
     Key {
-        /// The identity.
+        /// The identity the key is listed for.
         identity: gr_policy::IdentityName,
 
         /// Why the key is invalid.

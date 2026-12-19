@@ -31,7 +31,7 @@ impl std::str::FromStr for CredentialName {
 }
 
 impl CredentialName {
-    /// The name.
+    /// The name as the configuration spells it.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -108,7 +108,7 @@ impl std::str::FromStr for EnvVarName {
 }
 
 impl EnvVarName {
-    /// The name.
+    /// The name as the configuration spells it.
     pub fn as_str(&self) -> &str {
         &self.0
     }

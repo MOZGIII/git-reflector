@@ -46,7 +46,7 @@ struct OpenLog {
     /// The path it was opened at.
     path: std::path::PathBuf,
 
-    /// The file, behind a buffer.
+    /// The file. Entries reach it when the buffer is flushed.
     file: std::io::BufWriter<std::fs::File>,
 }
 
@@ -130,7 +130,7 @@ fn write_one(open: &mut Option<OpenLog>, path: &std::path::Path, entry: &gr_audi
     }
 }
 
-/// Flushes `log`'s buffer to the file.
+/// Flushes `log`'s buffer to the file. A failure is logged, not returned.
 fn flush(log: &mut OpenLog) {
     use std::io::Write as _;
     if let Err(error) = log.file.flush() {
