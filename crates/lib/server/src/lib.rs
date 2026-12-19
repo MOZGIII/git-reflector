@@ -78,9 +78,22 @@ pub async fn run<L: gr_audit::Log>(
     audit: L,
     shutdown: ShutdownTokens,
 ) -> std::io::Result<()> {
-    let configs = SessionConfigs::new(&host_keys);
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("listening on {listen}");
+    serve_on(listener, setup, host_keys, limits, audit, shutdown).await
+}
+
+/// As [`run`], on a listener the caller has bound already, as a test does on a port the system
+/// picks.
+pub async fn serve_on<L: gr_audit::Log>(
+    listener: tokio::net::TcpListener,
+    setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
+    host_keys: Vec1<russh::keys::PrivateKey>,
+    limits: gr_config::Limits,
+    audit: L,
+    shutdown: ShutdownTokens,
+) -> std::io::Result<()> {
+    let configs = SessionConfigs::new(&host_keys);
 
     let connections = std::sync::Arc::new(tokio::sync::Semaphore::new(limits.connections.get()));
     let identity_slots = IdentitySlots::new(limits.connections_per_identity);

@@ -1,0 +1,23 @@
+[package]
+name = "gr-testkit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-audit = { workspace = true }
+gr-config-loader = { workspace = true }
+gr-server = { workspace = true }
+gr-upstream = { workspace = true }
+
+mitsein = { workspace = true }
+rand = { workspace = true, features = ["thread_rng"] }
+russh = { workspace = true }
+ssh-key = { workspace = true, features = ["ed25519", "rand_core"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[lints]
+workspace = true

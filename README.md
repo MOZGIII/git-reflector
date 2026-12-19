@@ -217,7 +217,11 @@ there. macOS and Windows build for the runner's own target.
 
 ## Test
 
-`cargo test` runs the unit tests. `test/e2e-in-docker.sh [binary]` runs the whole path: stock
+`cargo test` runs the unit tests, and the tests in `crates/lib/testkit`, which drive the real
+server in one process: a fake upstream each test scripts (one that ignores EOF, refuses the
+command, closes without an exit status, turns every key down), and a client that sends what stock
+`ssh` won't (data before a command, floods of requests, hand-built pushes, a connection that just
+goes). `test/e2e-in-docker.sh [binary]` runs the whole path: stock
 `git` and `ssh` → reflector → an OpenSSH upstream, logged in through a real `ssh-agent`. It covers
 clone, fetch, protocol v0 and v2, shallow clones, pushes, signed pushes, ref rules, deletions,
 key-file credentials, a wrong agent key, known_hosts and pinned host keys, case-sensitive paths, no

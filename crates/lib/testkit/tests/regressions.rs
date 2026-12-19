@@ -1,0 +1,326 @@
+//! The review's findings, each as a test of the reflector in one process: a fake upstream, the
+//! real server, and a client that sends what stock `ssh` won't.
+
+/// An upstream `git-receive-pack`: it advertises, reads the push to EOF, and exits 0.
+async fn receive_pack(mut exec: gr_testkit::Exec) {
+    exec.send(gr_testkit::pkt::receive_pack_advertisement())
+        .await;
+    exec.read_to_eof().await;
+    exec.exit(0).await;
+}
+
+/// An upstream `git-upload-pack` that advertises its refs and then ignores everything,
+/// EOF included.
+async fn stubborn_upload_pack(exec: gr_testkit::Exec) {
+    exec.send(gr_testkit::pkt::upload_pack_advertisement())
+        .await;
+    exec.hang().await;
+}
+
+/// A scenario whose upstream runs `receive_pack` for every command.
+async fn pushing(rules: &str) -> gr_testkit::Scenario {
+    gr_testkit::Scenario::start(
+        gr_testkit::Login::Accept,
+        gr_testkit::ExecReply::Run,
+        rules,
+        receive_pack,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn data_and_requests_before_a_command_dont_freeze_the_session() {
+    let scenario = pushing("").await;
+    let alice = scenario.alice().await;
+    let channel = alice.channel().await;
+    // russh queues 100 messages per channel; these would fill a queue nobody reads.
+    for _ in 0..150 {
+        let _ = channel.set_env(false, "GIT_PROTOCOL", "version=2").await;
+    }
+    for _ in 0..150 {
+        let _ = channel.data_bytes(&b"x"[..]).await;
+    }
+    // The session still answers.
+    let output = alice.run("ls /", b"").await;
+    assert!(
+        output.stderr_text().contains("only git fetch"),
+        "{output:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn data_before_a_command_ends_the_channel() {
+    let scenario = pushing("").await;
+    let alice = scenario.alice().await;
+    let mut channel = alice.channel().await;
+    channel.data_bytes(&b"hello"[..]).await.unwrap();
+    let output = gr_testkit::client::collect(&mut channel).await;
+    assert!(
+        output.stderr_text().contains("before any command"),
+        "{output:?}"
+    );
+    assert_eq!(output.exit_status, Some(1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_has_a_limit_of_channels_waiting_for_a_command() {
+    let scenario = pushing("").await;
+    let alice = scenario.alice().await;
+    let mut waiting = Vec::new();
+    for _ in 0..16 {
+        waiting.push(alice.channel().await);
+    }
+    assert!(alice.try_channel().await.is_err());
+    // A channel that closes makes room again.
+    waiting.pop().unwrap().close().await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(alice.try_channel().await.is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_leaves_ends_the_relay_even_when_the_upstream_ignores_eof() {
+    let scenario = gr_testkit::Scenario::start(
+        gr_testkit::Login::Accept,
+        gr_testkit::ExecReply::Run,
+        "",
+        stubborn_upload_pack,
+    )
+    .await;
+    let alice = scenario.alice().await;
+    let mut channel = alice.channel().await;
+    channel
+        .exec(true, "git-upload-pack '/up/repo'")
+        .await
+        .unwrap();
+    // Waits for the advertisement, then goes without a word.
+    while let Some(message) = channel.wait().await {
+        if matches!(message, russh::ChannelMsg::Data { .. }) {
+            break;
+        }
+    }
+    alice.vanish().await;
+    let entry = scenario.reflector.audit.wait_for(1).await;
+    assert_eq!(
+        entry.outcome,
+        gr_audit::Outcome::Error {
+            reason: "the client went away".to_owned()
+        }
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upstream_that_closes_without_an_exit_status_is_a_failure() {
+    let scenario = gr_testkit::Scenario::start(
+        gr_testkit::Login::Accept,
+        gr_testkit::ExecReply::Run,
+        "",
+        |exec: gr_testkit::Exec| async move {
+            exec.send(gr_testkit::pkt::upload_pack_advertisement())
+                .await;
+            exec.close_without_status().await;
+        },
+    )
+    .await;
+    let output = scenario
+        .alice()
+        .await
+        .run("git-upload-pack '/up/repo'", b"")
+        .await;
+    assert_eq!(output.exit_status, Some(1));
+    let entry = scenario.reflector.audit.wait_for(1).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("without an exit status")),
+        "{entry:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upstream_that_refuses_the_command_is_a_failure() {
+    let scenario = gr_testkit::Scenario::start(
+        gr_testkit::Login::Accept,
+        gr_testkit::ExecReply::Refuse,
+        "",
+        receive_pack,
+    )
+    .await;
+    let output = scenario
+        .alice()
+        .await
+        .run("git-upload-pack '/up/repo'", b"")
+        .await;
+    assert_eq!(output.exit_status, Some(1));
+    let entry = scenario.reflector.audit.wait_for(1).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("refused")),
+        "{entry:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upstream_errors_stay_with_the_reflector() {
+    let scenario = gr_testkit::Scenario::start(
+        gr_testkit::Login::Reject,
+        gr_testkit::ExecReply::Run,
+        "",
+        receive_pack,
+    )
+    .await;
+    let output = scenario
+        .alice()
+        .await
+        .run("git-upload-pack '/up/repo'", b"")
+        .await;
+    let shown = output.stderr_text();
+    assert!(shown.contains("couldn't reach the upstream"), "{shown}");
+    assert!(
+        !shown.contains("upstream_key") && !shown.contains("rejected"),
+        "{shown}"
+    );
+    // The reason is in the audit entry.
+    let entry = scenario.reflector.audit.wait_for(1).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("rejected")),
+        "{entry:?}"
+    );
+}
+
+/// Rules that let alice push only to `refs/heads/agent/*` of `/srv/guarded`.
+const GUARDED: &str = "[[repositories]]\n\
+                       identities = [\"alice\"]\n\
+                       url = \"ssh://git@127.0.0.1:PORT/srv/guarded\"\n\
+                       allow = \"rw\"\n\
+                       push_refs = [\"refs/heads/agent/*\"]\n\
+                       upstream_credential = \"up\"\n";
+
+/// A scenario with [`GUARDED`] ahead of the standard rules, so it decides for /srv/guarded.
+async fn guarded() -> gr_testkit::Scenario {
+    let scenario = pushing("").await;
+    let rules = GUARDED.replace("PORT", &scenario.upstream.addr.port().to_string());
+    let config = gr_testkit::Scenario::config(&scenario.upstream, &scenario.alice, "").replacen(
+        "[[repositories]]",
+        &format!("{rules}\n[[repositories]]"),
+        1,
+    );
+    let key_files = gr_testkit::reflector::key_files([("upstream_key", &scenario.upstream_key)]);
+    scenario.reflector.reload(&config, key_files);
+    scenario
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nul_in_a_push_certificate_moves_nothing() {
+    let scenario = guarded().await;
+    // git reads certificate lines only up to a NUL, so it would see `main` here.
+    let mut push = gr_testkit::pkt::certificate_start();
+    push.truncate(push.len() - gr_testkit::pkt::pkt("\n").len());
+    push.extend(gr_testkit::pkt::pkt("\0"));
+    push.extend(gr_testkit::pkt::pkt("\n"));
+    push.extend(gr_testkit::pkt::pkt(format!(
+        "{}\n",
+        gr_testkit::pkt::create("refs/heads/main")
+    )));
+    push.extend(gr_testkit::pkt::pkt("\0\n\n"));
+    push.extend(gr_testkit::pkt::pkt(format!(
+        "{}\n",
+        gr_testkit::pkt::create("refs/heads/agent/x")
+    )));
+    for line in gr_testkit::pkt::SIGNATURE.lines() {
+        push.extend(gr_testkit::pkt::pkt(format!("{line}\n")));
+    }
+    push.extend(gr_testkit::pkt::pkt("push-cert-end\n"));
+    push.extend_from_slice(gr_testkit::pkt::FLUSH);
+    let output = scenario
+        .alice()
+        .await
+        .run("git-receive-pack '/up/guarded'", &push)
+        .await;
+    assert_eq!(output.exit_status, Some(1), "{output:?}");
+    assert!(scenario.upstream.received().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_cut_off_inside_its_certificate_sends_nothing() {
+    let scenario = guarded().await;
+    let mut push = gr_testkit::pkt::certificate_start();
+    push.extend(gr_testkit::pkt::pkt(format!(
+        "{}\n",
+        gr_testkit::pkt::create("refs/heads/main")
+    )));
+    scenario
+        .alice()
+        .await
+        .run("git-receive-pack '/up/guarded'", &push)
+        .await;
+    scenario.reflector.audit.wait_for(1).await;
+    assert!(scenario.upstream.received().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forbidden_ref_update_sends_nothing() {
+    let scenario = guarded().await;
+    let push = gr_testkit::pkt::push(&[
+        gr_testkit::pkt::create("refs/heads/agent/x"),
+        gr_testkit::pkt::create("refs/heads/main"),
+    ]);
+    let output = scenario
+        .alice()
+        .await
+        .run("git-receive-pack '/up/guarded'", &push)
+        .await;
+    assert!(
+        output
+            .stderr_text()
+            .contains("refs/heads/main is not allowed"),
+        "{output:?}"
+    );
+    assert!(scenario.upstream.received().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unrestricted_push_records_its_refs() {
+    let scenario = pushing("").await;
+    let push = gr_testkit::pkt::push(&[gr_testkit::pkt::create("refs/heads/feature")]);
+    let output = scenario
+        .alice()
+        .await
+        .run("git-receive-pack '/up/repo'", &push)
+        .await;
+    assert_eq!(output.exit_status, Some(0), "{output:?}");
+    let entry = scenario.reflector.audit.wait_for(1).await;
+    assert_eq!(entry.refs, ["refs/heads/feature"]);
+    assert_eq!(scenario.upstream.received(), push);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_key_runs_no_more_commands_on_an_open_connection() {
+    let scenario = pushing("").await;
+    let alice = scenario.alice().await;
+    // A configuration in which alice has no key any more.
+    let config = gr_testkit::Scenario::config(&scenario.upstream, &scenario.alice, "").replace(
+        &format!(
+            "alice = [\"{}\"]",
+            gr_testkit::keys::line(scenario.alice.public_key())
+        ),
+        "alice = []",
+    );
+    let key_files = gr_testkit::reflector::key_files([("upstream_key", &scenario.upstream_key)]);
+    scenario.reflector.reload(&config, key_files);
+    let output = alice.run("git-upload-pack '/up/repo'", b"").await;
+    assert!(
+        output.stderr_text().contains("no longer logs in"),
+        "{output:?}"
+    );
+    assert!(scenario.upstream.commands().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_graceful_stop_waits_for_a_transfer_and_then_finishes() {
+    let scenario = pushing("").await;
+    let output = scenario
+        .alice()
+        .await
+        .run("git-receive-pack '/up/repo'", &gr_testkit::pkt::push(&[]))
+        .await;
+    assert_eq!(output.exit_status, Some(0));
+    let mut reflector = scenario.reflector;
+    assert!(reflector.stop_within(gr_testkit::PATIENCE).await);
+}

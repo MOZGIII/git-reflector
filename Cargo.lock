@@ -904,6 +904,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-testkit"
+version = "0.1.0"
+dependencies = [
+ "gr-audit",
+ "gr-config-loader",
+ "gr-server",
+ "gr-upstream",
+ "mitsein",
+ "rand",
+ "russh",
+ "ssh-key",
+ "tokio",
+]
+
+[[package]]
 name = "gr-upstream"
 version = "0.1.0"
 dependencies = [

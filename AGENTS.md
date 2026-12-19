@@ -43,6 +43,10 @@ typos
 cargo deny check
 ```
 
+A bug in the server, the relay or the upstream client gets a regression test in
+`crates/lib/testkit/tests`, which runs the real server against a fake upstream and a client that
+can send anything (`gr_testkit::Scenario`).
+
 Changes to the server, the upstream client, the configuration or the command line also need the
 end-to-end test, which runs stock `git` and `ssh` against an OpenSSH upstream in a throwaway
 container: `test/e2e-in-docker.sh` (Docker required). Changes to SSH algorithms or keys also need
