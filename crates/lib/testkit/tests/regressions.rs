@@ -324,3 +324,50 @@ async fn a_graceful_stop_waits_for_a_transfer_and_then_finishes() {
     let mut reflector = scenario.reflector;
     assert!(reflector.stop_within(gr_testkit::PATIENCE).await);
 }
+
+/// A limit of one second for the upstream, so the timeout tests take a second.
+const QUICK_UPSTREAM: &str = "[limits]\nupstream_timeout_seconds = 1\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upstream_that_never_answers_the_login_times_out() {
+    let scenario = gr_testkit::Scenario::start(
+        gr_testkit::Login::Never,
+        gr_testkit::ExecReply::Run,
+        QUICK_UPSTREAM,
+        receive_pack,
+    )
+    .await;
+    let output = scenario
+        .alice()
+        .await
+        .run("git-upload-pack '/up/repo'", b"")
+        .await;
+    assert_eq!(output.exit_status, Some(1));
+    let entry = scenario.reflector.audit.wait_for(1).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("timed out")),
+        "{entry:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upstream_that_never_starts_the_command_times_out() {
+    let scenario = gr_testkit::Scenario::start(
+        gr_testkit::Login::Accept,
+        gr_testkit::ExecReply::Never,
+        QUICK_UPSTREAM,
+        receive_pack,
+    )
+    .await;
+    let output = scenario
+        .alice()
+        .await
+        .run("git-upload-pack '/up/repo'", b"")
+        .await;
+    assert_eq!(output.exit_status, Some(1));
+    let entry = scenario.reflector.audit.wait_for(1).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("timed out")),
+        "{entry:?}"
+    );
+}

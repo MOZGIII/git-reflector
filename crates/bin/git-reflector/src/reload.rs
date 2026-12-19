@@ -76,7 +76,14 @@ pub async fn once(targets: &Targets) {
         for (field, changed) in [
             ("listen", old.listen != new.listen),
             ("host_keys", old.host_keys != new.host_keys),
-            ("limits", old.limits != new.limits),
+            (
+                "limits",
+                // The upstream timeout applies to each request, and so changes at once.
+                gr_config::Limits {
+                    upstream_timeout: new.limits.upstream_timeout,
+                    ..old.limits
+                } != new.limits,
+            ),
         ] {
             if changed {
                 tracing::warn!("{field} changed; it takes effect when the reflector restarts");

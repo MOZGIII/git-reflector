@@ -73,6 +73,10 @@ pub struct Limits {
 
     /// How long a client has from connecting to logging in, SSH handshake included.
     pub login_timeout: NonZeroDuration,
+
+    /// How long an upstream has for each of connecting, logging the reflector in and starting
+    /// a command.
+    pub upstream_timeout: NonZeroDuration,
 }
 
 /// A duration longer than zero.
@@ -97,13 +101,14 @@ impl Limits {
         connections: std::num::NonZeroUsize::new(512).unwrap(),
         connections_per_identity: std::num::NonZeroUsize::new(64).unwrap(),
         login_timeout: NonZeroDuration::from_secs(std::num::NonZeroU64::new(30).unwrap()),
+        upstream_timeout: NonZeroDuration::from_secs(std::num::NonZeroU64::new(30).unwrap()),
     };
 
     /// The most connections a configuration may allow, in total or per identity.
     pub const MAX_CONNECTIONS: usize = 1_000_000;
 
-    /// The longest login timeout a configuration may set: a day.
-    pub const MAX_LOGIN_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
+    /// The longest timeout a configuration may set: a day.
+    pub const MAX_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 
     /// The limits `raw` sets, with the defaults for the rest.
     fn from_file(raw: file::Limits) -> Result<Self, CheckError> {
@@ -114,15 +119,23 @@ impl Limits {
             }),
             value => Ok(value.unwrap_or(default)),
         };
-        let login_timeout = match raw.login_timeout_seconds {
-            Some(seconds) if seconds.get() > Self::MAX_LOGIN_TIMEOUT_SECONDS => {
-                return Err(CheckError::Limit {
-                    field: "login_timeout_seconds",
-                    max: Self::MAX_LOGIN_TIMEOUT_SECONDS.to_string(),
-                });
-            }
-            seconds => seconds.map_or(Self::DEFAULT.login_timeout, NonZeroDuration::from_secs),
+        let timeout = |field, value: Option<std::num::NonZeroU64>, default| match value {
+            Some(seconds) if seconds.get() > Self::MAX_TIMEOUT_SECONDS => Err(CheckError::Limit {
+                field,
+                max: Self::MAX_TIMEOUT_SECONDS.to_string(),
+            }),
+            seconds => Ok(seconds.map_or(default, NonZeroDuration::from_secs)),
         };
+        let login_timeout = timeout(
+            "login_timeout_seconds",
+            raw.login_timeout_seconds,
+            Self::DEFAULT.login_timeout,
+        )?;
+        let upstream_timeout = timeout(
+            "upstream_timeout_seconds",
+            raw.upstream_timeout_seconds,
+            Self::DEFAULT.upstream_timeout,
+        )?;
         Ok(Self {
             connections: connections("connections", raw.connections, Self::DEFAULT.connections)?,
             connections_per_identity: connections(
@@ -131,6 +144,7 @@ impl Limits {
                 Self::DEFAULT.connections_per_identity,
             )?,
             login_timeout,
+            upstream_timeout,
         })
     }
 }

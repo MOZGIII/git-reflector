@@ -33,6 +33,7 @@ audit_log = "audit.jsonl"
 # connections = 512                # open connections, from all clients together
 # connections_per_identity = 64    # open connections of one identity
 # login_timeout_seconds = 30       # from connecting to logging in, SSH handshake included
+# upstream_timeout_seconds = 30    # for an upstream to connect, to log in, and to start a command
 
 [identities]
 # name = ["<public key>", ...]

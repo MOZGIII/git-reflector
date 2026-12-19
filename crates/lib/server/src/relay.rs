@@ -31,9 +31,6 @@ pub struct Request<L> {
 /// message to either side may take.
 const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// How long the upstream gets to start the command.
-const EXEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
-
 /// What the client sees when the upstream can't be reached or logged in to; the reflector's
 /// log and the audit entry say why.
 const UPSTREAM_UNREACHED: &str = "the reflector couldn't reach the upstream repository";
@@ -213,6 +210,7 @@ async fn relay<L: gr_audit::Log>(
         ),
         agent: setup.config.agent.as_ref(),
         key_exchange: setup.config.key_exchange,
+        timeout: setup.config.limits.upstream_timeout.get(),
     };
     let connecting = gr_upstream::connect(target, &plan.credentials.credentials, &setup.key_files);
     let connected = tokio::select! {
@@ -236,7 +234,7 @@ async fn relay<L: gr_audit::Log>(
     };
     let command = format!("{} '{}'", plan.service, plan.repo.upstream_path());
     let executing = tokio::time::timeout(
-        EXEC_TIMEOUT,
+        setup.config.limits.upstream_timeout.get(),
         upstream.exec(
             &command,
             git_protocol.as_ref().map(crate::GitProtocol::as_str),

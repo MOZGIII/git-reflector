@@ -69,6 +69,10 @@ pub struct Limits {
     /// How long a client has from connecting to logging in.
     #[serde(default, deserialize_with = "present")]
     pub login_timeout_seconds: Option<std::num::NonZeroU64>,
+
+    /// How long an upstream has to connect, to log the reflector in, and to start a command.
+    #[serde(default, deserialize_with = "present")]
+    pub upstream_timeout_seconds: Option<std::num::NonZeroU64>,
 }
 
 /// The `listen` address when the file names none.

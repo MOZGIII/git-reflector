@@ -161,8 +161,10 @@ take one. A config that fails to load leaves the one in use.
 ### Limits and the audit log
 
 `[limits]` caps the open connections in total (512) and per identity (64), and disconnects a
-client that hasn't logged in within 30 seconds; the largest values allowed are a million
-connections and a day.
+client that hasn't logged in within 30 seconds. `upstream_timeout_seconds` (30) is how long an
+upstream gets to connect, to log the reflector in, and to start a command; unlike the other
+limits it changes without a restart. The largest values allowed are a million connections and a
+day.
 
 `audit_log` gets one JSON line per request: identity, repository, rule, credential, decision, refs
 pushed, exit status. It can be rotated by renaming it, as logrotate does by default: the reflector

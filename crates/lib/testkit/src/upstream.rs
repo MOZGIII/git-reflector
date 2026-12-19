@@ -21,6 +21,9 @@ pub enum ExecReply {
 
     /// It refuses to.
     Refuse,
+
+    /// It never answers.
+    Never,
 }
 
 /// A command the reflector ran on the upstream, for a script to act on.
@@ -273,6 +276,7 @@ impl russh::server::Handler for Session {
             .push(command.clone());
         match self.reply {
             ExecReply::Refuse => session.channel_failure(channel),
+            ExecReply::Never => std::future::pending().await,
             ExecReply::Run => {
                 session.channel_success(channel)?;
                 let exec = Exec {

@@ -220,6 +220,7 @@ mod tests {
             ),
             agent: None,
             key_exchange: gr_config::KeyExchangePolicy::default(),
+            timeout: std::time::Duration::from_secs(1),
         };
         let (check, _) = super::HostKeyChecker::new(&target);
         check.check(&russh::keys::PublicKeyOrCertificate::PublicKey {

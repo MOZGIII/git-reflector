@@ -12,14 +12,8 @@ pub use self::known_hosts::{KeyStanding, KnownHosts, SkippedLine};
 
 use self::host_key::HostKeyChecker;
 
-/// How long an upstream host gets to accept the connection and finish the key exchange.
-const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
-
 /// How long an upstream connection may stay idle before it is dropped.
 const INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
-
-/// How long logging in may take, every credential of the chain together.
-const LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How often an upstream that sends nothing is asked whether it is still there.
 pub const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
@@ -103,6 +97,10 @@ pub struct Target<'a> {
 
     /// Which key exchanges to take.
     pub key_exchange: gr_config::KeyExchangePolicy,
+
+    /// How long the host has to accept the connection and finish the key exchange, and then
+    /// again to log the reflector in, every credential of the chain together.
+    pub timeout: std::time::Duration,
 }
 
 /// A logged-in connection to an upstream host.
@@ -154,6 +152,22 @@ fn describe_failures(failures: &Slice1<LoginError>) -> String {
             format!("no credential worked: {}", reasons.join("; "))
         }
     }
+}
+
+/// Why an upstream host didn't run a command.
+#[derive(Debug, thiserror::Error)]
+pub enum ExecError {
+    /// The SSH session failed.
+    #[error(transparent)]
+    Session(Box<russh::Error>),
+
+    /// The host refused to run it.
+    #[error("the upstream refused to run it")]
+    Refused,
+
+    /// The host closed the channel without answering.
+    #[error("the upstream closed the channel without answering")]
+    Closed,
 }
 
 /// What a login offered an upstream host.
@@ -234,7 +248,7 @@ pub async fn connect(
     });
     let (check, rejection) = HostKeyChecker::new(&target);
     let connecting = russh::client::connect(config, (host, port), check);
-    let handle = match tokio::time::timeout(CONNECT_TIMEOUT, connecting).await {
+    let handle = match tokio::time::timeout(target.timeout, connecting).await {
         Err(_) => return Err(ConnectError::Timeout(target_name)),
         Ok(Ok(handle)) => handle,
         Ok(Err(error)) => {
@@ -249,7 +263,7 @@ pub async fn connect(
     };
 
     let logging_in = log_in(handle, target, credentials, key_files);
-    tokio::time::timeout(LOGIN_TIMEOUT, logging_in)
+    tokio::time::timeout(target.timeout, logging_in)
         .await
         .unwrap_or(Err(ConnectError::Timeout(target_name)))
 }
@@ -356,19 +370,40 @@ async fn login(
 
 impl Connection {
     /// Opens a session and runs `command` in it, with `GIT_PROTOCOL` set if `git_protocol` is
-    /// given.
+    /// given, once the host says it runs it.
     pub async fn exec(
         &self,
         command: &str,
         git_protocol: Option<&str>,
-    ) -> Result<russh::Channel<russh::client::Msg>, russh::Error> {
-        let channel = self.handle.channel_open_session().await?;
+    ) -> Result<russh::Channel<russh::client::Msg>, ExecError> {
+        let mut channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(|error| ExecError::Session(Box::new(error)))?;
         if let Some(protocol) = git_protocol {
             // A server that refuses the variable falls back to protocol v0, which is fine.
-            channel.set_env(false, "GIT_PROTOCOL", protocol).await?;
+            channel
+                .set_env(false, "GIT_PROTOCOL", protocol)
+                .await
+                .map_err(|error| ExecError::Session(Box::new(error)))?;
         }
-        channel.exec(true, command).await?;
-        Ok(channel)
+        channel
+            .exec(true, command)
+            .await
+            .map_err(|error| ExecError::Session(Box::new(error)))?;
+        // The answer comes before any of the command's output: OpenSSH sends it as it starts
+        // the command.
+        loop {
+            match channel.wait().await {
+                Some(russh::ChannelMsg::Success) => return Ok(channel),
+                Some(russh::ChannelMsg::Failure) => return Err(ExecError::Refused),
+                Some(russh::ChannelMsg::Close | russh::ChannelMsg::Eof) | None => {
+                    return Err(ExecError::Closed);
+                }
+                Some(_) => {}
+            }
+        }
     }
 
     /// Closes the connection.
