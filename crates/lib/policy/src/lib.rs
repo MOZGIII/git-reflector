@@ -30,16 +30,6 @@ pub struct Policy<C> {
     pub access: Vec<access::Rule<C>>,
 }
 
-/// An access rule that allows reading, and where it stands in [`Policy::access`].
-#[derive(Debug)]
-pub struct ReadGrant<'a, C> {
-    /// The rule's index.
-    pub index: usize,
-
-    /// The first rule that names the identity for the repository.
-    pub rule: &'a access::Rule<C>,
-}
-
 /// No access rule names the identity for the repository.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("no access rule allows {identity} to use {}", repo.exact_spelling())]
@@ -112,9 +102,9 @@ impl<C> Policy<C> {
         &self,
         identity: &IdentityName,
         repo: &gr_repo_url::Url,
-    ) -> Result<ReadGrant<'_, C>, NoRuleError> {
+    ) -> Result<access::ReadGrant<'_, C>, NoRuleError> {
         let (index, rule) = self.find(identity, repo)?;
-        Ok(ReadGrant { index, rule })
+        Ok(access::ReadGrant { index, rule })
     }
 
     /// The rule that lets `identity` push to `repo`, with the limits it puts on the push.

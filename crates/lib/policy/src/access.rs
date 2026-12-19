@@ -89,6 +89,17 @@ impl PushRules {
     }
 }
 
+/// An access rule that allows reading, and where it stands in
+/// [`Policy::access`](crate::Policy::access).
+#[derive(Debug)]
+pub struct ReadGrant<'a, C> {
+    /// The rule's index.
+    pub index: usize,
+
+    /// The first rule that names the identity for the repository.
+    pub rule: &'a Rule<C>,
+}
+
 /// An access rule that allows pushing, where it stands in
 /// [`Policy::access`](crate::Policy::access), and its limits.
 #[derive(Debug)]
