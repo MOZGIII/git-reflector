@@ -346,6 +346,10 @@ enum HostKeyCommandError {
 /// Why `agent-keys` failed.
 #[derive(Debug, thiserror::Error)]
 enum AgentKeysCommandError {
+    /// The configuration, which may name the agent, couldn't be loaded.
+    #[error(transparent)]
+    Config(#[from] gr_config_loader::LoadError),
+
     /// The async runtime didn't start.
     #[error("starting the async runtime: {0}")]
     Runtime(std::io::Error),
@@ -1231,10 +1235,12 @@ fn replace_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
 fn agent_keys(
     config_path: Option<&std::path::Path>,
 ) -> Result<std::process::ExitCode, AgentKeysCommandError> {
-    // The configuration may name the agent; without one, the default agent will do.
-    let agent = config_path
-        .and_then(|path| gr_config_loader::load(path).ok())
-        .and_then(|config| config.agent);
+    // The configuration may name the agent; without one, the default agent will do. One that
+    // is there and doesn't load is an error: the default agent may not be the one it names.
+    let agent = match config_path {
+        Some(path) => gr_config_loader::load(path)?.agent,
+        None => None,
+    };
     let runtime = tokio::runtime::Runtime::new().map_err(AgentKeysCommandError::Runtime)?;
     let keys = runtime.block_on(gr_upstream::agent_keys(agent.as_ref()))?;
     if keys.is_empty() {

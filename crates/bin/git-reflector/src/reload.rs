@@ -141,6 +141,7 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
 
         // Waits for a change to one of the files, or for a directory that couldn't be watched
         // to appear, then for the changes to settle.
+        let mut retry = tokio::time::Instant::now() + WATCH_RETRY;
         loop {
             tokio::select! {
                 event = events.recv() => match event {
@@ -149,10 +150,12 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
                     Some(Ok(event)) => tracing::trace!("ignoring {event:?}"),
                     Some(Err(error)) => tracing::warn!("watching the configuration: {error}"),
                 },
-                () = tokio::time::sleep(WATCH_RETRY), if !unwatched.is_empty() => {
+                // Events that change nothing leave the time of the next try where it is.
+                () = tokio::time::sleep_until(retry), if !unwatched.is_empty() => {
                     if unwatched.iter().any(|dir| dir.is_dir()) {
                         break;
                     }
+                    retry = tokio::time::Instant::now() + WATCH_RETRY;
                 }
             }
         }
@@ -172,9 +175,9 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
         tracing::info!("the configuration changed: reloading it");
         // Where the files led when the load began: if a swap lands while it reads them, what it
         // read may already be old, so the files are read again.
-        let before = WatchedFiles::of(&targets.config_path, &targets.setup.borrow()).resolutions();
+        let before = WatchedFiles::of(&targets.config_path, &targets.setup.borrow()).resolved;
         once(&targets).await;
-        let after = WatchedFiles::of(&targets.config_path, &targets.setup.borrow()).resolutions();
+        let after = WatchedFiles::of(&targets.config_path, &targets.setup.borrow()).resolved;
         if before
             .iter()
             .any(|(path, target)| after.get(path).is_some_and(|now| now != target))
@@ -209,7 +212,7 @@ fn watched_files(
 struct WatchedFiles {
     /// Each file, by the path the configuration names it by, and the file it resolved to,
     /// symlinks followed, if it existed.
-    resolved: std::collections::HashMap<std::path::PathBuf, Option<std::path::PathBuf>>,
+    pub resolved: std::collections::HashMap<std::path::PathBuf, Option<std::path::PathBuf>>,
 }
 
 impl WatchedFiles {
@@ -223,13 +226,6 @@ impl WatchedFiles {
             })
             .collect();
         Self { resolved }
-    }
-
-    /// Where each file led, by its name.
-    fn resolutions(
-        self,
-    ) -> std::collections::HashMap<std::path::PathBuf, Option<std::path::PathBuf>> {
-        self.resolved
     }
 
     /// The files by both their names: as named, and as resolved.

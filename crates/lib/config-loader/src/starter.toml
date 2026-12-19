@@ -11,7 +11,7 @@
 #   4. connect upstream with that credential                               [upstream_credentials]
 #
 # The reflector loads this file again when it changes, or on SIGHUP; listen, host_keys and limits
-# take a restart.
+# (but for upstream_timeout_seconds) take a restart.
 # Relative paths are relative to this file.
 
 listen = "127.0.0.1:2222"
@@ -28,7 +28,8 @@ audit_log = "audit.jsonl"
 # known_hosts = "~/.ssh/known_hosts"  # host keys for upstreams not pinned under [hosts]
 # agent = "/path/to/agent.sock"       # default: $SSH_AUTH_SOCK; on Windows the OpenSSH pipe, or "pageant"
 
-# Limits on clients; these are the defaults. They are read when the reflector starts.
+# Limits; these are the defaults. They are read when the reflector starts, except
+# upstream_timeout_seconds, which changes with the file.
 # [limits]
 # connections = 512                # open connections, from all clients together
 # connections_per_identity = 64    # open connections of one identity
