@@ -6,9 +6,9 @@ mod edit;
 pub use self::edit::{EditError, EditTextError, add_identity_key};
 
 /// A configuration to start from, in TOML.
-pub const STARTER: &str = include_str!("starter.toml");
+pub const STARTER_TEXT: &str = include_str!("starter.toml");
 
-/// The name [`STARTER`] goes under in a configuration directory.
+/// The name [`STARTER_TEXT`] goes under in a configuration directory.
 pub const STARTER_FILE_NAME: &str = "config.toml";
 
 /// The file names looked for in a configuration directory, in the order they are tried.
@@ -240,7 +240,7 @@ pub fn load_text(path: &std::path::Path, text: &str) -> Result<gr_config::Config
         error,
     })?;
     let home = dirs::home_dir();
-    let paths = gr_config::Paths {
+    let paths = gr_config::PathBases {
         dir: path.parent().unwrap_or_else(|| std::path::Path::new("")),
         home: home.as_deref(),
     };

@@ -14,15 +14,15 @@ pub struct Config {
     pub host_keys: Vec<String>,
 
     /// Where to append the audit log, if anywhere.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub audit_log: Option<String>,
 
     /// A `known_hosts` file with more upstream host keys.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub known_hosts: Option<String>,
 
     /// The SSH agent: a socket, a Windows named pipe, or `pageant`.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub agent: Option<String>,
 
     /// Which SSH key exchanges the reflector takes.
@@ -59,19 +59,19 @@ pub struct Config {
 #[serde(deny_unknown_fields)]
 pub struct Limits {
     /// How many client connections may be open at once.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub connections: Option<std::num::NonZeroUsize>,
 
     /// How many connections one identity may have open at once.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub connections_per_identity: Option<std::num::NonZeroUsize>,
 
     /// How long a client has from connecting to logging in.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub login_timeout_seconds: Option<std::num::NonZeroU64>,
 
     /// How long an upstream has to connect, to log the reflector in, and to start a command.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub upstream_timeout_seconds: Option<std::num::NonZeroU64>,
 }
 
@@ -90,15 +90,15 @@ fn default_host_keys() -> Vec<String> {
 #[serde(deny_unknown_fields)]
 pub struct Credential {
     /// `*` for any key in the agent, or the `SHA256:` fingerprint of one key.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub agent: Option<String>,
 
     /// A private key file in OpenSSH form.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub key_file: Option<String>,
 
     /// The environment variable that holds the key file's passphrase.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub passphrase_env: Option<String>,
 }
 
@@ -107,15 +107,15 @@ pub struct Credential {
 #[serde(deny_unknown_fields)]
 pub struct Host {
     /// Whether the host treats repository paths case-insensitively.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub case: Option<Case>,
 
     /// Whether `host:path` and `host:/path` are different repositories there.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub leading_slash: Option<LeadingSlash>,
 
     /// Whether `x` and `x.git` are different repositories there.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub git_suffix: Option<GitSuffix>,
 
     /// The host's SSH host keys, in OpenSSH form.
@@ -187,11 +187,11 @@ pub struct Repository {
     pub upstream_credential: String,
 
     /// Globs over the refs a push may change; any ref if absent.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub push_refs: Option<Vec<String>>,
 
     /// Whether a push may delete refs; it may not if absent.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "deserialize_present")]
     pub allow_delete: Option<bool>,
 }
 
@@ -208,7 +208,7 @@ pub enum Permission {
 
 /// An optional field that is there. A null, as YAML reads an empty value and JSON writes `null`,
 /// is an error rather than the field left out, so a value commented out isn't silently none.
-fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: serde::Deserialize<'de>,

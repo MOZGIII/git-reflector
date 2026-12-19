@@ -120,8 +120,8 @@ repositories:
 }
 
 /// Paths that resolve relative paths against `/etc/x`, with no home directory.
-fn paths() -> gr_config::Paths<'static> {
-    gr_config::Paths {
+fn paths() -> gr_config::PathBases<'static> {
+    gr_config::PathBases {
         dir: std::path::Path::new("/etc/x"),
         home: None,
     }
@@ -286,7 +286,7 @@ fn loads_by_extension() {
 
 #[test]
 fn starter_config() {
-    let file = super::Format::Toml.parse(super::STARTER).unwrap();
+    let file = super::Format::Toml.parse(super::STARTER_TEXT).unwrap();
     let config = gr_config::Config::check(file, paths()).unwrap();
     assert_eq!(config.warnings(), []);
     assert_eq!(config.upstream_host_keys.len(), 3);

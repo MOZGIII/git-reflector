@@ -1,15 +1,15 @@
 //! Tests of configuration checking.
 
 /// A client key.
-const K1: &str =
+const CLIENT_KEY_1: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl alice";
 
 /// Another client key.
-const K2: &str =
+const CLIENT_KEY_2: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf bob";
 
 /// A SHA-256 key fingerprint.
-const FP: &str = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU";
+const FINGERPRINT: &str = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU";
 
 /// The directory relative paths in test configurations resolve against.
 fn base() -> &'static std::path::Path {
@@ -25,12 +25,12 @@ audit_log = "audit.jsonl"
 agent = "pageant"
 
 [identities]
-alice = ["{K1}"]
-bob = ["{K2}"]
+alice = ["{CLIENT_KEY_1}"]
+bob = ["{CLIENT_KEY_2}"]
 spare = []
 
 [upstream_credentials]
-me = [{{ agent = "{FP}" }}, {{ agent = "*" }}]
+me = [{{ agent = "{FINGERPRINT}" }}, {{ agent = "*" }}]
 dep = [{{ key_file = "/nonexistent/key", passphrase_env = "DEP_PASS" }}]
 idle = [{{ agent = "*" }}]
 
@@ -39,10 +39,10 @@ case = "insensitive"
 leading_slash = "ignored"
 
 [hosts."git.example"]
-keys = ["{K1}"]
+keys = ["{CLIENT_KEY_1}"]
 
 [hosts."git.example:2222"]
-keys = ["{K2}"]
+keys = ["{CLIENT_KEY_2}"]
 
 [[rewrites]]
 path = "/github/*"
@@ -92,7 +92,7 @@ enum TryParseError {
 /// Parses `text` as TOML and checks it.
 fn try_parse(text: &str) -> Result<crate::Config, TryParseError> {
     let file = toml::from_str(text)?;
-    let paths = crate::Paths {
+    let paths = crate::PathBases {
         dir: base(),
         home: Some(std::path::Path::new("/home/user")),
     };
@@ -128,9 +128,15 @@ fn full_config() {
             .clone()
     };
     let pinned = |url| c.pinned_keys(&address(url)).map(|keys| keys.to_vec());
-    assert_eq!(pinned("git@git.example:x"), Some(vec![key(K1)]));
-    assert_eq!(pinned("ssh://git@git.example:2222/x"), Some(vec![key(K2)]));
-    assert_eq!(pinned("ssh://git@git.example:2200/x"), Some(vec![key(K1)]));
+    assert_eq!(pinned("git@git.example:x"), Some(vec![key(CLIENT_KEY_1)]));
+    assert_eq!(
+        pinned("ssh://git@git.example:2222/x"),
+        Some(vec![key(CLIENT_KEY_2)])
+    );
+    assert_eq!(
+        pinned("ssh://git@git.example:2200/x"),
+        Some(vec![key(CLIENT_KEY_1)])
+    );
     assert_eq!(pinned("git@github.com:x"), None);
 
     let backend = c.policy.resolve("/github/MyOrg/backend").unwrap();
@@ -180,7 +186,7 @@ fn warnings() {
     assert!(warnings.contains(&crate::Warning::UnusedCredential("idle".parse().unwrap())));
     assert_eq!(warnings.len(), 3, "{warnings:?}");
 
-    let no_rules = parse(&format!("[identities]\nalice = [\"{K1}\"]"));
+    let no_rules = parse(&format!("[identities]\nalice = [\"{CLIENT_KEY_1}\"]"));
     assert_eq!(no_rules.warnings(), [crate::Warning::NoAccessRules]);
 }
 
@@ -225,7 +231,7 @@ fn limits() {
 fn a_port_entry_takes_the_host_options_it_leaves_out() {
     let c = parse(&format!(
         "[hosts.\"github.com\"]\ncase = \"insensitive\"\nleading_slash = \"ignored\"\n\
-         [hosts.\"github.com:22\"]\nkeys = [\"{K1}\"]\n\
+         [hosts.\"github.com:22\"]\nkeys = [\"{CLIENT_KEY_1}\"]\n\
          [hosts.\"github.com:2222\"]\ncase = \"sensitive\""
     ));
     let options = |url: &str| {
@@ -257,7 +263,7 @@ fn home_paths() {
     assert_eq!(c.audit_log, Some(base().join("logs/audit.jsonl")));
 
     let file = toml::from_str("known_hosts = \"~/kh\"").unwrap();
-    let homeless = crate::Paths {
+    let homeless = crate::PathBases {
         dir: base(),
         home: None,
     };
@@ -270,7 +276,7 @@ fn rejects_bad_configs() {
     let rule = |extra: &str| {
         indoc::formatdoc! {r#"
             [identities]
-            a = ["{K1}"]
+            a = ["{CLIENT_KEY_1}"]
             [upstream_credentials]
             c = [{{ agent = "*" }}]
             [[repositories]]
@@ -287,9 +293,9 @@ fn rejects_bad_configs() {
         "host_keys = []".to_owned(),
         "host_key = \"k\"".to_owned(),
         // Identities.
-        format!("[identities]\n\"-a\" = [\"{K1}\"]"),
+        format!("[identities]\n\"-a\" = [\"{CLIENT_KEY_1}\"]"),
         "[identities]\na = [\"ssh-ed25519 nope\"]".to_owned(),
-        format!("[identities]\na = [\"{K1}\"]\nb = [\"{K1}\"]"),
+        format!("[identities]\na = [\"{CLIENT_KEY_1}\"]\nb = [\"{CLIENT_KEY_1}\"]"),
         // Credentials.
         "[upstream_credentials]\nx = [{ agent = \"*\", key_file = \"k\" }]".to_owned(),
         "[upstream_credentials]\nx = [{}]".to_owned(),

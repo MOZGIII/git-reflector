@@ -119,7 +119,7 @@ impl EnvVarName {
 pub enum CredentialError {
     /// Both or neither of `agent` and `key_file` are set.
     #[error("set exactly one of `agent` or `key_file`")]
-    Kind,
+    NotExactlyOneKind,
 
     /// `passphrase_env` is set next to `agent`.
     #[error("`passphrase_env` only goes with `key_file`")]
@@ -137,7 +137,7 @@ pub enum CredentialError {
 /// Checks a credential entry, resolving a key file path with `paths`.
 pub fn parse(
     raw: crate::file::Credential,
-    paths: crate::Paths<'_>,
+    paths: crate::PathBases<'_>,
 ) -> Result<Credential, CredentialError> {
     match (raw.agent, raw.key_file) {
         (Some(agent), None) => {
@@ -167,6 +167,6 @@ pub fn parse(
                 passphrase_env,
             }))
         }
-        _ => Err(CredentialError::Kind),
+        _ => Err(CredentialError::NotExactlyOneKind),
     }
 }

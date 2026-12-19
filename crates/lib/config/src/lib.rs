@@ -372,7 +372,7 @@ pub enum Warning {
 
 /// Where the paths in a configuration lead.
 #[derive(Debug, Clone, Copy)]
-pub struct Paths<'a> {
+pub struct PathBases<'a> {
     /// The directory relative paths are relative to.
     pub dir: &'a std::path::Path,
 
@@ -380,7 +380,7 @@ pub struct Paths<'a> {
     pub home: Option<&'a std::path::Path>,
 }
 
-impl Paths<'_> {
+impl PathBases<'_> {
     /// Expands a leading `~/` to the home directory, and resolves a relative path against the
     /// directory.
     fn resolve(&self, path: &str) -> std::path::PathBuf {
@@ -394,7 +394,7 @@ impl Paths<'_> {
 
 impl Config {
     /// Checks a configuration as written, resolving its paths with `paths`.
-    pub fn check(raw: file::Config, paths: Paths<'_>) -> Result<Self, CheckError> {
+    pub fn check(raw: file::Config, paths: PathBases<'_>) -> Result<Self, CheckError> {
         let mut identities = std::collections::BTreeSet::new();
         let mut keys = std::collections::HashMap::new();
         for (name, lines) in raw.identities {

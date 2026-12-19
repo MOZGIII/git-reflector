@@ -770,7 +770,7 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
         if let Some(dir) = config_path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
-        std::fs::write(config_path, gr_config_loader::STARTER).map_err(io)?;
+        std::fs::write(config_path, gr_config_loader::STARTER_TEXT).map_err(io)?;
         println!("wrote a starter config: {}", config_path.display());
     }
     let config = gr_config_loader::load(config_path)?;
