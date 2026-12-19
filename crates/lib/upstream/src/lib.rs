@@ -12,11 +12,20 @@ pub use self::known_hosts::{KeyStanding, KnownHosts, SkippedLine};
 
 use self::host_key::HostKeyChecker;
 
-/// How long to wait for an upstream host to accept the connection and finish the key exchange.
+/// How long an upstream host gets to accept the connection and finish the key exchange.
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// How long an upstream connection may stay idle before it is dropped.
 const INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// How long logging in may take, every credential of the chain together.
+const LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How often an upstream that sends nothing is asked whether it is still there.
+pub const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How many keepalives in a row may go unanswered before the connection is dropped.
+pub const KEEPALIVE_MAX: usize = 4;
 
 /// The post-quantum hybrid key exchanges, most preferred first.
 const POST_QUANTUM_KEX: [russh::kex::Name; 5] = [
@@ -218,12 +227,14 @@ pub async fn connect(
 
     let config = std::sync::Arc::new(russh::client::Config {
         inactivity_timeout: Some(INACTIVITY_TIMEOUT),
+        keepalive_interval: Some(KEEPALIVE_INTERVAL),
+        keepalive_max: KEEPALIVE_MAX,
         preferred: preferred_algorithms(target.key_exchange),
         ..Default::default()
     });
     let (check, rejection) = HostKeyChecker::new(&target);
     let connecting = russh::client::connect(config, (host, port), check);
-    let mut handle = match tokio::time::timeout(CONNECT_TIMEOUT, connecting).await {
+    let handle = match tokio::time::timeout(CONNECT_TIMEOUT, connecting).await {
         Err(_) => return Err(ConnectError::Timeout(target_name)),
         Ok(Ok(handle)) => handle,
         Ok(Err(error)) => {
@@ -237,6 +248,19 @@ pub async fn connect(
         }
     };
 
+    let logging_in = log_in(handle, target, credentials, key_files);
+    tokio::time::timeout(LOGIN_TIMEOUT, logging_in)
+        .await
+        .unwrap_or(Err(ConnectError::Timeout(target_name)))
+}
+
+/// Logs in on `handle` with the first of `credentials` that works.
+async fn log_in(
+    mut handle: russh::client::Handle<HostKeyChecker>,
+    target: Target<'_>,
+    credentials: &Slice1<gr_config::Credential>,
+    key_files: &KeyFiles,
+) -> Result<Connection, ConnectError> {
     let (first, rest) = credentials.split_first();
     let mut failures = match login(&mut handle, target, first, key_files).await {
         Ok(()) => {
@@ -305,19 +329,27 @@ async fn login(
             if keys.is_empty() {
                 return Err(LoginError::NoAgentKey);
             }
+            // A key the agent won't sign with, such as one that needs a touch, leaves the
+            // others to try.
+            let mut refusal = None;
+            let mut offered = false;
             for key in keys {
-                let result = handle
+                match handle
                     .authenticate_publickey_with(user, key, hash, &mut agent)
                     .await
-                    .map_err(|error| LoginError::AgentSign(Box::new(error)))?;
-                if result.success() {
-                    return Ok(());
+                {
+                    Ok(result) if result.success() => return Ok(()),
+                    Ok(_) => offered = true,
+                    Err(error) => refusal = Some(error),
                 }
             }
-            Err(LoginError::Rejected {
-                host: address.host.to_string(),
-                offered: Offered::AgentKeys,
-            })
+            match refusal {
+                Some(error) if !offered => Err(LoginError::AgentSign(Box::new(error))),
+                _ => Err(LoginError::Rejected {
+                    host: address.host.to_string(),
+                    offered: Offered::AgentKeys,
+                }),
+            }
         }
     }
 }
