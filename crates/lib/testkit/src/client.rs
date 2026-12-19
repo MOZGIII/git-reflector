@@ -99,7 +99,7 @@ impl Client {
             let _ = channel.data_bytes(stdin.to_vec()).await;
         }
         let _ = channel.eof().await;
-        collect(&mut channel).await
+        collect_output(&mut channel).await
     }
 
     /// Closes the connection at once, without closing its channels first, as a client that
@@ -117,7 +117,7 @@ impl Client {
 /// # Panics
 ///
 /// If the channel doesn't close in time.
-pub async fn collect(channel: &mut russh::Channel<russh::client::Msg>) -> Output {
+pub async fn collect_output(channel: &mut russh::Channel<russh::client::Msg>) -> Output {
     let mut output = Output::default();
     let reading = async {
         while let Some(message) = channel.wait().await {

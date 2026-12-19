@@ -6,19 +6,19 @@
 //! reflector knows, then drives it with a [`Client`].
 
 #[cfg(unix)]
-pub mod agent;
-pub mod audit;
-pub mod client;
+mod agent;
+mod audit;
+mod client;
 pub mod keys;
 pub mod pkt;
-pub mod reflector;
-pub mod upstream;
+mod reflector;
+mod upstream;
 
 #[cfg(unix)]
 pub use self::agent::FakeAgent;
 pub use self::audit::MemoryAudit;
-pub use self::client::{Client, Output};
-pub use self::reflector::Reflector;
+pub use self::client::{Client, Output, collect_output};
+pub use self::reflector::{CONFIG_DIR, Reflector, key_files};
 pub use self::upstream::{ExecReply, FakeUpstream, LoginReply, RunningCommand};
 
 /// How long a test waits for something it expects before it fails.

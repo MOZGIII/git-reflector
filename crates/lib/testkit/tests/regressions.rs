@@ -69,7 +69,7 @@ async fn data_before_a_command_ends_the_channel() {
     let alice = scenario.alice().await;
     let mut channel = alice.channel().await;
     channel.data_bytes(&b"hello"[..]).await.unwrap();
-    let output = gr_testkit::client::collect(&mut channel).await;
+    let output = gr_testkit::collect_output(&mut channel).await;
     assert!(
         output.stderr_text().contains("before any command"),
         "{output:?}"
@@ -243,7 +243,7 @@ async fn guarded() -> gr_testkit::Scenario {
         &format!("{rules}\n[[repositories]]"),
         1,
     );
-    let key_files = gr_testkit::reflector::key_files([("upstream_key", &scenario.upstream_key)]);
+    let key_files = gr_testkit::key_files([("upstream_key", &scenario.upstream_key)]);
     scenario.reflector.reload(&config, key_files);
     scenario
 }
@@ -344,7 +344,7 @@ async fn a_removed_key_runs_no_more_commands_on_an_open_connection() {
         ),
         "alice = []",
     );
-    let key_files = gr_testkit::reflector::key_files([("upstream_key", &scenario.upstream_key)]);
+    let key_files = gr_testkit::key_files([("upstream_key", &scenario.upstream_key)]);
     scenario.reflector.reload(&config, key_files);
     let output = alice.run("git-upload-pack '/up/repo'", b"").await;
     assert!(
@@ -551,7 +551,7 @@ async fn a_large_push_in_small_pieces_goes_through_promptly() {
         channel.data_bytes(&b"pack"[..]).await.unwrap();
     }
     channel.eof().await.unwrap();
-    let output = gr_testkit::client::collect(&mut channel).await;
+    let output = gr_testkit::collect_output(&mut channel).await;
     assert_eq!(output.exit_status, Some(0), "{output:?}");
     let entry = scenario.reflector.audit.wait_for(0).await;
     assert_eq!(entry.refs.len(), 35_000);
@@ -564,7 +564,7 @@ async fn the_audit_entry_names_a_repository_with_its_git_suffix() {
     // On this host `x` and `x.git` are different repositories, the default.
     let config = gr_testkit::Scenario::config(&scenario.upstream, &scenario.alice, "")
         .replace("git_suffix = \"ignored\"\n", "");
-    let key_files = gr_testkit::reflector::key_files([("upstream_key", &scenario.upstream_key)]);
+    let key_files = gr_testkit::key_files([("upstream_key", &scenario.upstream_key)]);
     scenario.reflector.reload(&config, key_files);
     let alice = scenario.alice().await;
     for (index, (path, suffix)) in [("/up/repo.git", "/srv/repo.git"), ("/up/repo", "/srv/repo")]
