@@ -105,27 +105,27 @@ impl Limits {
     };
 
     /// The most connections a configuration may allow, in total or per identity.
-    pub const MAX_CONNECTIONS: usize = 1_000_000;
+    pub const MAX_CONNECTIONS: std::num::NonZeroUsize =
+        std::num::NonZeroUsize::new(1_000_000).unwrap();
 
     /// The longest timeout a configuration may set: a day.
-    pub const MAX_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
+    pub const MAX_TIMEOUT_SECONDS: std::num::NonZeroU64 =
+        std::num::NonZeroU64::new(24 * 60 * 60).unwrap();
 
     /// The limits `raw` sets, with the defaults for the rest.
     fn from_file(raw: file::Limits) -> Result<Self, LimitError> {
         let connections = |field, value: Option<std::num::NonZeroUsize>, default| match value {
-            Some(value) if value.get() > Self::MAX_CONNECTIONS => Err(LimitError::Connections {
+            Some(value) if value > Self::MAX_CONNECTIONS => Err(LimitError::Connections {
                 field,
                 max: Self::MAX_CONNECTIONS,
             }),
             value => Ok(value.unwrap_or(default)),
         };
         let timeout = |field, value: Option<std::num::NonZeroU64>, default| match value {
-            Some(seconds) if seconds.get() > Self::MAX_TIMEOUT_SECONDS => {
-                Err(LimitError::Timeout {
-                    field,
-                    max: Self::MAX_TIMEOUT_SECONDS,
-                })
-            }
+            Some(seconds) if seconds > Self::MAX_TIMEOUT_SECONDS => Err(LimitError::Timeout {
+                field,
+                max: Self::MAX_TIMEOUT_SECONDS,
+            }),
             seconds => Ok(seconds.map_or(default, NonZeroDuration::from_secs)),
         };
         let login_timeout = timeout(
@@ -268,7 +268,7 @@ pub enum LimitError {
         field: &'static str,
 
         /// The most connections it may allow.
-        max: usize,
+        max: std::num::NonZeroUsize,
     },
 
     /// A timeout is too long.
@@ -278,7 +278,7 @@ pub enum LimitError {
         field: &'static str,
 
         /// The longest it may be, in seconds.
-        max: u64,
+        max: std::num::NonZeroU64,
     },
 }
 

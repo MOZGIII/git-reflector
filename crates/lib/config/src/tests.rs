@@ -218,10 +218,7 @@ fn limits() {
         assert!(try_parse(bad).is_err(), "{bad}");
     }
     let most = parse("[limits]\nconnections = 1000000\nlogin_timeout_seconds = 86400");
-    assert_eq!(
-        most.limits.connections.get(),
-        crate::Limits::MAX_CONNECTIONS
-    );
+    assert_eq!(most.limits.connections, crate::Limits::MAX_CONNECTIONS);
 }
 
 #[test]
