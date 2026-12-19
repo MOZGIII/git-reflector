@@ -103,7 +103,7 @@ pub enum PathRoot {
 
 /// Why a string doesn't start with an address.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ParseAddressError {
+pub enum ParseError {
     /// The text has neither URL form: the `@`, the `:` or the `/` before the path is missing.
     #[error("expected user@host:path or ssh://user@host[:port]/path")]
     Syntax,
@@ -161,10 +161,10 @@ impl Address {
     /// form on the default port, and the `ssh://` form. When `leading_slash` says the root
     /// doesn't matter, the spellings for the other root name the same repositories, so they are
     /// in too.
-    pub fn spellings(&self, leading_slash: crate::LeadingSlash) -> Vec1<String> {
+    pub fn spellings(&self, leading_slash: crate::url_pattern::LeadingSlash) -> Vec1<String> {
         match leading_slash {
-            crate::LeadingSlash::Significant => self.root_spellings(self.root),
-            crate::LeadingSlash::Ignored => {
+            crate::url_pattern::LeadingSlash::Significant => self.root_spellings(self.root),
+            crate::url_pattern::LeadingSlash::Ignored => {
                 let mut spellings = self.root_spellings(PathRoot::Home);
                 spellings.extend(self.root_spellings(PathRoot::Absolute));
                 spellings
@@ -193,17 +193,17 @@ impl Address {
 
 /// Splits a URL in either git remote form into its address and the rest, with the `/` or `~/`
 /// that gave the root taken off.
-pub fn split(s: &str) -> Result<(Address, &str), ParseAddressError> {
+pub fn split(s: &str) -> Result<(Address, &str), ParseError> {
     let (user, host, port, root, path) = if let Some(rest) = s.strip_prefix("ssh://") {
-        let (authority, path) = rest.split_once('/').ok_or(ParseAddressError::Syntax)?;
-        let (user, host_port) = authority.split_once('@').ok_or(ParseAddressError::Syntax)?;
+        let (authority, path) = rest.split_once('/').ok_or(ParseError::Syntax)?;
+        let (user, host_port) = authority.split_once('@').ok_or(ParseError::Syntax)?;
         let (host, port) = split_host(host_port);
         let port = match port {
             "" => DEFAULT_PORT,
             port => port
                 .strip_prefix(':')
                 .and_then(|p| p.parse().ok())
-                .ok_or_else(|| ParseAddressError::Port(port.to_owned()))?,
+                .ok_or_else(|| ParseError::Port(port.to_owned()))?,
         };
         let (root, path) = match path.strip_prefix("~/") {
             Some(path) => (PathRoot::Home, path),
@@ -211,17 +211,17 @@ pub fn split(s: &str) -> Result<(Address, &str), ParseAddressError> {
         };
         (user, host, port, root, path)
     } else {
-        let (user, rest) = s.split_once('@').ok_or(ParseAddressError::Syntax)?;
+        let (user, rest) = s.split_once('@').ok_or(ParseError::Syntax)?;
         let (host, rest) = split_host(rest);
-        let path = rest.strip_prefix(':').ok_or(ParseAddressError::Syntax)?;
+        let path = rest.strip_prefix(':').ok_or(ParseError::Syntax)?;
         let (root, path) = match path.strip_prefix('/') {
             Some(path) => (PathRoot::Absolute, path),
             None => (PathRoot::Home, path.strip_prefix("~/").unwrap_or(path)),
         };
         (user, host, DEFAULT_PORT, root, path)
     };
-    let user = User::parse(user).ok_or_else(|| ParseAddressError::User(user.to_owned()))?;
-    let host = Host::parse(host).ok_or_else(|| ParseAddressError::Host(host.to_owned()))?;
+    let user = User::parse(user).ok_or_else(|| ParseError::User(user.to_owned()))?;
+    let host = Host::parse(host).ok_or_else(|| ParseError::Host(host.to_owned()))?;
     let address = Address {
         user,
         host,

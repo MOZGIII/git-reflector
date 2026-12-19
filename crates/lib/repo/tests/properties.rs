@@ -70,6 +70,6 @@ proptest::proptest! {
     ) {
         let url: gr_repo::Url = spell(&user, &host, port, absolute, &segments).parse().unwrap();
         let pattern: gr_repo::UrlPattern = url.to_string().parse().unwrap();
-        proptest::prop_assert!(pattern.matches(&url, gr_repo::MatchOptions::default()));
+        proptest::prop_assert!(pattern.matches(&url, gr_repo::url_pattern::MatchOptions::default()));
     }
 }

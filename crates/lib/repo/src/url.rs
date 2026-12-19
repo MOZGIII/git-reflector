@@ -10,7 +10,7 @@ pub struct Url {
     pub path: Path,
 
     /// Whether the path was given with a `.git` suffix. It counts in matching only if
-    /// [`MatchOptions::git_suffix`](crate::MatchOptions::git_suffix) says so.
+    /// [`MatchOptions::git_suffix`](crate::url_pattern::MatchOptions::git_suffix) says so.
     pub git_suffix: bool,
 }
 
@@ -81,10 +81,10 @@ impl std::fmt::Display for Path {
 
 /// Why a string isn't a repository URL.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ParseUrlError {
+pub enum ParseError {
     /// The part before the path is malformed.
     #[error(transparent)]
-    Address(#[from] crate::ParseAddressError),
+    Address(#[from] crate::address::ParseError),
 
     /// The path is malformed.
     #[error(transparent)]
@@ -92,7 +92,7 @@ pub enum ParseUrlError {
 }
 
 impl std::str::FromStr for Url {
-    type Err = ParseUrlError;
+    type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let (address, path) = crate::address::split(s)?;
@@ -116,8 +116,8 @@ impl Url {
     /// The path to ask the upstream git server for.
     pub fn upstream_path(&self) -> String {
         let root = match self.address.root {
-            crate::PathRoot::Home => "",
-            crate::PathRoot::Absolute => "/",
+            crate::address::PathRoot::Home => "",
+            crate::address::PathRoot::Absolute => "/",
         };
         let suffix = if self.git_suffix { ".git" } else { "" };
         format!("{root}{}{suffix}", self.path)
@@ -143,8 +143,8 @@ mod tests {
         let u = url("git@GitHub.com:myorg/backend.git");
         assert_eq!(u.address.user.as_str(), "git");
         assert_eq!(u.address.host.as_str(), "github.com");
-        assert_eq!(u.address.port, crate::DEFAULT_PORT);
-        assert_eq!(u.address.root, crate::PathRoot::Home);
+        assert_eq!(u.address.port, crate::address::DEFAULT_PORT);
+        assert_eq!(u.address.root, crate::address::PathRoot::Home);
         assert_eq!(u.path.as_str(), "myorg/backend");
         assert!(u.git_suffix);
         assert_eq!(u.upstream_path(), "myorg/backend.git");
@@ -156,7 +156,7 @@ mod tests {
         let u = url("ssh://git@git.corp.example:2222/team/sub/proj");
         assert_eq!(u.address.host.as_str(), "git.corp.example");
         assert_eq!(u.address.port.get(), 2222);
-        assert_eq!(u.address.root, crate::PathRoot::Absolute);
+        assert_eq!(u.address.root, crate::address::PathRoot::Absolute);
         assert_eq!(u.path.as_str(), "team/sub/proj");
         assert_eq!(u.upstream_path(), "/team/sub/proj");
         assert_eq!(
@@ -188,7 +188,7 @@ mod tests {
     #[test]
     fn address_spellings() {
         let address = |s: &str| url(s).address;
-        let strict = crate::LeadingSlash::Significant;
+        let strict = crate::url_pattern::LeadingSlash::Significant;
         assert_eq!(
             address("git@h.example:x").spellings(strict),
             ["git@h.example:", "ssh://git@h.example/~/"]
@@ -202,7 +202,7 @@ mod tests {
             ["ssh://git@h.example:2222/"]
         );
         assert_eq!(
-            address("git@github.com:x").spellings(crate::LeadingSlash::Ignored),
+            address("git@github.com:x").spellings(crate::url_pattern::LeadingSlash::Ignored),
             [
                 "git@github.com:",
                 "ssh://git@github.com/~/",
@@ -227,12 +227,15 @@ mod tests {
         assert_eq!(u.address.port.get(), 2222);
         assert_eq!(url("git@[::1]:x").address.host.as_str(), "[::1]");
         assert_eq!(
-            "GitHub.com".parse::<crate::Host>().unwrap().as_str(),
+            "GitHub.com"
+                .parse::<crate::address::Host>()
+                .unwrap()
+                .as_str(),
             "github.com"
         );
-        assert!("[::1]".parse::<crate::Host>().is_ok());
+        assert!("[::1]".parse::<crate::address::Host>().is_ok());
         for bad in ["", "a..b", "-a", "a/b", "[nope]", "a:22"] {
-            assert!(bad.parse::<crate::Host>().is_err(), "{bad}");
+            assert!(bad.parse::<crate::address::Host>().is_err(), "{bad}");
         }
     }
 

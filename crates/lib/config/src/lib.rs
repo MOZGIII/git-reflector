@@ -286,7 +286,7 @@ pub enum LimitError {
 pub enum HostError {
     /// The host, or its port, is invalid.
     #[error(transparent)]
-    Host(#[from] gr_repo::ParseHostSelectorError),
+    Host(#[from] gr_repo::host_selector::ParseError),
 
     /// A host key isn't an OpenSSH public key.
     #[error("invalid host key: {0}")]
@@ -298,7 +298,7 @@ pub enum HostError {
 pub enum RewriteError {
     /// The request path is invalid.
     #[error("path: {0}")]
-    Path(gr_repo::ParsePathError),
+    Path(gr_repo::url::ParsePathError),
 
     /// The path is a wildcard, and the URL isn't.
     #[error("path ends in `*`, so url must too, as in `git@github.com:*`")]
@@ -310,15 +310,15 @@ pub enum RewriteError {
 
     /// The URL is invalid.
     #[error("url: {0}")]
-    Url(gr_repo::ParseUrlError),
+    Url(gr_repo::url::ParseError),
 
     /// The address part of the URL prefix is invalid.
     #[error("url: {0}")]
-    PrefixAddress(gr_repo::ParseAddressError),
+    PrefixAddress(gr_repo::address::ParseError),
 
     /// The path part of the URL prefix is invalid.
     #[error("url: {0}")]
-    PrefixPath(gr_repo::ParsePathError),
+    PrefixPath(gr_repo::url::ParsePathError),
 }
 
 /// What is wrong with an access rule.
@@ -338,7 +338,7 @@ pub enum AccessError {
 
     /// The URL pattern is invalid.
     #[error("url: {0}")]
-    Pattern(gr_repo::ParseUrlPatternError),
+    Pattern(gr_repo::url_pattern::ParseError),
 
     /// `push_refs` or `allow_delete` is set on a read-only rule.
     #[error("push_refs and allow_delete need allow = \"rw\"")]
@@ -567,7 +567,7 @@ fn parse_host(
 ) -> Result<
     (
         gr_repo::HostSelector,
-        gr_repo::MatchOptions,
+        gr_repo::url_pattern::MatchOptions,
         Vec<ssh_key::public::KeyData>,
     ),
     HostError,
@@ -585,18 +585,18 @@ fn parse_host(
     let git_suffix = raw
         .git_suffix
         .or_else(|| inherited.and_then(|whole| whole.git_suffix));
-    let options = gr_repo::MatchOptions {
+    let options = gr_repo::url_pattern::MatchOptions {
         case: match case.unwrap_or_default() {
             file::Case::Sensitive => gr_repo::glob::Case::Sensitive,
             file::Case::Insensitive => gr_repo::glob::Case::Insensitive,
         },
         leading_slash: match leading_slash.unwrap_or_default() {
-            file::LeadingSlash::Significant => gr_repo::LeadingSlash::Significant,
-            file::LeadingSlash::Ignored => gr_repo::LeadingSlash::Ignored,
+            file::LeadingSlash::Significant => gr_repo::url_pattern::LeadingSlash::Significant,
+            file::LeadingSlash::Ignored => gr_repo::url_pattern::LeadingSlash::Ignored,
         },
         git_suffix: match git_suffix.unwrap_or_default() {
-            file::GitSuffix::Significant => gr_repo::GitSuffix::Significant,
-            file::GitSuffix::Ignored => gr_repo::GitSuffix::Ignored,
+            file::GitSuffix::Significant => gr_repo::url_pattern::GitSuffix::Significant,
+            file::GitSuffix::Ignored => gr_repo::url_pattern::GitSuffix::Ignored,
         },
     };
     let keys = raw
@@ -624,9 +624,11 @@ fn parse_rewrite(raw: file::Rewrite) -> Result<gr_policy::Rewrite, RewriteError>
     match wildcard {
         Some(path) => {
             let url = raw.url.parse().map_err(|error| match error {
-                gr_repo::ParseUrlPrefixError::NoWildcard => RewriteError::UrlNotWildcard,
-                gr_repo::ParseUrlPrefixError::Address(error) => RewriteError::PrefixAddress(error),
-                gr_repo::ParseUrlPrefixError::Path(error) => RewriteError::PrefixPath(error),
+                gr_repo::url_prefix::ParseError::NoWildcard => RewriteError::UrlNotWildcard,
+                gr_repo::url_prefix::ParseError::Address(error) => {
+                    RewriteError::PrefixAddress(error)
+                }
+                gr_repo::url_prefix::ParseError::Path(error) => RewriteError::PrefixPath(error),
             })?;
             Ok(gr_policy::Rewrite::Prefix { path, url })
         }
@@ -635,7 +637,7 @@ fn parse_rewrite(raw: file::Rewrite) -> Result<gr_policy::Rewrite, RewriteError>
                 return Err(RewriteError::PathNotWildcard);
             }
             let (path, _) =
-                gr_repo::Path::parse_with_git_suffix(path).map_err(RewriteError::Path)?;
+                gr_repo::url::Path::parse_with_git_suffix(path).map_err(RewriteError::Path)?;
             let url = raw.url.parse().map_err(RewriteError::Url)?;
             Ok(gr_policy::Rewrite::Exact { path, url })
         }

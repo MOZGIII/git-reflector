@@ -22,7 +22,7 @@ pub struct Policy<C> {
 
     /// How each upstream host, or port of one, treats repository paths. Hosts not listed get
     /// the defaults.
-    pub hosts: std::collections::HashMap<gr_repo::HostSelector, gr_repo::MatchOptions>,
+    pub hosts: std::collections::HashMap<gr_repo::HostSelector, gr_repo::url_pattern::MatchOptions>,
 
     /// The rewrites, in order: the first that fits a request path maps it.
     pub rewrites: Vec<Rewrite>,
@@ -78,7 +78,7 @@ impl<C> Policy<C> {
     }
 
     /// How the host at `address` treats repository paths.
-    pub fn match_options(&self, address: &gr_repo::Address) -> gr_repo::MatchOptions {
+    pub fn match_options(&self, address: &gr_repo::Address) -> gr_repo::url_pattern::MatchOptions {
         gr_repo::HostSelector::lookup(&self.hosts, address)
             .copied()
             .unwrap_or_default()
@@ -170,10 +170,10 @@ mod tests {
             identities: [(key(K1), id("alice")), (key(K2), id("bob"))].into(),
             hosts: [(
                 "github.com".parse().unwrap(),
-                gr_repo::MatchOptions {
+                gr_repo::url_pattern::MatchOptions {
                     case: gr_repo::glob::Case::Insensitive,
-                    leading_slash: gr_repo::LeadingSlash::Ignored,
-                    git_suffix: gr_repo::GitSuffix::Ignored,
+                    leading_slash: gr_repo::url_pattern::LeadingSlash::Ignored,
+                    git_suffix: gr_repo::url_pattern::GitSuffix::Ignored,
                 },
             )]
             .into(),

@@ -109,7 +109,7 @@ pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> 
                     None => base.to_owned(),
                 };
                 // A repository under the prefix has to come back through this rewrite.
-                let probe: gr_repo::Path = "probe".parse().expect("a valid segment");
+                let probe: gr_repo::url::Path = "probe".parse().expect("a valid segment");
                 let request = match path {
                     Some(path) => format!("{path}/{probe}"),
                     None => probe.to_string(),
@@ -172,11 +172,11 @@ pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> 
 /// also `https://host/` if the address is on SSH's default port.
 fn spellings(
     address: &gr_repo::Address,
-    leading_slash: gr_repo::LeadingSlash,
+    leading_slash: gr_repo::url_pattern::LeadingSlash,
     https: bool,
 ) -> Vec1<String> {
     let mut spellings = address.spellings(leading_slash);
-    if https && address.port == gr_repo::DEFAULT_PORT {
+    if https && address.port == gr_repo::address::DEFAULT_PORT {
         spellings.push(format!("https://{}/", address.host));
     }
     spellings
@@ -190,10 +190,10 @@ mod tests {
             identities: std::collections::HashMap::new(),
             hosts: [(
                 "github.com".parse().unwrap(),
-                gr_repo::MatchOptions {
+                gr_repo::url_pattern::MatchOptions {
                     case: gr_repo::glob::Case::Insensitive,
-                    leading_slash: gr_repo::LeadingSlash::Ignored,
-                    git_suffix: gr_repo::GitSuffix::Ignored,
+                    leading_slash: gr_repo::url_pattern::LeadingSlash::Ignored,
+                    git_suffix: gr_repo::url_pattern::GitSuffix::Ignored,
                 },
             )]
             .into(),

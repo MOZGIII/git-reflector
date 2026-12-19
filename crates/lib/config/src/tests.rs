@@ -240,10 +240,16 @@ fn a_port_entry_takes_the_host_options_it_leaves_out() {
     };
     let port_22 = options("git@github.com:a/b");
     assert_eq!(port_22.case, gr_repo::glob::Case::Insensitive);
-    assert_eq!(port_22.leading_slash, gr_repo::LeadingSlash::Ignored);
+    assert_eq!(
+        port_22.leading_slash,
+        gr_repo::url_pattern::LeadingSlash::Ignored
+    );
     let port_2222 = options("ssh://git@github.com:2222/a/b");
     assert_eq!(port_2222.case, gr_repo::glob::Case::Sensitive);
-    assert_eq!(port_2222.leading_slash, gr_repo::LeadingSlash::Ignored);
+    assert_eq!(
+        port_2222.leading_slash,
+        gr_repo::url_pattern::LeadingSlash::Ignored
+    );
 }
 
 #[test]

@@ -4,7 +4,7 @@
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HostSelector {
     /// The host, whatever the user and the path.
-    pub host: crate::Host,
+    pub host: crate::address::Host,
 
     /// The port, or none for every port of the host.
     pub port: Option<std::num::NonZeroU16>,
@@ -12,10 +12,10 @@ pub struct HostSelector {
 
 /// Why a string isn't a host selector.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ParseHostSelectorError {
+pub enum ParseError {
     /// The host is invalid.
     #[error(transparent)]
-    Host(#[from] crate::ParseHostError),
+    Host(#[from] crate::address::ParseHostError),
 
     /// The port isn't a number from 1 to 65535.
     #[error("invalid port {0:?}")]
@@ -23,7 +23,7 @@ pub enum ParseHostSelectorError {
 }
 
 impl std::str::FromStr for HostSelector {
-    type Err = ParseHostSelectorError;
+    type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         // An IPv6 address keeps its colons inside the brackets.
@@ -36,10 +36,7 @@ impl std::str::FromStr for HostSelector {
             None => (s, None),
         };
         let port = port
-            .map(|port| {
-                port.parse()
-                    .map_err(|_| ParseHostSelectorError::Port(port.to_owned()))
-            })
+            .map(|port| port.parse().map_err(|_| ParseError::Port(port.to_owned())))
             .transpose()?;
         Ok(Self {
             host: host.parse()?,

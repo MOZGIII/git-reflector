@@ -10,15 +10,15 @@ pub struct UrlPrefix {
     pub address: crate::Address,
 
     /// The segments every path starts with, if any.
-    pub path: Option<crate::Path>,
+    pub path: Option<crate::url::Path>,
 }
 
 /// Why a string isn't a URL prefix.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ParseUrlPrefixError {
+pub enum ParseError {
     /// The part before the path is malformed.
     #[error(transparent)]
-    Address(#[from] crate::ParseAddressError),
+    Address(#[from] crate::address::ParseError),
 
     /// The path isn't `*` and doesn't end in `/*`.
     #[error("the path must be `*` or end in `/*`")]
@@ -26,20 +26,18 @@ pub enum ParseUrlPrefixError {
 
     /// The path before the final `/*` is malformed.
     #[error(transparent)]
-    Path(#[from] crate::ParsePathError),
+    Path(#[from] crate::url::ParsePathError),
 }
 
 impl std::str::FromStr for UrlPrefix {
-    type Err = ParseUrlPrefixError;
+    type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let (address, path) = crate::address::split(s)?;
         let path = match path {
             "*" => None,
             path => {
-                let path = path
-                    .strip_suffix("/*")
-                    .ok_or(ParseUrlPrefixError::NoWildcard)?;
+                let path = path.strip_suffix("/*").ok_or(ParseError::NoWildcard)?;
                 Some(path.parse()?)
             }
         };
@@ -50,11 +48,15 @@ impl std::str::FromStr for UrlPrefix {
 impl UrlPrefix {
     /// Whether `url` is under this prefix, with at least one more path segment, on a host that
     /// treats the leading `/` as `leading_slash` says.
-    pub fn contains(&self, url: &crate::Url, leading_slash: crate::LeadingSlash) -> bool {
+    pub fn contains(
+        &self,
+        url: &crate::Url,
+        leading_slash: crate::url_pattern::LeadingSlash,
+    ) -> bool {
         let (ours, theirs) = (&self.address, &url.address);
         let root_fits = match leading_slash {
-            crate::LeadingSlash::Significant => ours.root == theirs.root,
-            crate::LeadingSlash::Ignored => true,
+            crate::url_pattern::LeadingSlash::Significant => ours.root == theirs.root,
+            crate::url_pattern::LeadingSlash::Ignored => true,
         };
         if ours.user != theirs.user || ours.host != theirs.host || ours.port != theirs.port {
             return false;
@@ -69,7 +71,7 @@ impl UrlPrefix {
     }
 
     /// The URL of the repository at `rest` under this prefix.
-    pub fn join(&self, rest: &crate::Path, git_suffix: bool) -> crate::Url {
+    pub fn join(&self, rest: &crate::url::Path, git_suffix: bool) -> crate::Url {
         crate::Url {
             address: self.address.clone(),
             path: match &self.path {
@@ -98,7 +100,7 @@ mod tests {
     }
 
     /// Parses `s`, which the test expects to be a valid path.
-    fn path(s: &str) -> crate::Path {
+    fn path(s: &str) -> crate::url::Path {
         s.parse().unwrap()
     }
 
@@ -118,14 +120,17 @@ mod tests {
     #[test]
     fn contains() {
         let url = |s: &str| s.parse::<crate::Url>().unwrap();
-        let strict = crate::LeadingSlash::Significant;
+        let strict = crate::url_pattern::LeadingSlash::Significant;
         let team = prefix("git@h.example:team/*");
         assert!(team.contains(&url("git@h.example:team/x.git"), strict));
         assert!(team.contains(&url("git@h.example:team/a/b"), strict));
         assert!(!team.contains(&url("git@h.example:team"), strict));
         assert!(!team.contains(&url("git@h.example:teams/x"), strict));
         assert!(!team.contains(&url("git@h.example:/team/x"), strict));
-        assert!(team.contains(&url("git@h.example:/team/x"), crate::LeadingSlash::Ignored));
+        assert!(team.contains(
+            &url("git@h.example:/team/x"),
+            crate::url_pattern::LeadingSlash::Ignored
+        ));
         assert!(!team.contains(&url("ssh://git@h.example:2222/~/team/x"), strict));
         assert!(prefix("git@h.example:*").contains(&url("git@h.example:x"), strict));
     }

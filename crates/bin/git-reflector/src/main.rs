@@ -98,7 +98,7 @@ enum Subcommand {
         /// The host or address the client reaches the reflector at, such as 192.0.2.10 [default:
         /// the configured listen address, unless it is 0.0.0.0 or ::].
         #[arg(long, value_parser = parse_reflector_host)]
-        host: Option<gr_repo::Host>,
+        host: Option<gr_repo::address::Host>,
 
         /// The port the client reaches the reflector at [default: the configured listen port].
         #[arg(long)]
@@ -558,7 +558,7 @@ enum ClientGitConfigCommandError {
 
     /// The host for clients is invalid.
     #[error(transparent)]
-    Host(#[from] gr_repo::ParseHostError),
+    Host(#[from] gr_repo::address::ParseHostError),
 
     /// The configuration listens on every address, so it doesn't say which one clients use.
     #[error("the reflector listens on {0}; pass --host with the address clients reach it at")]
@@ -826,7 +826,9 @@ enum DenialError {
 
 /// The host or address a client reaches the reflector at, from `--host`: a host as URLs spell
 /// it, or a bare IPv6 address, which gets its brackets.
-fn parse_reflector_host(s: &str) -> Result<gr_repo::Host, gr_repo::ParseHostError> {
+fn parse_reflector_host(
+    s: &str,
+) -> Result<gr_repo::address::Host, gr_repo::address::ParseHostError> {
     match s.parse::<std::net::Ipv6Addr>() {
         Ok(ip) => format!("[{ip}]").parse(),
         Err(_) => s.parse(),
@@ -918,12 +920,12 @@ fn print_host_keys(
 /// upstream URLs to the reflector.
 fn client_git_config(
     config_path: &std::path::Path,
-    host: Option<gr_repo::Host>,
+    host: Option<gr_repo::address::Host>,
     port: Option<std::num::NonZeroU16>,
     https: bool,
 ) -> Result<std::process::ExitCode, ClientGitConfigCommandError> {
     let config = gr_config_loader::load(config_path)?;
-    let host: gr_repo::Host = match host {
+    let host: gr_repo::address::Host = match host {
         Some(host) => host,
         None => {
             let ip = config.listen.ip();
