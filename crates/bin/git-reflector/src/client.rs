@@ -17,15 +17,54 @@ impl InsteadOfRule {
     /// A shell command that sets the rule in the client's global git configuration. Running it
     /// again changes nothing.
     pub fn command(&self) -> String {
-        // Neither side can hold a `'`: URLs parse only from safe characters.
-        let Self {
-            reflector,
-            upstream,
-        } = self;
-        format!(
-            "git config --global --fixed-value --replace-all 'url.{reflector}.insteadOf' \
-             '{upstream}' '{upstream}'"
-        )
+        let key = shell_quoted(&format!("url.{}.insteadOf", self.reflector));
+        let upstream = shell_quoted(&self.upstream);
+        format!("git config --global --fixed-value --replace-all {key} {upstream} {upstream}")
+    }
+}
+
+/// `text` as one word of a POSIX shell command, in single quotes.
+fn shell_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// Why a rewrite got no `insteadOf` rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeftOutRewrite {
+    /// A prefix rewrite that an earlier rewrite shadows: the reflector wouldn't send what the
+    /// rule catches back to this upstream.
+    Shadowed {
+        /// The rewrite's upstream.
+        url: gr_repo::UrlPrefix,
+
+        /// The reflector URL the rule would send the upstream's repositories to.
+        reflector: String,
+    },
+
+    /// An exact rewrite whose rule would also catch repositories whose names start the same,
+    /// which another rewrite sends elsewhere.
+    CatchesOthers {
+        /// The rewrite's upstream.
+        url: gr_repo::Url,
+
+        /// The reflector URL of the repository, to use as the remote in place of a rule.
+        remote: String,
+    },
+}
+
+impl std::fmt::Display for LeftOutRewrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Shadowed { url, reflector } => write!(
+                f,
+                "{url} gets no rule: an earlier rewrite takes the paths under {reflector}"
+            ),
+            Self::CatchesOthers { url, remote } => write!(
+                f,
+                "{url} gets no rule: it would also send repositories whose names start the same \
+                 to another rewrite's upstream; use {remote} as the remote"
+            ),
+        }
     }
 }
 
@@ -35,8 +74,8 @@ pub struct InsteadOf {
     /// The rules.
     pub rules: Vec<InsteadOfRule>,
 
-    /// Why each rewrite left out got no rule.
-    pub left_out: Vec<String>,
+    /// The rewrites that got no rule, each with why.
+    pub left_out: Vec<LeftOutRewrite>,
 }
 
 /// The rules that send upstream URLs to the reflector at `base`, such as
@@ -79,9 +118,10 @@ pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> 
                     None => probe.to_string(),
                 };
                 if policy.resolve(&request).ok() != Some(url.join(&probe, false)) {
-                    left_out.push(format!(
-                        "{url} gets no rule: an earlier rewrite takes the paths under {reflector}"
-                    ));
+                    left_out.push(LeftOutRewrite::Shadowed {
+                        url: url.clone(),
+                        reflector,
+                    });
                     continue;
                 }
                 let rest = url
@@ -112,10 +152,10 @@ pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> 
                         .is_ok_and(|reached| reached.to_string() != format!("{url}{longer}"))
                 });
                 if elsewhere {
-                    left_out.push(format!(
-                        "{url} gets no rule: it would also send repositories whose names start \
-                         the same to another rewrite's upstream; use {base}{path} as the remote"
-                    ));
+                    left_out.push(LeftOutRewrite::CatchesOthers {
+                        url: url.clone(),
+                        remote: format!("{base}{path}"),
+                    });
                     continue;
                 }
                 let reflector = format!("{base}{path}");
@@ -304,7 +344,14 @@ mod tests {
                 .iter()
                 .all(|rule| !rule.upstream.contains("corp.example"))
         );
-        assert_eq!(config.left_out.len(), 1, "{:?}", config.left_out);
+        assert!(
+            matches!(
+                config.left_out.as_slice(),
+                [super::LeftOutRewrite::Shadowed { .. }]
+            ),
+            "{:?}",
+            config.left_out
+        );
     }
 
     #[test]
@@ -322,7 +369,14 @@ mod tests {
                 .iter()
                 .all(|rule| !rule.upstream.contains("h.example:2201"))
         );
-        assert_eq!(config.left_out.len(), 1, "{:?}", config.left_out);
+        assert!(
+            matches!(
+                config.left_out.as_slice(),
+                [super::LeftOutRewrite::CatchesOthers { .. }]
+            ),
+            "{:?}",
+            config.left_out
+        );
     }
 
     #[test]
@@ -346,6 +400,15 @@ mod tests {
             rule.command(),
             "git config --global --fixed-value --replace-all \
              'url.ssh://git@gw:2222/github/.insteadOf' 'git@github.com:' 'git@github.com:'"
+        );
+        let quote = super::InsteadOfRule {
+            reflector: "ssh://gw/it's/".to_owned(),
+            upstream: "up".to_owned(),
+        };
+        assert_eq!(
+            quote.command(),
+            "git config --global --fixed-value --replace-all 'url.ssh://gw/it'\\''s/.insteadOf' \
+             'up' 'up'"
         );
     }
 }
