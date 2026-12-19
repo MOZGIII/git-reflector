@@ -160,11 +160,11 @@ enum CliError {
 
     /// `serve` failed.
     #[error(transparent)]
-    Serve(#[from] ServeError),
+    Serve(#[from] ServeCommandError),
 
     /// `init` failed.
     #[error(transparent)]
-    Init(#[from] InitError),
+    Init(#[from] InitCommandError),
 
     /// `validate` found the configuration, or a file it names, invalid.
     #[error(transparent)]
@@ -184,15 +184,15 @@ enum CliError {
 
     /// `service` failed.
     #[error(transparent)]
-    Service(#[from] ServiceError),
+    Service(#[from] ServiceCommandError),
 
     /// `identities add` failed.
     #[error(transparent)]
-    IdentitiesAdd(#[from] IdentitiesAddError),
+    IdentitiesAdd(#[from] IdentitiesAddCommandError),
 
     /// `client-git-config` failed.
     #[error(transparent)]
-    ClientGitConfig(#[from] ClientGitConfigError),
+    ClientGitConfig(#[from] ClientGitConfigCommandError),
 }
 
 /// Why there is no configuration file to use.
@@ -251,7 +251,7 @@ enum HostKeyFileError {
 
 /// Why `serve` failed.
 #[derive(Debug, thiserror::Error)]
-enum ServeError {
+enum ServeCommandError {
     /// The configuration file's path couldn't be made absolute.
     #[error("resolving the configuration path: {0}")]
     ConfigPath(std::io::Error),
@@ -281,7 +281,7 @@ enum ServeError {
 
 /// Why `init` failed.
 #[derive(Debug, thiserror::Error)]
-enum InitError {
+enum InitCommandError {
     /// No configuration file was named, and the platform has no configuration directory.
     #[error("no configuration directory on this platform; pass --config")]
     NoConfigDir,
@@ -361,7 +361,7 @@ enum AgentKeysCommandError {
 
 /// Why `service` failed.
 #[derive(Debug, thiserror::Error)]
-enum ServiceError {
+enum ServiceCommandError {
     /// The platform has no service manager the reflector supports.
     #[error("running as a service isn't supported on this platform")]
     Unsupported,
@@ -456,7 +456,7 @@ enum UserIdError {
 
 /// Why `identities add` failed.
 #[derive(Debug, thiserror::Error)]
-enum IdentitiesAddError {
+enum IdentitiesAddCommandError {
     /// The key couldn't be read.
     #[error("reading {origin}: {error}")]
     ReadKey {
@@ -515,7 +515,7 @@ enum IdentitiesAddError {
 
 /// Why `client-git-config` failed.
 #[derive(Debug, thiserror::Error)]
-enum ClientGitConfigError {
+enum ClientGitConfigCommandError {
     /// The configuration couldn't be loaded.
     #[error(transparent)]
     Config(#[from] gr_config_loader::LoadError),
@@ -621,9 +621,9 @@ fn find_config(
 fn serve(
     config_path: std::path::PathBuf,
     listen: Option<std::net::SocketAddr>,
-) -> Result<std::process::ExitCode, ServeError> {
+) -> Result<std::process::ExitCode, ServeCommandError> {
     // Absolute, so the paths resolved from it are too, as change notifications name them.
-    let config_path = std::path::absolute(&config_path).map_err(ServeError::ConfigPath)?;
+    let config_path = std::path::absolute(&config_path).map_err(ServeCommandError::ConfigPath)?;
     let (setup, warnings) = setup::load(&config_path)?;
     for warning in warnings {
         tracing::warn!("{warning}");
@@ -631,7 +631,7 @@ fn serve(
     let keys = load_or_create_host_keys(&setup.config.host_keys)?;
     let listen = listen.unwrap_or(setup.config.listen);
     let limits = setup.config.limits;
-    let runtime = tokio::runtime::Runtime::new().map_err(ServeError::Runtime)?;
+    let runtime = tokio::runtime::Runtime::new().map_err(ServeCommandError::Runtime)?;
     runtime.block_on(async {
         let shutdown = gr_server::ShutdownTokens::default();
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
@@ -656,7 +656,7 @@ fn serve(
         if let Err(error) = audit_writer.await {
             tracing::warn!("the audit log writer failed: {error}");
         }
-        result.map_err(|error| ServeError::Server { listen, error })
+        result.map_err(|error| ServeCommandError::Server { listen, error })
     })?;
     Ok(std::process::ExitCode::SUCCESS)
 }
@@ -706,11 +706,11 @@ async fn stop_signal() -> std::io::Result<()> {
 
 /// The `init` command: writes the starter configuration to `explicit`, or into the default
 /// directory unless it has a configuration already.
-fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, InitError> {
+fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, InitCommandError> {
     let config_path = match explicit {
         Some(path) => path,
         None => {
-            let dir = gr_config_loader::default_dir().ok_or(InitError::NoConfigDir)?;
+            let dir = gr_config_loader::default_dir().ok_or(InitCommandError::NoConfigDir)?;
             gr_config_loader::locate(&dir).map_or_else(
                 || dir.join(gr_config_loader::STARTER_FILE_NAME),
                 |located| located.path,
@@ -723,11 +723,11 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
     } else {
         let format = gr_config_loader::Format::from_path(config_path);
         if format != Some(gr_config_loader::Format::Toml) {
-            return Err(InitError::StarterNotToml {
+            return Err(InitCommandError::StarterNotToml {
                 path: config_path.to_owned(),
             });
         }
-        let io = |error| InitError::Write {
+        let io = |error| InitCommandError::Write {
             path: config_path.to_owned(),
             error,
         };
@@ -881,14 +881,14 @@ fn client_git_config(
     host: Option<gr_repo::Host>,
     port: Option<std::num::NonZeroU16>,
     https: bool,
-) -> Result<std::process::ExitCode, ClientGitConfigError> {
+) -> Result<std::process::ExitCode, ClientGitConfigCommandError> {
     let config = gr_config_loader::load(config_path)?;
     let host: gr_repo::Host = match host {
         Some(host) => host,
         None => {
             let ip = config.listen.ip();
             if ip.is_unspecified() {
-                return Err(ClientGitConfigError::HostNeeded(ip));
+                return Err(ClientGitConfigCommandError::HostNeeded(ip));
             }
             match ip {
                 std::net::IpAddr::V4(ip) => ip.to_string().parse()?,
@@ -899,7 +899,7 @@ fn client_git_config(
     let port = match port {
         Some(port) => port,
         None => std::num::NonZeroU16::new(config.listen.port())
-            .ok_or(ClientGitConfigError::PortNeeded)?,
+            .ok_or(ClientGitConfigCommandError::PortNeeded)?,
     };
     let base = format!("ssh://git@{host}:{port}/");
     println!("# Sends upstream git URLs to git-reflector at {base}, for the client's user.");
@@ -921,13 +921,13 @@ fn client_git_config(
 fn service(
     config_path: &std::path::Path,
     command: ServiceCommand,
-) -> Result<std::process::ExitCode, ServiceError> {
-    let manager = service::Manager::current().ok_or(ServiceError::Unsupported)?;
-    let home = dirs::home_dir().ok_or(ServiceError::NoServiceDir)?;
+) -> Result<std::process::ExitCode, ServiceCommandError> {
+    let manager = service::Manager::current().ok_or(ServiceCommandError::Unsupported)?;
+    let home = dirs::home_dir().ok_or(ServiceCommandError::NoServiceDir)?;
     match manager {
         service::Manager::Systemd => {
             let dir = dirs::config_dir()
-                .ok_or(ServiceError::NoServiceDir)?
+                .ok_or(ServiceCommandError::NoServiceDir)?
                 .join("systemd/user");
             let unit = dir.join(format!("{}.service", service::NAME));
             let unit_name = format!("{}.service", service::NAME);
@@ -1111,8 +1111,8 @@ fn identities_add(
     config_path: &std::path::Path,
     identity: &gr_policy::IdentityName,
     key_path: &std::path::Path,
-) -> Result<std::process::ExitCode, IdentitiesAddError> {
-    let io = |error| IdentitiesAddError::Io {
+) -> Result<std::process::ExitCode, IdentitiesAddCommandError> {
+    let io = |error| IdentitiesAddCommandError::Io {
         path: config_path.to_owned(),
         error,
     };
@@ -1122,28 +1122,29 @@ fn identities_add(
     let _lock = lock_file(&target).map_err(io)?;
     let old = std::fs::read_to_string(&target).map_err(io)?;
     let format = gr_config_loader::Format::from_path(config_path).ok_or_else(|| {
-        IdentitiesAddError::Config(gr_config_loader::TextError::UnknownFormat {
+        IdentitiesAddCommandError::Config(gr_config_loader::TextError::UnknownFormat {
             path: config_path.to_owned(),
         })
     })?;
-    let config =
-        gr_config_loader::load_text(config_path, &old).map_err(IdentitiesAddError::Config)?;
+    let config = gr_config_loader::load_text(config_path, &old)
+        .map_err(IdentitiesAddCommandError::Config)?;
 
     let (origin, text) = if key_path == std::path::Path::new("-") {
         let mut text = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|error| {
-            IdentitiesAddError::ReadKey {
+            IdentitiesAddCommandError::ReadKey {
                 origin: "stdin".to_owned(),
                 error,
             }
         })?;
         ("stdin".to_owned(), text)
     } else {
-        let text =
-            std::fs::read_to_string(key_path).map_err(|error| IdentitiesAddError::ReadKey {
+        let text = std::fs::read_to_string(key_path).map_err(|error| {
+            IdentitiesAddCommandError::ReadKey {
                 origin: key_path.display().to_string(),
                 error,
-            })?;
+            }
+        })?;
         (key_path.display().to_string(), text)
     };
     let line = text
@@ -1152,7 +1153,7 @@ fn identities_add(
         .find(|line| !line.is_empty())
         .unwrap_or("");
     let key = ssh_key::PublicKey::from_openssh(line)
-        .map_err(|error| IdentitiesAddError::PublicKey { origin, error })?;
+        .map_err(|error| IdentitiesAddCommandError::PublicKey { origin, error })?;
     let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
 
     match config.policy.identify(key.key_data()) {
@@ -1160,20 +1161,20 @@ fn identities_add(
             println!("{identity} has key {fingerprint} already");
             return Ok(std::process::ExitCode::SUCCESS);
         }
-        Some(owner) => return Err(IdentitiesAddError::KeyTaken(owner.clone())),
+        Some(owner) => return Err(IdentitiesAddCommandError::KeyTaken(owner.clone())),
         None => {}
     }
 
     let new =
         gr_config_loader::add_identity_key(format, &old, identity, line).map_err(|error| {
-            IdentitiesAddError::Edit {
+            IdentitiesAddCommandError::Edit {
                 error,
                 identity: identity.clone(),
                 key: line.to_owned(),
             }
         })?;
     // Nothing is written unless the result is a valid configuration.
-    gr_config_loader::load_text(config_path, &new).map_err(IdentitiesAddError::Invalid)?;
+    gr_config_loader::load_text(config_path, &new).map_err(IdentitiesAddCommandError::Invalid)?;
     replace_file(&target, &new).map_err(io)?;
     println!(
         "added key {fingerprint} to identity {identity} in {}",
