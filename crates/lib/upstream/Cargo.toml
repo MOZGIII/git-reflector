@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 gr-config = { workspace = true }
-gr-repo = { workspace = true }
+gr-repo-url = { workspace = true }
 
 envfury = { workspace = true }
 hmac = { workspace = true }

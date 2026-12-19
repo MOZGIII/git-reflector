@@ -10,7 +10,7 @@ pub struct Url {
     pub path: Path,
 
     /// Whether the path was given with a `.git` suffix. It counts in matching only if
-    /// [`MatchOptions::git_suffix`](crate::url_pattern::MatchOptions::git_suffix) says so.
+    /// [`MatchOptions::git_suffix`](crate::pattern::MatchOptions::git_suffix) says so.
     pub git_suffix: bool,
 }
 
@@ -188,7 +188,7 @@ mod tests {
     #[test]
     fn address_spellings() {
         let address = |s: &str| url(s).address;
-        let strict = crate::url_pattern::LeadingSlash::Significant;
+        let strict = crate::pattern::LeadingSlash::Significant;
         assert_eq!(
             address("git@h.example:x").spellings(strict),
             ["git@h.example:", "ssh://git@h.example/~/"]
@@ -202,7 +202,7 @@ mod tests {
             ["ssh://git@h.example:2222/"]
         );
         assert_eq!(
-            address("git@github.com:x").spellings(crate::url_pattern::LeadingSlash::Ignored),
+            address("git@github.com:x").spellings(crate::pattern::LeadingSlash::Ignored),
             [
                 "git@github.com:",
                 "ssh://git@github.com/~/",

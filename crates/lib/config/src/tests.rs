@@ -116,10 +116,10 @@ fn full_config() {
     assert_eq!(c.policy.rewrites.len(), 3);
     assert_eq!(c.policy.access.len(), 2);
 
-    let address = |url: &str| url.parse::<gr_repo::Url>().unwrap().address;
+    let address = |url: &str| url.parse::<gr_repo_url::Url>().unwrap().address;
     assert_eq!(
         c.policy.match_options(&address("git@github.com:x")).case,
-        gr_repo::glob::Case::Insensitive
+        gr_repo_url::glob::Case::Insensitive
     );
     let key = |line: &str| {
         ssh_key::PublicKey::from_openssh(line)
@@ -236,29 +236,29 @@ fn a_port_entry_takes_the_host_options_it_leaves_out() {
     ));
     let options = |url: &str| {
         c.policy
-            .match_options(&url.parse::<gr_repo::Url>().unwrap().address)
+            .match_options(&url.parse::<gr_repo_url::Url>().unwrap().address)
     };
     let port_22 = options("git@github.com:a/b");
-    assert_eq!(port_22.case, gr_repo::glob::Case::Insensitive);
+    assert_eq!(port_22.case, gr_repo_url::glob::Case::Insensitive);
     assert_eq!(
         port_22.leading_slash,
-        gr_repo::url_pattern::LeadingSlash::Ignored
+        gr_repo_url::pattern::LeadingSlash::Ignored
     );
     let port_2222 = options("ssh://git@github.com:2222/a/b");
-    assert_eq!(port_2222.case, gr_repo::glob::Case::Sensitive);
+    assert_eq!(port_2222.case, gr_repo_url::glob::Case::Sensitive);
     assert_eq!(
         port_2222.leading_slash,
-        gr_repo::url_pattern::LeadingSlash::Ignored
+        gr_repo_url::pattern::LeadingSlash::Ignored
     );
 }
 
 #[test]
 fn ipv6_hosts_are_one_host_however_spelled() {
     let c = parse("[hosts.\"[2001:db8::0:1]\"]\ncase = \"insensitive\"");
-    let url: gr_repo::Url = "git@[2001:0db8::1]:a/b".parse().unwrap();
+    let url: gr_repo_url::Url = "git@[2001:0db8::1]:a/b".parse().unwrap();
     assert_eq!(
         c.policy.match_options(&url.address).case,
-        gr_repo::glob::Case::Insensitive
+        gr_repo_url::glob::Case::Insensitive
     );
 }
 

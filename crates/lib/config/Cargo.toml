@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 gr-policy = { workspace = true }
-gr-repo = { workspace = true }
+gr-repo-url = { workspace = true }
 
 mitsein = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

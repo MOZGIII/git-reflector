@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-gr-repo = { workspace = true }
+gr-repo-url = { workspace = true }
 
 mitsein = { workspace = true }
 ssh-key = { workspace = true }

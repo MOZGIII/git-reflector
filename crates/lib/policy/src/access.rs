@@ -9,7 +9,7 @@ pub struct Rule<C> {
     pub identities: Vec1<crate::IdentityName>,
 
     /// A pattern over the URLs of the repositories the rule is for.
-    pub url: gr_repo::UrlPattern,
+    pub url: gr_repo_url::Pattern,
 
     /// What the identities may do there.
     pub permission: Permission,

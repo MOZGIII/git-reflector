@@ -29,7 +29,7 @@ proptest::proptest! {
         let p: Vec<char> = pattern.chars().collect();
         let t: Vec<char> = text.chars().collect();
         proptest::prop_assert_eq!(
-            gr_repo::glob::matches(&pattern, &text, gr_repo::glob::Case::Sensitive),
+            gr_repo_url::glob::matches(&pattern, &text, gr_repo_url::glob::Case::Sensitive),
             reference(&p, &t)
         );
     }
@@ -37,11 +37,11 @@ proptest::proptest! {
     #[test]
     fn insensitive_globs_fold_ascii_case(pattern in "[aAbB*?]{0,8}", text in "[aAbB]{0,10}") {
         proptest::prop_assert_eq!(
-            gr_repo::glob::matches(&pattern, &text, gr_repo::glob::Case::Insensitive),
-            gr_repo::glob::matches(
+            gr_repo_url::glob::matches(&pattern, &text, gr_repo_url::glob::Case::Insensitive),
+            gr_repo_url::glob::matches(
                 &pattern.to_ascii_lowercase(),
                 &text.to_ascii_lowercase(),
-                gr_repo::glob::Case::Sensitive,
+                gr_repo_url::glob::Case::Sensitive,
             )
         );
     }
@@ -54,8 +54,8 @@ proptest::proptest! {
         absolute in proptest::prelude::any::<bool>(),
         segments in proptest::collection::vec("[a-zA-Z0-9_][a-zA-Z0-9._-]{0,6}", 1..4),
     ) {
-        let url: gr_repo::Url = spell(&user, &host, port, absolute, &segments).parse().unwrap();
-        let again: gr_repo::Url = url.to_string().parse().unwrap();
+        let url: gr_repo_url::Url = spell(&user, &host, port, absolute, &segments).parse().unwrap();
+        let again: gr_repo_url::Url = url.to_string().parse().unwrap();
         proptest::prop_assert_eq!(&again.address, &url.address);
         proptest::prop_assert_eq!(&again.path, &url.path);
     }
@@ -68,8 +68,8 @@ proptest::proptest! {
         absolute in proptest::prelude::any::<bool>(),
         segments in proptest::collection::vec("[a-zA-Z0-9_][a-zA-Z0-9_-]{0,6}", 1..4),
     ) {
-        let url: gr_repo::Url = spell(&user, &host, port, absolute, &segments).parse().unwrap();
-        let pattern: gr_repo::UrlPattern = url.to_string().parse().unwrap();
-        proptest::prop_assert!(pattern.matches(&url, gr_repo::url_pattern::MatchOptions::default()));
+        let url: gr_repo_url::Url = spell(&user, &host, port, absolute, &segments).parse().unwrap();
+        let pattern: gr_repo_url::Pattern = url.to_string().parse().unwrap();
+        proptest::prop_assert!(pattern.matches(&url, gr_repo_url::pattern::MatchOptions::default()));
     }
 }

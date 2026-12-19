@@ -161,10 +161,10 @@ impl Address {
     /// form on the default port, and the `ssh://` form. When `leading_slash` says the root
     /// doesn't matter, the spellings for the other root name the same repositories, so they are
     /// in too.
-    pub fn spellings(&self, leading_slash: crate::url_pattern::LeadingSlash) -> Vec1<String> {
+    pub fn spellings(&self, leading_slash: crate::pattern::LeadingSlash) -> Vec1<String> {
         match leading_slash {
-            crate::url_pattern::LeadingSlash::Significant => self.root_spellings(self.root),
-            crate::url_pattern::LeadingSlash::Ignored => {
+            crate::pattern::LeadingSlash::Significant => self.root_spellings(self.root),
+            crate::pattern::LeadingSlash::Ignored => {
                 let mut spellings = self.root_spellings(PathRoot::Home);
                 spellings.extend(self.root_spellings(PathRoot::Absolute));
                 spellings

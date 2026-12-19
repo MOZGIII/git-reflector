@@ -6,20 +6,20 @@ pub enum Rewrite {
     /// One request path names one repository.
     Exact {
         /// The request path.
-        path: gr_repo::url::Path,
+        path: gr_repo_url::url::Path,
 
         /// The repository it names.
-        url: gr_repo::Url,
+        url: gr_repo_url::Url,
     },
 
     /// A request path that starts with `path` and goes on names the repository at the rest of
     /// it under `url`.
     Prefix {
         /// The segments the request path starts with; none to take every request path.
-        path: Option<gr_repo::url::Path>,
+        path: Option<gr_repo_url::url::Path>,
 
         /// Where the rest of the request path goes.
-        url: gr_repo::UrlPrefix,
+        url: gr_repo_url::Prefix,
     },
 }
 
@@ -33,7 +33,7 @@ pub enum ResolveError {
         path: String,
 
         /// What is wrong with it.
-        source: gr_repo::url::ParsePathError,
+        source: gr_repo_url::url::ParsePathError,
     },
 
     /// No rewrite takes the request path.
@@ -47,10 +47,10 @@ pub enum ResolveError {
 /// One that starts with `~/` is refused: the reflector's paths have no home directory, so it
 /// can only be a home-relative upstream URL that an `insteadOf` rule caught, and taking it as
 /// the same path from the root would name another repository.
-pub fn resolve(rewrites: &[Rewrite], request: &str) -> Result<gr_repo::Url, ResolveError> {
+pub fn resolve(rewrites: &[Rewrite], request: &str) -> Result<gr_repo_url::Url, ResolveError> {
     let trimmed = request.strip_prefix('/').unwrap_or(request);
     let (path, git_suffix) =
-        gr_repo::url::Path::parse_with_git_suffix(trimmed).map_err(|source| {
+        gr_repo_url::url::Path::parse_with_git_suffix(trimmed).map_err(|source| {
             ResolveError::Path {
                 path: request.to_owned(),
                 source,
@@ -75,7 +75,7 @@ pub fn resolve(rewrites: &[Rewrite], request: &str) -> Result<gr_repo::Url, Reso
                 let rest = segments.strip_prefix(prefix.as_slice())?;
                 // `rest` is a run of segments `path` already checked, so it parses whenever it
                 // isn't empty.
-                let rest: gr_repo::url::Path = rest.join("/").parse().ok()?;
+                let rest: gr_repo_url::url::Path = rest.join("/").parse().ok()?;
                 Some(url.join(&rest, git_suffix))
             }
         })
@@ -103,7 +103,7 @@ mod tests {
     }
 
     /// Resolves `request`, which the test expects to resolve.
-    fn resolve(request: &str) -> gr_repo::Url {
+    fn resolve(request: &str) -> gr_repo_url::Url {
         super::resolve(&rewrites(), request).unwrap()
     }
 

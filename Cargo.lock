@@ -849,7 +849,7 @@ dependencies = [
  "gr-config",
  "gr-config-loader",
  "gr-policy",
- "gr-repo",
+ "gr-repo-url",
  "gr-server",
  "gr-upstream",
  "indoc",
@@ -887,7 +887,7 @@ name = "gr-config"
 version = "0.1.0"
 dependencies = [
  "gr-policy",
- "gr-repo",
+ "gr-repo-url",
  "indoc",
  "mitsein",
  "serde",
@@ -917,7 +917,7 @@ dependencies = [
 name = "gr-policy"
 version = "0.1.0"
 dependencies = [
- "gr-repo",
+ "gr-repo-url",
  "mitsein",
  "proptest",
  "ssh-key",
@@ -936,7 +936,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gr-repo"
+name = "gr-repo-url"
 version = "0.1.0"
 dependencies = [
  "mitsein",
@@ -952,7 +952,7 @@ dependencies = [
  "gr-config",
  "gr-policy",
  "gr-push",
- "gr-repo",
+ "gr-repo-url",
  "gr-upstream",
  "mitsein",
  "proptest",
@@ -989,7 +989,7 @@ dependencies = [
  "base64ct",
  "envfury",
  "gr-config",
- "gr-repo",
+ "gr-repo-url",
  "hmac",
  "mitsein",
  "proptest",

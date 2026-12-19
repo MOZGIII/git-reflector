@@ -208,7 +208,7 @@ mod tests {
         known_hosts: Option<&str>,
         presented: &str,
     ) -> Result<(), super::Error> {
-        let url: gr_repo::Url = url.parse().unwrap();
+        let url: gr_repo_url::Url = url.parse().unwrap();
         let pinned: Vec<_> = pinned.iter().map(|k| key(k).key_data().clone()).collect();
         let known_hosts =
             known_hosts.map(|text| std::sync::Arc::new(crate::KnownHosts::parse(text).0));

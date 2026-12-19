@@ -28,7 +28,7 @@ impl RefGlob {
 
     /// Whether the glob matches `name`. Case counts.
     pub fn matches(&self, name: &crate::RefName) -> bool {
-        gr_repo::glob::matches(&self.0, name.as_str(), gr_repo::glob::Case::Sensitive)
+        gr_repo_url::glob::matches(&self.0, name.as_str(), gr_repo_url::glob::Case::Sensitive)
     }
 }
 

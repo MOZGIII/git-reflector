@@ -9,7 +9,7 @@ gr-audit-file = { workspace = true }
 gr-config = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-policy = { workspace = true }
-gr-repo = { workspace = true }
+gr-repo-url = { workspace = true }
 gr-server = { workspace = true }
 gr-upstream = { workspace = true }
 

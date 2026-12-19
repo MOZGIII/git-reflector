@@ -41,7 +41,7 @@ pub struct Config {
 
     /// The SSH host keys pinned for each upstream host, or port of one.
     pub upstream_host_keys:
-        std::collections::HashMap<gr_repo::HostSelector, Vec1<ssh_key::public::KeyData>>,
+        std::collections::HashMap<gr_repo_url::HostSelector, Vec1<ssh_key::public::KeyData>>,
 
     /// Who may reach what, and with which credential.
     pub policy: gr_policy::Policy<std::sync::Arc<credential::Chain>>,
@@ -231,7 +231,7 @@ pub enum CheckError {
         host: String,
 
         /// The host and port both entries are for.
-        selector: gr_repo::HostSelector,
+        selector: gr_repo_url::HostSelector,
     },
 
     /// A rewrite is invalid.
@@ -284,7 +284,7 @@ pub enum LimitError {
 pub enum HostError {
     /// The host, or its port, is invalid.
     #[error(transparent)]
-    Host(#[from] gr_repo::host_selector::ParseError),
+    Host(#[from] gr_repo_url::host_selector::ParseError),
 
     /// A host key isn't an OpenSSH public key.
     #[error("invalid host key: {0}")]
@@ -296,7 +296,7 @@ pub enum HostError {
 pub enum RewriteError {
     /// The request path is invalid.
     #[error("path: {0}")]
-    Path(gr_repo::url::ParsePathError),
+    Path(gr_repo_url::url::ParsePathError),
 
     /// The path is a wildcard, and the URL isn't.
     #[error("path ends in `*`, so url must too, as in `git@github.com:*`")]
@@ -308,15 +308,15 @@ pub enum RewriteError {
 
     /// The URL is invalid.
     #[error("url: {0}")]
-    Url(gr_repo::url::ParseError),
+    Url(gr_repo_url::url::ParseError),
 
     /// The address part of the URL prefix is invalid.
     #[error("url: {0}")]
-    PrefixAddress(gr_repo::address::ParseError),
+    PrefixAddress(gr_repo_url::address::ParseError),
 
     /// The path part of the URL prefix is invalid.
     #[error("url: {0}")]
-    PrefixPath(gr_repo::url::ParsePathError),
+    PrefixPath(gr_repo_url::url::ParsePathError),
 }
 
 /// What is wrong with an access rule.
@@ -336,7 +336,7 @@ pub enum AccessError {
 
     /// The URL pattern is invalid.
     #[error("url: {0}")]
-    Pattern(gr_repo::url_pattern::ParseError),
+    Pattern(gr_repo_url::pattern::ParseError),
 
     /// `push_refs` or `allow_delete` is set on a read-only rule.
     #[error("push_refs and allow_delete need allow = \"rw\"")]
@@ -443,11 +443,11 @@ impl Config {
         let mut hosts = std::collections::HashMap::new();
         let mut upstream_host_keys = std::collections::HashMap::new();
         // A `host:port` entry takes the options it leaves out from the entry for the whole host.
-        let whole_hosts: std::collections::HashMap<gr_repo::HostSelector, file::Host> = raw
+        let whole_hosts: std::collections::HashMap<gr_repo_url::HostSelector, file::Host> = raw
             .hosts
             .iter()
             .filter_map(|(name, raw)| {
-                let selector = name.parse::<gr_repo::HostSelector>().ok()?;
+                let selector = name.parse::<gr_repo_url::HostSelector>().ok()?;
                 selector.port.is_none().then(|| (selector, raw.clone()))
             })
             .collect();
@@ -521,12 +521,12 @@ impl Config {
     /// The SSH host keys pinned for the host at `address`, as [`HostSelector::lookup`] finds
     /// them.
     ///
-    /// [`HostSelector::lookup`]: gr_repo::HostSelector::lookup
+    /// [`HostSelector::lookup`]: gr_repo_url::HostSelector::lookup
     pub fn pinned_keys(
         &self,
-        address: &gr_repo::Address,
+        address: &gr_repo_url::Address,
     ) -> Option<&Slice1<ssh_key::public::KeyData>> {
-        gr_repo::HostSelector::lookup(&self.upstream_host_keys, address).map(Vec1::as_slice1)
+        gr_repo_url::HostSelector::lookup(&self.upstream_host_keys, address).map(Vec1::as_slice1)
     }
 
     /// What in the configuration is allowed but likely a mistake, as far as the configuration
@@ -561,17 +561,17 @@ impl Config {
 fn parse_host(
     name: &str,
     raw: file::Host,
-    whole_hosts: &std::collections::HashMap<gr_repo::HostSelector, file::Host>,
+    whole_hosts: &std::collections::HashMap<gr_repo_url::HostSelector, file::Host>,
 ) -> Result<
     (
-        gr_repo::HostSelector,
-        gr_repo::url_pattern::MatchOptions,
+        gr_repo_url::HostSelector,
+        gr_repo_url::pattern::MatchOptions,
         Vec<ssh_key::public::KeyData>,
     ),
     HostError,
 > {
-    let host: gr_repo::HostSelector = name.parse()?;
-    let whole_host = gr_repo::HostSelector {
+    let host: gr_repo_url::HostSelector = name.parse()?;
+    let whole_host = gr_repo_url::HostSelector {
         port: None,
         ..host.clone()
     };
@@ -583,18 +583,18 @@ fn parse_host(
     let git_suffix = raw
         .git_suffix
         .or_else(|| inherited.and_then(|whole| whole.git_suffix));
-    let options = gr_repo::url_pattern::MatchOptions {
+    let options = gr_repo_url::pattern::MatchOptions {
         case: match case.unwrap_or_default() {
-            file::Case::Sensitive => gr_repo::glob::Case::Sensitive,
-            file::Case::Insensitive => gr_repo::glob::Case::Insensitive,
+            file::Case::Sensitive => gr_repo_url::glob::Case::Sensitive,
+            file::Case::Insensitive => gr_repo_url::glob::Case::Insensitive,
         },
         leading_slash: match leading_slash.unwrap_or_default() {
-            file::LeadingSlash::Significant => gr_repo::url_pattern::LeadingSlash::Significant,
-            file::LeadingSlash::Ignored => gr_repo::url_pattern::LeadingSlash::Ignored,
+            file::LeadingSlash::Significant => gr_repo_url::pattern::LeadingSlash::Significant,
+            file::LeadingSlash::Ignored => gr_repo_url::pattern::LeadingSlash::Ignored,
         },
         git_suffix: match git_suffix.unwrap_or_default() {
-            file::GitSuffix::Significant => gr_repo::url_pattern::GitSuffix::Significant,
-            file::GitSuffix::Ignored => gr_repo::url_pattern::GitSuffix::Ignored,
+            file::GitSuffix::Significant => gr_repo_url::pattern::GitSuffix::Significant,
+            file::GitSuffix::Ignored => gr_repo_url::pattern::GitSuffix::Ignored,
         },
     };
     let keys = raw
@@ -622,11 +622,11 @@ fn parse_rewrite(raw: file::Rewrite) -> Result<gr_policy::Rewrite, RewriteError>
     match wildcard {
         Some(path) => {
             let url = raw.url.parse().map_err(|error| match error {
-                gr_repo::url_prefix::ParseError::NoWildcard => RewriteError::UrlNotWildcard,
-                gr_repo::url_prefix::ParseError::Address(error) => {
+                gr_repo_url::prefix::ParseError::NoWildcard => RewriteError::UrlNotWildcard,
+                gr_repo_url::prefix::ParseError::Address(error) => {
                     RewriteError::PrefixAddress(error)
                 }
-                gr_repo::url_prefix::ParseError::Path(error) => RewriteError::PrefixPath(error),
+                gr_repo_url::prefix::ParseError::Path(error) => RewriteError::PrefixPath(error),
             })?;
             Ok(gr_policy::Rewrite::Prefix { path, url })
         }
@@ -635,7 +635,7 @@ fn parse_rewrite(raw: file::Rewrite) -> Result<gr_policy::Rewrite, RewriteError>
                 return Err(RewriteError::PathNotWildcard);
             }
             let (path, _) =
-                gr_repo::url::Path::parse_with_git_suffix(path).map_err(RewriteError::Path)?;
+                gr_repo_url::url::Path::parse_with_git_suffix(path).map_err(RewriteError::Path)?;
             let url = raw.url.parse().map_err(RewriteError::Url)?;
             Ok(gr_policy::Rewrite::Exact { path, url })
         }

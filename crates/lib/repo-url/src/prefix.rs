@@ -5,7 +5,7 @@
 /// Written like a URL whose path is `*` or ends in `/*`: `git@github.com:*`,
 /// `ssh://git@git.example:2222/team/*`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UrlPrefix {
+pub struct Prefix {
     /// Where the repositories live.
     pub address: crate::Address,
 
@@ -29,7 +29,7 @@ pub enum ParseError {
     Path(#[from] crate::url::ParsePathError),
 }
 
-impl std::str::FromStr for UrlPrefix {
+impl std::str::FromStr for Prefix {
     type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -45,18 +45,14 @@ impl std::str::FromStr for UrlPrefix {
     }
 }
 
-impl UrlPrefix {
+impl Prefix {
     /// Whether `url` is under this prefix, with at least one more path segment, on a host that
     /// treats the leading `/` as `leading_slash` says.
-    pub fn contains(
-        &self,
-        url: &crate::Url,
-        leading_slash: crate::url_pattern::LeadingSlash,
-    ) -> bool {
+    pub fn contains(&self, url: &crate::Url, leading_slash: crate::pattern::LeadingSlash) -> bool {
         let (ours, theirs) = (&self.address, &url.address);
         let root_fits = match leading_slash {
-            crate::url_pattern::LeadingSlash::Significant => ours.root == theirs.root,
-            crate::url_pattern::LeadingSlash::Ignored => true,
+            crate::pattern::LeadingSlash::Significant => ours.root == theirs.root,
+            crate::pattern::LeadingSlash::Ignored => true,
         };
         if ours.user != theirs.user || ours.host != theirs.host || ours.port != theirs.port {
             return false;
@@ -83,7 +79,7 @@ impl UrlPrefix {
     }
 }
 
-impl std::fmt::Display for UrlPrefix {
+impl std::fmt::Display for Prefix {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.path {
             Some(path) => write!(f, "{}{path}/*", self.address),
@@ -95,7 +91,7 @@ impl std::fmt::Display for UrlPrefix {
 #[cfg(test)]
 mod tests {
     /// Parses `s`, which the test expects to be a valid prefix.
-    fn prefix(s: &str) -> crate::UrlPrefix {
+    fn prefix(s: &str) -> crate::Prefix {
         s.parse().unwrap()
     }
 
@@ -120,7 +116,7 @@ mod tests {
     #[test]
     fn contains() {
         let url = |s: &str| s.parse::<crate::Url>().unwrap();
-        let strict = crate::url_pattern::LeadingSlash::Significant;
+        let strict = crate::pattern::LeadingSlash::Significant;
         let team = prefix("git@h.example:team/*");
         assert!(team.contains(&url("git@h.example:team/x.git"), strict));
         assert!(team.contains(&url("git@h.example:team/a/b"), strict));
@@ -129,7 +125,7 @@ mod tests {
         assert!(!team.contains(&url("git@h.example:/team/x"), strict));
         assert!(team.contains(
             &url("git@h.example:/team/x"),
-            crate::url_pattern::LeadingSlash::Ignored
+            crate::pattern::LeadingSlash::Ignored
         ));
         assert!(!team.contains(&url("ssh://git@h.example:2222/~/team/x"), strict));
         assert!(prefix("git@h.example:*").contains(&url("git@h.example:x"), strict));
@@ -157,7 +153,7 @@ mod tests {
             "git@github.com:../*",
             "github.com:*",
         ] {
-            assert!(s.parse::<crate::UrlPrefix>().is_err(), "{s}");
+            assert!(s.parse::<crate::Prefix>().is_err(), "{s}");
         }
     }
 }

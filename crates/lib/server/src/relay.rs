@@ -74,7 +74,7 @@ struct Plan {
     service: AllowedService,
 
     /// The upstream repository.
-    repo: gr_repo::Url,
+    repo: gr_repo_url::Url,
 
     /// The credentials to log in to the upstream with, in order.
     credentials: std::sync::Arc<gr_config::credential::Chain>,

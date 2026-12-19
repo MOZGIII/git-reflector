@@ -35,7 +35,7 @@ pub enum LeftOutRewrite {
     /// rule catches back to this upstream.
     Shadowed {
         /// The rewrite's upstream.
-        url: gr_repo::UrlPrefix,
+        url: gr_repo_url::Prefix,
 
         /// The reflector URL the rule would send the upstream's repositories to.
         reflector: String,
@@ -45,7 +45,7 @@ pub enum LeftOutRewrite {
     /// which another rewrite sends elsewhere.
     CatchesOthers {
         /// The rewrite's upstream.
-        url: gr_repo::Url,
+        url: gr_repo_url::Url,
 
         /// The reflector URL of the repository, to use as the remote in place of a rule.
         remote: String,
@@ -109,7 +109,7 @@ pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> 
                     None => base.to_owned(),
                 };
                 // A repository under the prefix has to come back through this rewrite.
-                let probe: gr_repo::url::Path = "probe".parse().expect("a valid segment");
+                let probe: gr_repo_url::url::Path = "probe".parse().expect("a valid segment");
                 let request = match path {
                     Some(path) => format!("{path}/{probe}"),
                     None => probe.to_string(),
@@ -171,12 +171,12 @@ pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> 
 /// The ways a git remote can spell `address`, up to where the path starts, and with `https`
 /// also `https://host/` if the address is on SSH's default port.
 fn spellings(
-    address: &gr_repo::Address,
-    leading_slash: gr_repo::url_pattern::LeadingSlash,
+    address: &gr_repo_url::Address,
+    leading_slash: gr_repo_url::pattern::LeadingSlash,
     https: bool,
 ) -> Vec1<String> {
     let mut spellings = address.spellings(leading_slash);
-    if https && address.port == gr_repo::address::DEFAULT_PORT {
+    if https && address.port == gr_repo_url::address::DEFAULT_PORT {
         spellings.push(format!("https://{}/", address.host));
     }
     spellings
@@ -190,10 +190,10 @@ mod tests {
             identities: std::collections::HashMap::new(),
             hosts: [(
                 "github.com".parse().unwrap(),
-                gr_repo::url_pattern::MatchOptions {
-                    case: gr_repo::glob::Case::Insensitive,
-                    leading_slash: gr_repo::url_pattern::LeadingSlash::Ignored,
-                    git_suffix: gr_repo::url_pattern::GitSuffix::Ignored,
+                gr_repo_url::pattern::MatchOptions {
+                    case: gr_repo_url::glob::Case::Insensitive,
+                    leading_slash: gr_repo_url::pattern::LeadingSlash::Ignored,
+                    git_suffix: gr_repo_url::pattern::GitSuffix::Ignored,
                 },
             )]
             .into(),

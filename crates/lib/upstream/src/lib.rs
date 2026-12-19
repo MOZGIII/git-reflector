@@ -83,7 +83,7 @@ impl<'a> HostKeyTrust<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct Target<'a> {
     /// Where the repository lives.
-    pub address: &'a gr_repo::Address,
+    pub address: &'a gr_repo_url::Address,
 
     /// What tells the host's key is the right one.
     pub host_key_trust: HostKeyTrust<'a>,

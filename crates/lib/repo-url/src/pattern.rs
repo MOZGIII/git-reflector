@@ -9,7 +9,7 @@ use mitsein::prelude::*;
 /// segment's name: `org/x` matches only `org/x`, `org/*` matches `org/x.git` too, and `org/*.git`
 /// matches only names with the suffix.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UrlPattern {
+pub struct Pattern {
     /// The address the URL must have. Its root counts only if [`MatchOptions::leading_slash`]
     /// says so.
     pub address: crate::Address,
@@ -117,7 +117,7 @@ pub enum ParseError {
     Segment(String),
 }
 
-impl std::str::FromStr for UrlPattern {
+impl std::str::FromStr for Pattern {
     type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -161,7 +161,7 @@ impl std::str::FromStr for UrlPattern {
     }
 }
 
-impl UrlPattern {
+impl Pattern {
     /// Whether `url` matches this pattern on a host that treats paths as `options` say.
     pub fn matches(&self, url: &crate::Url, options: MatchOptions) -> bool {
         let (ours, theirs) = (&self.address, &url.address);
@@ -209,7 +209,7 @@ impl UrlPattern {
     }
 }
 
-impl std::fmt::Display for UrlPattern {
+impl std::fmt::Display for Pattern {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.address)?;
         match &self.path {
@@ -237,7 +237,7 @@ impl std::fmt::Display for UrlPattern {
 #[cfg(test)]
 mod tests {
     /// Parses `s`, which the test expects to be a valid pattern.
-    fn pattern(s: &str) -> crate::UrlPattern {
+    fn pattern(s: &str) -> crate::Pattern {
         s.parse().unwrap()
     }
 
@@ -247,8 +247,8 @@ mod tests {
     }
 
     /// Matches `url` against `pattern` with the default options.
-    fn strict(pattern: &crate::UrlPattern, url: &crate::Url) -> bool {
-        pattern.matches(url, crate::url_pattern::MatchOptions::default())
+    fn strict(pattern: &crate::Pattern, url: &crate::Url) -> bool {
+        pattern.matches(url, crate::pattern::MatchOptions::default())
     }
 
     #[test]
@@ -257,8 +257,8 @@ mod tests {
         assert!(strict(&p, &url("git@github.com:myorg/backend")));
         // By default `x.git` is a name of its own, which the wildcard takes like any other.
         assert!(strict(&p, &url("git@github.com:myorg/backend.git")));
-        let forge = crate::url_pattern::MatchOptions {
-            git_suffix: crate::url_pattern::GitSuffix::Ignored,
+        let forge = crate::pattern::MatchOptions {
+            git_suffix: crate::pattern::GitSuffix::Ignored,
             ..Default::default()
         };
         assert!(p.matches(&url("git@github.com:myorg/backend.git"), forge));
@@ -302,15 +302,15 @@ mod tests {
         let other_case = url("git@github.com:MyOrg/backend");
         let absolute = url("ssh://git@github.com/myorg/backend");
 
-        let any_case = crate::url_pattern::MatchOptions {
+        let any_case = crate::pattern::MatchOptions {
             case: crate::glob::Case::Insensitive,
             ..Default::default()
         };
         assert!(p.matches(&other_case, any_case));
         assert!(!p.matches(&absolute, any_case));
 
-        let any_root = crate::url_pattern::MatchOptions {
-            leading_slash: crate::url_pattern::LeadingSlash::Ignored,
+        let any_root = crate::pattern::MatchOptions {
+            leading_slash: crate::pattern::LeadingSlash::Ignored,
             ..Default::default()
         };
         assert!(p.matches(&absolute, any_root));
@@ -323,7 +323,7 @@ mod tests {
         let suffixed = pattern("ssh://up@h.example/srv/scratch.git");
         let bare = url("ssh://up@h.example/srv/scratch");
         let dot_git = url("ssh://up@h.example/srv/scratch.git");
-        let strict = crate::url_pattern::MatchOptions::default();
+        let strict = crate::pattern::MatchOptions::default();
         assert!(plain.matches(&bare, strict));
         assert!(
             !plain.matches(&dot_git, strict),
@@ -331,8 +331,8 @@ mod tests {
         );
         assert!(suffixed.matches(&dot_git, strict));
         assert!(!suffixed.matches(&bare, strict));
-        let forge = crate::url_pattern::MatchOptions {
-            git_suffix: crate::url_pattern::GitSuffix::Ignored,
+        let forge = crate::pattern::MatchOptions {
+            git_suffix: crate::pattern::GitSuffix::Ignored,
             ..Default::default()
         };
         assert!(plain.matches(&dot_git, forge));
@@ -393,7 +393,7 @@ mod tests {
             "git@github.com:a//b",
             "github.com:*",
         ] {
-            assert!(s.parse::<crate::UrlPattern>().is_err(), "{s}");
+            assert!(s.parse::<crate::Pattern>().is_err(), "{s}");
         }
     }
 }

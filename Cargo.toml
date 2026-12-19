@@ -9,7 +9,7 @@ gr-config = { path = "crates/lib/config" }
 gr-config-loader = { path = "crates/lib/config-loader" }
 gr-policy = { path = "crates/lib/policy" }
 gr-push = { path = "crates/lib/push" }
-gr-repo = { path = "crates/lib/repo" }
+gr-repo-url = { path = "crates/lib/repo-url" }
 gr-server = { path = "crates/lib/server" }
 gr-upstream = { path = "crates/lib/upstream" }
 
