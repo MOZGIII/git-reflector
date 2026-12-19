@@ -70,29 +70,40 @@ const ABORTED: &str = "the reflector is shutting down; the request was cut off";
 
 /// What an allowed request does.
 struct Plan {
-    /// The git service to run upstream.
-    service: crate::GitService,
+    /// The git service to run upstream, with what the policy holds it to.
+    service: AllowedService,
 
     /// The upstream repository.
     repo: gr_repo::Url,
 
     /// The credentials to log in to the upstream with, in order.
     credentials: std::sync::Arc<gr_config::CredentialChain>,
-
-    /// What the policy allows the request to do.
-    authorization: Authorization,
 }
 
-/// What the policy allows a request to do.
-enum Authorization {
-    /// Fetch: git-upload-pack or git-upload-archive.
-    Read,
+/// A git service the policy lets a request run, with what the policy holds it to.
+enum AllowedService {
+    /// `git-upload-pack`, which reads.
+    UploadPack,
 
-    /// Push, with the ref updates these rules allow.
-    Write {
+    /// `git-upload-archive`, which reads.
+    UploadArchive,
+
+    /// `git-receive-pack`, with the ref updates these rules allow.
+    ReceivePack {
         /// The rules every ref update of the push is checked against.
         push_rules: gr_policy::PushRules,
     },
+}
+
+impl AllowedService {
+    /// The service to run upstream.
+    fn service(&self) -> crate::GitService {
+        match self {
+            Self::UploadPack => crate::GitService::UploadPack,
+            Self::UploadArchive => crate::GitService::UploadArchive,
+            Self::ReceivePack { .. } => crate::GitService::ReceivePack,
+        }
+    }
 }
 
 /// Decides `request`, relays it if allowed, and records it in the audit log.
@@ -174,19 +185,20 @@ fn decide(
     entry.service = Some(command.service.to_string());
     let repo = config.policy.resolve(command.path.as_str())?;
     entry.url = Some(repo.exact_spelling());
-    let (index, credential, authorization) = if command.service.writes() {
-        let grant = config.policy.authorize_write(identity, &repo)?;
-        let authorization = Authorization::Write {
-            push_rules: grant.push.clone(),
-        };
-        (grant.index, &grant.rule.upstream_credential, authorization)
-    } else {
+    let read = |service| {
         let grant = config.policy.authorize_read(identity, &repo)?;
-        (
-            grant.index,
-            &grant.rule.upstream_credential,
-            Authorization::Read,
-        )
+        Ok::<_, RefusalError>((grant.index, &grant.rule.upstream_credential, service))
+    };
+    let (index, credential, service) = match command.service {
+        crate::GitService::UploadPack => read(AllowedService::UploadPack)?,
+        crate::GitService::UploadArchive => read(AllowedService::UploadArchive)?,
+        crate::GitService::ReceivePack => {
+            let grant = config.policy.authorize_write(identity, &repo)?;
+            let service = AllowedService::ReceivePack {
+                push_rules: grant.push.clone(),
+            };
+            (grant.index, &grant.rule.upstream_credential, service)
+        }
     };
     entry.rule = Some(gr_audit::AppliedRule {
         repository_rule: index,
@@ -194,10 +206,9 @@ fn decide(
         upstream_credential_index: None,
     });
     Ok(Plan {
-        service: command.service,
+        service,
         repo,
         credentials: std::sync::Arc::clone(credential),
-        authorization,
     })
 }
 
@@ -248,7 +259,7 @@ async fn relay<L: gr_audit::Log>(
             return;
         }
     };
-    let command = format!("{} '{}'", plan.service, plan.repo.upstream_path());
+    let command = format!("{} '{}'", plan.service.service(), plan.repo.upstream_path());
     let executing = tokio::time::timeout(
         setup.config.limits.upstream_timeout.get(),
         upstream.exec(
@@ -326,8 +337,8 @@ async fn relay<L: gr_audit::Log>(
         while let Some(msg) = client_rx.wait().await {
             match msg {
                 russh::ChannelMsg::Data { data } => {
-                    let out = match &plan.authorization {
-                        Authorization::Write { push_rules: rules } => {
+                    let out = match &plan.service {
+                        AllowedService::ReceivePack { push_rules: rules } => {
                             let out = inspector.feed(&data, rules);
                             // Only what this piece added: copying the whole list each time
                             // would cost a long list its length squared.
@@ -338,7 +349,7 @@ async fn relay<L: gr_audit::Log>(
                             }
                             out?
                         }
-                        Authorization::Read => data.to_vec(),
+                        AllowedService::UploadPack | AllowedService::UploadArchive => data.to_vec(),
                     };
                     if !out.is_empty() && up_tx.data_bytes(out).await.is_err() {
                         return Ok(ClientEnd::UpstreamGone);

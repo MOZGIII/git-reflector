@@ -18,13 +18,6 @@ pub enum GitService {
     ReceivePack,
 }
 
-impl GitService {
-    /// Whether the service changes the repository.
-    pub fn writes(self) -> bool {
-        self == Self::ReceivePack
-    }
-}
-
 /// A command a client asked to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Command {
@@ -145,7 +138,6 @@ mod tests {
         );
         let push = parse("git receive-pack 'x/y'").unwrap();
         assert_eq!(push.service, super::GitService::ReceivePack);
-        assert!(push.service.writes());
         assert_eq!(parse("git-upload-pack x/y").unwrap().path.as_str(), "x/y");
         assert_eq!(
             parse("git-upload-archive '/a'").unwrap().service,
