@@ -3,13 +3,13 @@
 use mitsein::prelude::*;
 
 /// A connection to the SSH agent.
-pub type AgentClient = russh::keys::agent::client::AgentClient<
+pub type Client = russh::keys::agent::client::AgentClient<
     Box<dyn russh::keys::agent::client::AgentStream + Send + Unpin + 'static>,
 >;
 
 /// Why the SSH agent couldn't be reached.
 #[derive(Debug, thiserror::Error)]
-pub enum AgentConnectError {
+pub enum ConnectError {
     /// No agent is configured, and `SSH_AUTH_SOCK` isn't set.
     #[error("no SSH agent: SSH_AUTH_SOCK is not set and `agent` is not configured")]
     NoAgent,
@@ -36,37 +36,35 @@ pub enum AgentConnectError {
 /// The SSH agent didn't list its keys.
 #[derive(Debug, thiserror::Error)]
 #[error("listing the SSH agent's keys: {0}")]
-pub struct AgentListError(pub Box<russh::keys::Error>);
+pub struct ListError(pub Box<russh::keys::Error>);
 
 /// Why the SSH agent's keys couldn't be listed.
 #[derive(Debug, thiserror::Error)]
-pub enum AgentKeysError {
+pub enum KeysError {
     /// The agent couldn't be reached.
     #[error(transparent)]
-    Connect(#[from] AgentConnectError),
+    Connect(#[from] ConnectError),
 
     /// The agent didn't list its keys.
     #[error(transparent)]
-    List(#[from] AgentListError),
+    List(#[from] ListError),
 }
 
 /// Connects to the agent at `location`, or to the platform's default agent.
-pub async fn connect(
-    location: Option<&gr_config::AgentLocation>,
-) -> Result<AgentClient, AgentConnectError> {
+pub async fn connect(location: Option<&gr_config::AgentLocation>) -> Result<Client, ConnectError> {
     #[cfg(unix)]
     {
         let path = match location {
             Some(gr_config::AgentLocation::Path(path)) => path.clone(),
             Some(gr_config::AgentLocation::Pageant) => {
-                return Err(AgentConnectError::Unsupported("Pageant"));
+                return Err(ConnectError::Unsupported("Pageant"));
             }
             None => envfury::maybe::<std::path::PathBuf>("SSH_AUTH_SOCK")?
-                .ok_or(AgentConnectError::NoAgent)?,
+                .ok_or(ConnectError::NoAgent)?,
         };
         let client = russh::keys::agent::client::AgentClient::connect_uds(&path)
             .await
-            .map_err(|error| AgentConnectError::Connect {
+            .map_err(|error| ConnectError::Connect {
                 location: path.display().to_string(),
                 error: Box::new(error),
             })?;
@@ -80,7 +78,7 @@ pub async fn connect(
             Some(gr_config::AgentLocation::Pageant) => {
                 let client = russh::keys::agent::client::AgentClient::connect_pageant()
                     .await
-                    .map_err(|error| AgentConnectError::Connect {
+                    .map_err(|error| ConnectError::Connect {
                         location: "Pageant".to_owned(),
                         error: Box::new(error),
                     })?;
@@ -92,7 +90,7 @@ pub async fn connect(
         };
         let client = russh::keys::agent::client::AgentClient::connect_named_pipe(&path)
             .await
-            .map_err(|error| AgentConnectError::Connect {
+            .map_err(|error| ConnectError::Connect {
                 location: path.display().to_string(),
                 error: Box::new(error),
             })?;
@@ -101,15 +99,15 @@ pub async fn connect(
     #[cfg(not(any(unix, windows)))]
     {
         let _ = location;
-        Err(AgentConnectError::Unsupported("an SSH agent"))
+        Err(ConnectError::Unsupported("an SSH agent"))
     }
 }
 
 /// The agent's keys that `selector` picks, in the agent's order, or `None` if it picks none.
 pub async fn keys(
-    agent: &mut AgentClient,
+    agent: &mut Client,
     selector: &gr_config::credential::AgentKeySelector,
-) -> Result<Option<Vec1<ssh_key::PublicKey>>, AgentListError> {
+) -> Result<Option<Vec1<ssh_key::PublicKey>>, ListError> {
     let keys: Vec<_> = list(agent)
         .await?
         .into_iter()
@@ -125,13 +123,11 @@ pub async fn keys(
 }
 
 /// The agent's plain public keys and their comments. Certificates are left out.
-async fn list(
-    agent: &mut AgentClient,
-) -> Result<Vec<(ssh_key::PublicKey, String)>, AgentListError> {
+async fn list(agent: &mut Client) -> Result<Vec<(ssh_key::PublicKey, String)>, ListError> {
     Ok(agent
         .request_identities()
         .await
-        .map_err(|error| AgentListError(Box::new(error)))?
+        .map_err(|error| ListError(Box::new(error)))?
         .into_iter()
         .filter_map(|identity| match identity {
             russh::keys::agent::AgentIdentity::PublicKey { key, comment } => Some((key, comment)),
@@ -142,8 +138,8 @@ async fn list(
 
 /// The public keys in the agent at `location`, or in the platform's default agent, with their
 /// comments.
-pub async fn agent_keys(
+pub async fn keys_at(
     location: Option<&gr_config::AgentLocation>,
-) -> Result<Vec<(ssh_key::PublicKey, String)>, AgentKeysError> {
+) -> Result<Vec<(ssh_key::PublicKey, String)>, KeysError> {
     Ok(list(&mut connect(location).await?).await?)
 }

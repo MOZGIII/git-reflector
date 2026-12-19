@@ -1,16 +1,12 @@
 //! Connections to upstream git hosts, logged in with credentials only the reflector's host holds.
 
-mod agent;
-mod host_key;
-mod known_hosts;
+pub mod agent;
+pub mod host_key;
+pub mod known_hosts;
 
 use mitsein::prelude::*;
 
-pub use self::agent::{AgentClient, AgentConnectError, AgentKeysError, AgentListError, agent_keys};
-pub use self::host_key::HostKeyError;
-pub use self::known_hosts::{KeyStanding, KnownHosts, SkippedLine};
-
-use self::host_key::HostKeyChecker;
+pub use self::known_hosts::KnownHosts;
 
 /// How long an upstream connection may stay idle before it is dropped.
 const INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
@@ -106,7 +102,7 @@ pub struct Target<'a> {
 /// A logged-in connection to an upstream host.
 pub struct Connection {
     /// The SSH session with the host, logged in.
-    handle: russh::client::Handle<HostKeyChecker>,
+    handle: russh::client::Handle<host_key::Checker>,
 
     /// The index, in the chain [`connect`] got, of the credential that logged in.
     pub credential_index: usize,
@@ -131,7 +127,7 @@ pub enum ConnectError {
 
     /// The host presented a key the reflector doesn't trust.
     #[error(transparent)]
-    HostKey(#[from] HostKeyError),
+    HostKey(#[from] host_key::Error),
 
     /// Every credential failed to log in, each for its reason, in the order they were tried.
     #[error("{}", describe_failures(.0))]
@@ -198,11 +194,11 @@ pub enum LoginError {
 
     /// The SSH agent couldn't be reached.
     #[error(transparent)]
-    AgentConnect(#[from] AgentConnectError),
+    AgentConnect(#[from] agent::ConnectError),
 
     /// The SSH agent didn't list its keys.
     #[error(transparent)]
-    AgentList(#[from] AgentListError),
+    AgentList(#[from] agent::ListError),
 
     /// No key in the agent fits the credential.
     #[error("no matching key in the SSH agent")]
@@ -253,7 +249,7 @@ pub async fn connect(
         preferred: preferred_algorithms(target.key_exchange),
         ..Default::default()
     });
-    let (check, rejection) = HostKeyChecker::new(&target);
+    let (check, rejection) = host_key::Checker::new(&target);
     let connecting = russh::client::connect(config, (host, port), check);
     let handle = match tokio::time::timeout(target.timeout.get(), connecting).await {
         Err(_) => return Err(ConnectError::Timeout(target_name)),
@@ -279,7 +275,7 @@ pub async fn connect(
 /// Logs in on `handle` with the first of `credentials` that works, or returns why each one
 /// tried didn't.
 async fn log_in_with_first(
-    mut handle: russh::client::Handle<HostKeyChecker>,
+    mut handle: russh::client::Handle<host_key::Checker>,
     target: Target<'_>,
     credentials: &Slice1<gr_config::Credential>,
     key_files: &KeyFiles,
@@ -314,7 +310,7 @@ async fn log_in_with_first(
 
 /// Logs in to the host `target` names with `credential`.
 async fn log_in_with(
-    handle: &mut russh::client::Handle<HostKeyChecker>,
+    handle: &mut russh::client::Handle<host_key::Checker>,
     target: Target<'_>,
     credential: &gr_config::Credential,
     key_files: &KeyFiles,

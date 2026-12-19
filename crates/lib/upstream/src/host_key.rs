@@ -4,7 +4,7 @@ use mitsein::prelude::*;
 
 /// Why an upstream host key isn't trusted.
 #[derive(Debug, thiserror::Error)]
-pub enum HostKeyError {
+pub enum Error {
     /// The host presented a certificate.
     #[error("{0} presented a host certificate; only plain host keys are supported")]
     Certificate(String),
@@ -58,16 +58,16 @@ pub enum HostKeyError {
 
 /// Why a host key was turned down, if one was; shareable between tasks.
 #[derive(Debug, Default)]
-pub struct RejectionSlot(std::sync::Mutex<Option<HostKeyError>>);
+pub(crate) struct RejectionSlot(std::sync::Mutex<Option<Error>>);
 
 impl RejectionSlot {
     /// Takes the reason out, if a host key was turned down.
-    pub fn take(&self) -> Option<HostKeyError> {
+    pub(crate) fn take(&self) -> Option<Error> {
         self.0.lock().ok()?.take()
     }
 
     /// Records why a host key was turned down.
-    fn set(&self, error: HostKeyError) {
+    fn set(&self, error: Error) {
         if let Ok(mut slot) = self.0.lock() {
             *slot = Some(error);
         }
@@ -75,7 +75,7 @@ impl RejectionSlot {
 }
 
 /// The russh client handler: checks the host key, and records why it turned one down.
-pub struct HostKeyChecker {
+pub(crate) struct Checker {
     /// The host to check against `known_hosts`, without IPv6 brackets.
     host: String,
 
@@ -101,9 +101,9 @@ enum Trust {
     NoKeys,
 }
 
-impl HostKeyChecker {
+impl Checker {
     /// A check for `target`'s host, and the slot it records rejections in.
-    pub fn new(target: &crate::Target<'_>) -> (Self, std::sync::Arc<RejectionSlot>) {
+    pub(crate) fn new(target: &crate::Target<'_>) -> (Self, std::sync::Arc<RejectionSlot>) {
         let rejection = std::sync::Arc::<RejectionSlot>::default();
         let check = Self {
             host: target.address.host.connect_name().to_owned(),
@@ -121,11 +121,11 @@ impl HostKeyChecker {
     }
 
     /// Whether `presented` is the host's key, or why not.
-    fn check(&self, presented: &russh::keys::PublicKeyOrCertificate) -> Result<(), HostKeyError> {
+    fn check(&self, presented: &russh::keys::PublicKeyOrCertificate) -> Result<(), Error> {
         let key = match presented {
             russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => key,
             russh::keys::PublicKeyOrCertificate::Certificate(_) => {
-                return Err(HostKeyError::Certificate(self.host.clone()));
+                return Err(Error::Certificate(self.host.clone()));
             }
         };
         let target = format!("{}:{}", self.host, self.port);
@@ -135,7 +135,7 @@ impl HostKeyChecker {
                 return if pinned.contains(key.key_data()) {
                     Ok(())
                 } else {
-                    Err(HostKeyError::NotPinned {
+                    Err(Error::NotPinned {
                         target,
                         fingerprint,
                     })
@@ -143,23 +143,23 @@ impl HostKeyChecker {
             }
             Trust::KnownHosts(known_hosts) => known_hosts,
             Trust::NoKeys => {
-                return Err(HostKeyError::Unknown {
+                return Err(Error::Unknown {
                     target,
                     fingerprint,
                 });
             }
         };
         match known_hosts.standing(&self.host, self.port, key) {
-            crate::KeyStanding::Known => Ok(()),
-            crate::KeyStanding::Unknown => Err(HostKeyError::Unknown {
+            crate::known_hosts::KeyStanding::Known => Ok(()),
+            crate::known_hosts::KeyStanding::Unknown => Err(Error::Unknown {
                 target,
                 fingerprint,
             }),
-            crate::KeyStanding::Changed => Err(HostKeyError::Changed {
+            crate::known_hosts::KeyStanding::Changed => Err(Error::Changed {
                 target,
                 fingerprint,
             }),
-            crate::KeyStanding::Revoked => Err(HostKeyError::Revoked {
+            crate::known_hosts::KeyStanding::Revoked => Err(Error::Revoked {
                 target,
                 fingerprint,
             }),
@@ -167,7 +167,7 @@ impl HostKeyChecker {
     }
 }
 
-impl russh::client::Handler for HostKeyChecker {
+impl russh::client::Handler for Checker {
     type Error = russh::Error;
 
     async fn check_server_key(
@@ -207,7 +207,7 @@ mod tests {
         pinned: &[&str],
         known_hosts: Option<&str>,
         presented: &str,
-    ) -> Result<(), super::HostKeyError> {
+    ) -> Result<(), super::Error> {
         let url: gr_repo::Url = url.parse().unwrap();
         let pinned: Vec<_> = pinned.iter().map(|k| key(k).key_data().clone()).collect();
         let known_hosts =
@@ -222,7 +222,7 @@ mod tests {
             key_exchange: gr_config::KeyExchangePolicy::default(),
             timeout: gr_config::Limits::DEFAULT.upstream_timeout,
         };
-        let (check, _) = super::HostKeyChecker::new(&target);
+        let (check, _) = super::Checker::new(&target);
         check.check(&russh::keys::PublicKeyOrCertificate::PublicKey {
             key: key(presented),
             hash_alg: None,
@@ -234,7 +234,7 @@ mod tests {
         assert!(check("git@github.com:a/b", &[KEY], None, KEY).is_ok());
         assert!(matches!(
             check("git@github.com:a/b", &[KEY], None, OTHER),
-            Err(super::HostKeyError::NotPinned { .. })
+            Err(super::Error::NotPinned { .. })
         ));
         // A host with pinned keys ignores known_hosts, even one that lists the presented key.
         let file = format!("github.com {OTHER}\n");
@@ -245,7 +245,7 @@ mod tests {
     fn known_hosts_for_the_rest() {
         assert!(matches!(
             check("git@git.example:a", &[], None, KEY),
-            Err(super::HostKeyError::Unknown { .. })
+            Err(super::Error::Unknown { .. })
         ));
         let file = format!("git.example {KEY}\n[git.example]:2222 {OTHER}\n");
         assert!(check("git@git.example:a", &[], Some(&file), KEY).is_ok());
@@ -254,7 +254,7 @@ mod tests {
         // Another key for a listed host is a changed key, not an unknown one.
         assert!(matches!(
             check("git@git.example:a", &[], Some(&file), OTHER),
-            Err(super::HostKeyError::Changed { .. })
+            Err(super::Error::Changed { .. })
         ));
     }
 }

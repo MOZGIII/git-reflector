@@ -52,7 +52,7 @@ pub enum Warning {
         path: std::path::PathBuf,
 
         /// The line.
-        skipped: gr_upstream::SkippedLine,
+        skipped: gr_upstream::known_hosts::SkippedLine,
     },
 }
 
@@ -195,7 +195,7 @@ mod tests {
                 std::num::NonZeroU16::new(22).unwrap(),
                 key.public_key()
             ),
-            gr_upstream::KeyStanding::Known
+            gr_upstream::known_hosts::KeyStanding::Known
         );
         // Past the configuration's own warnings, that `a` and `b` are used by no rule.
         let warnings: Vec<String> = warnings

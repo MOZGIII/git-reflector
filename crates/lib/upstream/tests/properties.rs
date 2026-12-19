@@ -38,7 +38,7 @@ proptest::proptest! {
         proptest::prop_assume!(skipped.is_empty());
         let key = ssh_key::PublicKey::from_openssh(KEY).unwrap();
         let standing = known_hosts.standing(&host, std::num::NonZeroU16::new(22).unwrap(), &key);
-        proptest::prop_assert_eq!(standing == gr_upstream::KeyStanding::Known, expected);
+        proptest::prop_assert_eq!(standing == gr_upstream::known_hosts::KeyStanding::Known, expected);
     }
 
     #[test]
