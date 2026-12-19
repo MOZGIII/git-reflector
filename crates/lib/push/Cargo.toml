@@ -11,6 +11,8 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 indoc = { workspace = true }
+proptest = { workspace = true }
+sha1 = { workspace = true }
 
 [lints]
 workspace = true
