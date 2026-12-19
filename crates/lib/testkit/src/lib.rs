@@ -5,21 +5,21 @@
 //! A test sets up a [`Scenario`]: an upstream, a reflector in front of it, and a client key the
 //! reflector knows, then drives it with a [`Client`].
 
+pub mod client;
 #[cfg(unix)]
-mod agent;
-mod audit;
-mod client;
+mod fake_agent;
+pub mod fake_upstream;
 pub mod keys;
+mod memory_audit_log;
 pub mod pkt;
-mod reflector;
-mod upstream;
+pub mod reflector;
 
+pub use self::client::Client;
 #[cfg(unix)]
-pub use self::agent::FakeAgent;
-pub use self::audit::MemoryAuditLog;
-pub use self::client::{Client, CommandOutput, collect_output};
-pub use self::reflector::{CONFIG_DIR, Reflector, key_files};
-pub use self::upstream::{ExecReply, FakeUpstream, LoginReply, RunningCommand};
+pub use self::fake_agent::FakeAgent;
+pub use self::fake_upstream::FakeUpstream;
+pub use self::memory_audit_log::MemoryAuditLog;
+pub use self::reflector::Reflector;
 
 /// How long a test waits for something it expects before it fails.
 pub const WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -44,9 +44,14 @@ impl Scenario {
     /// Starts an upstream that logs in as `login` says, answers each command as `reply` says
     /// and then runs `script`, and a reflector with the standard configuration and `rules`
     /// added to it.
-    pub async fn start<F, S>(login: LoginReply, reply: ExecReply, rules: &str, script: S) -> Self
+    pub async fn start<F, S>(
+        login: fake_upstream::LoginReply,
+        reply: fake_upstream::ExecReply,
+        rules: &str,
+        script: S,
+    ) -> Self
     where
-        S: Fn(RunningCommand) -> F + Send + Sync + 'static,
+        S: Fn(fake_upstream::RunningCommand) -> F + Send + Sync + 'static,
         F: Future<Output = ()> + Send + 'static,
     {
         let upstream_key = keys::generate();
