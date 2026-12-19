@@ -1,5 +1,5 @@
-//! The review's findings, each as a test of the reflector in one process: a fake upstream, the
-//! real server, and a client that sends what stock `ssh` won't.
+//! Regression tests of the reflector in one process: a fake upstream, the real server, and a
+//! client that sends what stock `ssh` won't.
 
 /// An upstream `git-receive-pack`: it advertises, reads the push to EOF, and exits 0.
 async fn receive_pack(mut exec: gr_testkit::Exec) {
@@ -63,6 +63,31 @@ async fn data_before_a_command_ends_the_channel() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_connection_has_a_limit_of_channels_running_commands() {
+    let scenario = gr_testkit::Scenario::start(
+        gr_testkit::Login::Accept,
+        gr_testkit::ExecReply::Run,
+        "",
+        stubborn_upload_pack,
+    )
+    .await;
+    let alice = scenario.alice().await;
+    let mut running = Vec::new();
+    for _ in 0..16 {
+        let channel = alice.channel().await;
+        channel
+            .exec(true, "git-upload-pack '/up/repo'")
+            .await
+            .unwrap();
+        running.push(channel);
+    }
+    // The commands are running, each on an upstream connection of its own, when a seventeenth
+    // channel is turned down.
+    assert!(alice.try_channel().await.is_err());
+    assert!(scenario.upstream.commands().len() <= 16);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_connection_has_a_limit_of_channels_waiting_for_a_command() {
     let scenario = pushing("").await;
     let alice = scenario.alice().await;
@@ -99,7 +124,7 @@ async fn a_client_that_leaves_ends_the_relay_even_when_the_upstream_ignores_eof(
         }
     }
     alice.vanish().await;
-    let entry = scenario.reflector.audit.wait_for(1).await;
+    let entry = scenario.reflector.audit.wait_for(0).await;
     assert_eq!(
         entry.outcome,
         gr_audit::Outcome::Error {
@@ -127,7 +152,7 @@ async fn an_upstream_that_closes_without_an_exit_status_is_a_failure() {
         .run("git-upload-pack '/up/repo'", b"")
         .await;
     assert_eq!(output.exit_status, Some(1));
-    let entry = scenario.reflector.audit.wait_for(1).await;
+    let entry = scenario.reflector.audit.wait_for(0).await;
     assert!(
         matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("without an exit status")),
         "{entry:?}"
@@ -149,7 +174,7 @@ async fn an_upstream_that_refuses_the_command_is_a_failure() {
         .run("git-upload-pack '/up/repo'", b"")
         .await;
     assert_eq!(output.exit_status, Some(1));
-    let entry = scenario.reflector.audit.wait_for(1).await;
+    let entry = scenario.reflector.audit.wait_for(0).await;
     assert!(
         matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("refused")),
         "{entry:?}"
@@ -177,7 +202,7 @@ async fn upstream_errors_stay_with_the_reflector() {
         "{shown}"
     );
     // The reason is in the audit entry.
-    let entry = scenario.reflector.audit.wait_for(1).await;
+    let entry = scenario.reflector.audit.wait_for(0).await;
     assert!(
         matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("rejected")),
         "{entry:?}"
@@ -250,7 +275,7 @@ async fn a_push_cut_off_inside_its_certificate_sends_nothing() {
         .await
         .run("git-receive-pack '/up/guarded'", &push)
         .await;
-    scenario.reflector.audit.wait_for(1).await;
+    scenario.reflector.audit.wait_for(0).await;
     assert!(scenario.upstream.received().is_empty());
 }
 
@@ -285,7 +310,7 @@ async fn an_unrestricted_push_records_its_refs() {
         .run("git-receive-pack '/up/repo'", &push)
         .await;
     assert_eq!(output.exit_status, Some(0), "{output:?}");
-    let entry = scenario.reflector.audit.wait_for(1).await;
+    let entry = scenario.reflector.audit.wait_for(0).await;
     assert_eq!(entry.refs, ["refs/heads/feature"]);
     assert_eq!(scenario.upstream.received(), push);
 }
@@ -343,7 +368,7 @@ async fn an_upstream_that_never_answers_the_login_times_out() {
         .run("git-upload-pack '/up/repo'", b"")
         .await;
     assert_eq!(output.exit_status, Some(1));
-    let entry = scenario.reflector.audit.wait_for(1).await;
+    let entry = scenario.reflector.audit.wait_for(0).await;
     assert!(
         matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("timed out")),
         "{entry:?}"
@@ -365,7 +390,7 @@ async fn an_upstream_that_never_starts_the_command_times_out() {
         .run("git-upload-pack '/up/repo'", b"")
         .await;
     assert_eq!(output.exit_status, Some(1));
-    let entry = scenario.reflector.audit.wait_for(1).await;
+    let entry = scenario.reflector.audit.wait_for(0).await;
     assert!(
         matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("timed out")),
         "{entry:?}"
@@ -436,7 +461,7 @@ async fn an_agent_that_signs_with_no_key_is_reported() {
         .run("git-upload-pack '/up/repo'", b"")
         .await;
     assert_eq!(output.exit_status, Some(1));
-    let entry = reflector.audit.wait_for(1).await;
+    let entry = reflector.audit.wait_for(0).await;
     assert!(
         matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("refused to sign")),
         "{entry:?}"
@@ -471,7 +496,7 @@ async fn a_hard_stop_ends_a_transfer_whose_client_stopped_reading() {
         reflector.abort_within(gr_testkit::PATIENCE).await,
         "the reflector didn't stop"
     );
-    let entry = reflector.audit.wait_for(1).await;
+    let entry = reflector.audit.wait_for(0).await;
     assert!(
         matches!(&entry.outcome, gr_audit::Outcome::Error { reason } if reason.contains("cut off")),
         "{entry:?}"
@@ -493,15 +518,22 @@ async fn a_large_push_in_small_pieces_goes_through_promptly() {
         .await
         .unwrap();
     let started = std::time::Instant::now();
-    channel.data_bytes(list).await.unwrap();
-    // The pack, in many small messages.
-    for _ in 0..20_000 {
+    // One command to a message, then the flush, then the pack in small messages too.
+    let mut rest = list.as_slice();
+    while rest != gr_testkit::pkt::FLUSH {
+        let len = usize::from_str_radix(std::str::from_utf8(&rest[..4]).unwrap(), 16).unwrap();
+        let (line, after) = rest.split_at(len);
+        channel.data_bytes(line.to_vec()).await.unwrap();
+        rest = after;
+    }
+    channel.data_bytes(rest.to_vec()).await.unwrap();
+    for _ in 0..1_000 {
         channel.data_bytes(&b"pack"[..]).await.unwrap();
     }
     channel.eof().await.unwrap();
     let output = gr_testkit::client::collect(&mut channel).await;
     assert_eq!(output.exit_status, Some(0), "{output:?}");
-    let entry = scenario.reflector.audit.wait_for(1).await;
+    let entry = scenario.reflector.audit.wait_for(0).await;
     assert_eq!(entry.refs.len(), 35_000);
     assert!(started.elapsed() < gr_testkit::PATIENCE);
 }

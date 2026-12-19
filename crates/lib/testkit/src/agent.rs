@@ -30,7 +30,7 @@ struct Signer {
 impl russh::keys::agent::server::Agent for Signer {
     fn confirm(
         self,
-        key: std::sync::Arc<russh::keys::PrivateKey>,
+        key: std::sync::Arc<ssh_key::PrivateKey>,
     ) -> Box<dyn Future<Output = (Self, bool)> + Unpin + Send> {
         let signs = !self.refused.contains(key.public_key().key_data());
         Box::new(Box::pin(async move { (self, signs) }))

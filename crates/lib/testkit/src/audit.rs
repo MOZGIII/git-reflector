@@ -29,27 +29,27 @@ impl MemoryAudit {
             .clone()
     }
 
-    /// The `count`th entry, counted from one, waiting for it up to [`crate::PATIENCE`].
+    /// The entry at `index`, counted from zero, waiting for it up to [`crate::PATIENCE`].
     ///
     /// # Panics
     ///
     /// If it doesn't come in time.
-    pub async fn wait_for(&self, count: usize) -> gr_audit::Entry {
-        self.wait_for_within(count, crate::PATIENCE)
+    pub async fn wait_for(&self, index: usize) -> gr_audit::Entry {
+        self.wait_for_within(index, crate::PATIENCE)
             .await
-            .unwrap_or_else(|| panic!("no audit entry {count} in time: {:?}", self.entries()))
+            .unwrap_or_else(|| panic!("no audit entry {index} in time: {:?}", self.entries()))
     }
 
-    /// The `count`th entry, counted from one, if it comes within `wait`.
+    /// The entry at `index`, counted from zero, if it comes within `wait`.
     pub async fn wait_for_within(
         &self,
-        count: usize,
+        index: usize,
         wait: std::time::Duration,
     ) -> Option<gr_audit::Entry> {
         let deadline = tokio::time::Instant::now() + wait;
         loop {
             let added = self.added.notified();
-            if let Some(entry) = self.entries().get(count - 1) {
+            if let Some(entry) = self.entries().get(index) {
                 return Some(entry.clone());
             }
             tokio::time::timeout_at(deadline, added).await.ok()?;

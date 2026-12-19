@@ -76,7 +76,7 @@ impl ShutdownTokens {
 /// applies to the connections after it.
 pub async fn run<L: gr_audit::Log>(
     setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
-    host_keys: Vec1<russh::keys::PrivateKey>,
+    host_keys: Vec1<ssh_key::PrivateKey>,
     listen: std::net::SocketAddr,
     limits: gr_config::Limits,
     audit: L,
@@ -87,12 +87,11 @@ pub async fn run<L: gr_audit::Log>(
     serve_on(listener, setup, host_keys, limits, audit, shutdown).await
 }
 
-/// As [`run`], on a listener the caller has bound already, as a test does on a port the system
-/// picks.
+/// As [`run`], on a listener bound already.
 pub async fn serve_on<L: gr_audit::Log>(
     listener: tokio::net::TcpListener,
     setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
-    host_keys: Vec1<russh::keys::PrivateKey>,
+    host_keys: Vec1<ssh_key::PrivateKey>,
     limits: gr_config::Limits,
     audit: L,
     shutdown: ShutdownTokens,
@@ -129,9 +128,7 @@ pub async fn serve_on<L: gr_audit::Log>(
             setup: current,
             setup_updates: setup.clone(),
             peer,
-            waiting_channels: std::sync::Arc::new(tokio::sync::Semaphore::new(
-                channel::MAX_WAITING,
-            )),
+            open_channels: std::sync::Arc::new(tokio::sync::Semaphore::new(channel::MAX_OPEN)),
             started: std::collections::HashSet::new(),
             shutdown: shutdown.clone(),
             relays: relays.clone(),
@@ -174,7 +171,7 @@ struct SessionConfigs {
 
 impl SessionConfigs {
     /// The configurations for a server with `host_keys`.
-    fn new(host_keys: &Slice1<russh::keys::PrivateKey>) -> Self {
+    fn new(host_keys: &Slice1<ssh_key::PrivateKey>) -> Self {
         let config = |key_exchange| {
             std::sync::Arc::new(russh::server::Config {
                 methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]),
@@ -298,8 +295,8 @@ struct Connection<L> {
     /// The client's address.
     peer: std::net::SocketAddr,
 
-    /// Places for the connection's channels without a command.
-    waiting_channels: std::sync::Arc<tokio::sync::Semaphore>,
+    /// Places for the connection's open channels.
+    open_channels: std::sync::Arc<tokio::sync::Semaphore>,
 
     /// The open channels that have been given a command.
     started: std::collections::HashSet<russh::ChannelId>,
@@ -331,7 +328,7 @@ enum LoginState {
         identity: gr_policy::IdentityName,
 
         /// The key it logged in with.
-        key: russh::keys::ssh_key::public::KeyData,
+        key: ssh_key::public::KeyData,
 
         /// Its place in the identity's count of connections, held for as long as the connection
         /// lasts: dropping it gives the place back.
@@ -341,7 +338,7 @@ enum LoginState {
 
 impl<L> Connection<L> {
     /// The identity `key` belongs to under this connection's configuration.
-    fn identify(&self, key: &russh::keys::PublicKey) -> Option<gr_policy::IdentityName> {
+    fn identify(&self, key: &ssh_key::PublicKey) -> Option<gr_policy::IdentityName> {
         self.setup.config.policy.identify(key.key_data()).cloned()
     }
 }
@@ -406,7 +403,7 @@ impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
                 Ok(russh::server::Auth::Accept)
             }
             None => {
-                let fingerprint = key.public_key.fingerprint(russh::keys::HashAlg::Sha256);
+                let fingerprint = key.public_key.fingerprint(ssh_key::HashAlg::Sha256);
                 tracing::info!(peer = %self.peer, user, %fingerprint, "unknown key refused");
                 Ok(russh::server::Auth::reject())
             }
@@ -425,7 +422,7 @@ impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
                 .await;
             return Ok(());
         };
-        let Ok(place) = std::sync::Arc::clone(&self.waiting_channels).try_acquire_owned() else {
+        let Ok(place) = std::sync::Arc::clone(&self.open_channels).try_acquire_owned() else {
             reply
                 .reject(russh::ChannelOpenFailure::ResourceShortage)
                 .await;

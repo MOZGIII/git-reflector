@@ -957,6 +957,7 @@ dependencies = [
  "mitsein",
  "proptest",
  "russh",
+ "ssh-key",
  "strum",
  "thiserror",
  "tokio",

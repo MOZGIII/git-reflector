@@ -1,5 +1,7 @@
 //! The real reflector, run in the test's process on a port of its own.
 
+use mitsein::prelude::*;
+
 /// The directory the test configurations' relative paths are relative to. Nothing is read
 /// from it: the key files are handed over in memory.
 pub const CONFIG_DIR: &str = "/gr-testkit";
@@ -79,7 +81,7 @@ impl Reflector {
         let task = tokio::spawn(gr_server::serve_on(
             listener,
             receiver,
-            mitsein::prelude::Vec1::from_one(host_key),
+            Vec1::from_one(host_key),
             limits,
             audit.clone(),
             shutdown.clone(),

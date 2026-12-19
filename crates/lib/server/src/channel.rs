@@ -1,7 +1,8 @@
 //! A client's session channel, from its opening to its command.
 
-/// How many channels one connection may have open without a command yet.
-pub const MAX_WAITING: usize = 16;
+/// How many session channels one connection may have open at once, whether they wait for a
+/// command or run one.
+pub const MAX_OPEN: usize = 16;
 
 /// A session channel a logged-in client opened, and what it needs to run its command.
 ///
@@ -11,14 +12,14 @@ pub struct Waiting<L> {
     /// The channel.
     pub channel: russh::Channel<russh::server::Msg>,
 
-    /// Its place among the connection's channels without a command.
+    /// Its place among the connection's open channels.
     pub place: tokio::sync::OwnedSemaphorePermit,
 
     /// The identity the client logged in as.
     pub identity: gr_policy::IdentityName,
 
     /// The key it logged in with.
-    pub key: russh::keys::ssh_key::public::KeyData,
+    pub key: ssh_key::public::KeyData,
 
     /// The client's address.
     pub peer: std::net::SocketAddr,
@@ -89,7 +90,6 @@ impl<L: gr_audit::Log> Waiting<L> {
             relays,
             audit,
         } = self;
-        drop(place);
         let setup = std::sync::Arc::clone(&setup.borrow());
         let command = String::from_utf8_lossy(command).into_owned();
         if setup.config.policy.identify(&key) != Some(&identity) {
@@ -97,11 +97,13 @@ impl<L: gr_audit::Log> Waiting<L> {
             tokio::spawn(async move {
                 let message = format!("the key no longer logs in as {identity}");
                 crate::refuse(&channel, message).await;
+                drop(place);
             });
             return;
         }
         let request = crate::relay::Request {
             client: channel,
+            place,
             setup,
             entry: gr_audit::Entry::new(
                 std::time::SystemTime::now(),
