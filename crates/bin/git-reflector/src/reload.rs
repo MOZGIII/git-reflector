@@ -5,6 +5,13 @@
 /// edit made in several writes leads to one reload.
 const SETTLE_TIME: std::time::Duration = std::time::Duration::from_millis(200);
 
+/// How often a directory that couldn't be watched, as one that doesn't exist yet, is tried
+/// again.
+const WATCH_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The most symlinks followed while resolving one path, as the kernel limits them.
+const MAX_SYMLINKS: usize = 40;
+
 /// Where a new setup goes once it is loaded.
 pub struct Targets {
     /// The configuration file, as an absolute path.
@@ -101,31 +108,45 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
             return;
         }
     };
-    let mut watched_dirs = std::collections::HashSet::new();
+    let mut watched_dirs: std::collections::HashSet<std::path::PathBuf> =
+        std::collections::HashSet::new();
     loop {
         let files = WatchedFiles::of(&targets.config_path, &targets.setup.borrow());
-        let dirs = files.dirs();
-        for dir in watched_dirs.difference(&dirs) {
-            if let Err(error) = notify::Watcher::unwatch(&mut watcher, dir) {
+        // Every directory is watched afresh: one deleted and made again, or renamed, is another
+        // directory than the one a watch was set on.
+        for dir in watched_dirs.drain() {
+            if let Err(error) = notify::Watcher::unwatch(&mut watcher, &dir) {
                 tracing::debug!("no longer watching {}: {error}", dir.display());
             }
         }
-        for dir in dirs.difference(&watched_dirs) {
-            if let Err(error) =
-                notify::Watcher::watch(&mut watcher, dir, notify::RecursiveMode::NonRecursive)
-            {
-                tracing::warn!("watching {} for changes: {error}", dir.display());
+        let mut unwatched = std::collections::HashSet::new();
+        for dir in files.dirs() {
+            match notify::Watcher::watch(&mut watcher, &dir, notify::RecursiveMode::NonRecursive) {
+                Ok(()) => {
+                    watched_dirs.insert(dir);
+                }
+                Err(error) => {
+                    tracing::warn!("watching {} for changes: {error}; retrying", dir.display());
+                    unwatched.insert(dir);
+                }
             }
         }
-        watched_dirs = dirs;
 
-        // Waits for a change to one of the files, then for the changes to settle.
+        // Waits for a change to one of the files, or for a directory that couldn't be watched
+        // to appear, then for the changes to settle.
         loop {
-            match events.recv().await {
-                None => return,
-                Some(Ok(event)) if files.is_changed_by(&event) => break,
-                Some(Ok(event)) => tracing::trace!("ignoring {event:?}"),
-                Some(Err(error)) => tracing::warn!("watching the configuration: {error}"),
+            tokio::select! {
+                event = events.recv() => match event {
+                    None => return,
+                    Some(Ok(event)) if files.is_changed_by(&event) => break,
+                    Some(Ok(event)) => tracing::trace!("ignoring {event:?}"),
+                    Some(Err(error)) => tracing::warn!("watching the configuration: {error}"),
+                },
+                () = tokio::time::sleep(WATCH_RETRY), if !unwatched.is_empty() => {
+                    if unwatched.iter().any(|dir| dir.is_dir()) {
+                        break;
+                    }
+                }
             }
         }
         let mut settled = tokio::time::Instant::now() + SETTLE_TIME;
@@ -142,7 +163,18 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
             }
         }
         tracing::info!("the configuration changed: reloading it");
+        // Where the files led when the load began: if a swap lands while it reads them, what it
+        // read may already be old, so the files are read again.
+        let before = WatchedFiles::of(&targets.config_path, &targets.setup.borrow()).resolutions();
         once(&targets).await;
+        let after = WatchedFiles::of(&targets.config_path, &targets.setup.borrow()).resolutions();
+        if before
+            .iter()
+            .any(|(path, target)| after.get(path).is_some_and(|now| now != target))
+        {
+            tracing::info!("the configuration changed while it was read: reloading it again");
+            once(&targets).await;
+        }
     }
 }
 
@@ -186,6 +218,13 @@ impl WatchedFiles {
         Self { resolved }
     }
 
+    /// Where each file led, by its name.
+    fn resolutions(
+        self,
+    ) -> std::collections::HashMap<std::path::PathBuf, Option<std::path::PathBuf>> {
+        self.resolved
+    }
+
     /// The files by both their names: as named, and as resolved.
     fn paths(&self) -> impl Iterator<Item = &std::path::Path> {
         self.resolved
@@ -193,11 +232,14 @@ impl WatchedFiles {
             .flat_map(|(path, target)| std::iter::once(path.as_path()).chain(target.as_deref()))
     }
 
-    /// The directories to watch: those of the files, by both their names.
+    /// The directories to watch: those of the files, by both their names, and that of every
+    /// symlink on the way from one to the other, where a swap would send a file elsewhere.
     fn dirs(&self) -> std::collections::HashSet<std::path::PathBuf> {
-        self.paths()
-            .filter_map(|path| path.parent().map(std::path::Path::to_owned))
-            .collect()
+        let ends = self
+            .paths()
+            .filter_map(|path| path.parent().map(std::path::Path::to_owned));
+        let on_the_way = self.resolved.keys().flat_map(|path| symlink_dirs(path));
+        ends.chain(on_the_way).collect()
     }
 
     /// Whether `event` changes one of the files. Reading them, as a reload does, doesn't. A
@@ -222,6 +264,43 @@ impl WatchedFiles {
             _ => false,
         }
     }
+}
+
+/// The directory of each symlink met while resolving `path`, one component at a time.
+fn symlink_dirs(path: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    let mut resolved = std::path::PathBuf::new();
+    let mut rest: std::collections::VecDeque<std::ffi::OsString> = path
+        .components()
+        .map(|component| component.as_os_str().to_owned())
+        .collect();
+    let mut followed = 0;
+    while let Some(component) = rest.pop_front() {
+        match std::path::Path::new(&component).components().next() {
+            Some(std::path::Component::ParentDir) => {
+                resolved.pop();
+                continue;
+            }
+            Some(std::path::Component::CurDir) | None => continue,
+            Some(_) => resolved.push(&component),
+        }
+        let Ok(target) = std::fs::read_link(&resolved) else {
+            continue;
+        };
+        followed += 1;
+        if followed > MAX_SYMLINKS {
+            break;
+        }
+        resolved.pop();
+        dirs.push(resolved.clone());
+        if target.is_absolute() {
+            resolved = std::path::PathBuf::new();
+        }
+        for component in target.components().rev() {
+            rest.push_front(component.as_os_str().to_owned());
+        }
+    }
+    dirs
 }
 
 #[cfg(all(test, unix))]
@@ -290,6 +369,50 @@ mod tests {
         std::fs::rename(dir.join("..data_tmp"), dir.join("..data")).unwrap();
         let wait = std::time::Duration::from_secs(5);
         assert_eq!(next_reload(&mut reloads, wait).await, Some(2302));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn follows_a_symlink_swap_higher_up() {
+        // As a deploy does: --config app/current/config.toml, with current -> releases/N,
+        // swapped in app.
+        let dir = temp_dir("higher-up");
+        for (release, port) in [("1", 2321), ("2", 2322)] {
+            let release = dir.join("app/releases").join(release);
+            std::fs::create_dir_all(&release).unwrap();
+            std::fs::write(release.join("config.toml"), config(port)).unwrap();
+        }
+        std::os::unix::fs::symlink("releases/1", dir.join("app/current")).unwrap();
+        let mut reloads = watch(&dir.join("app/current/config.toml")).await;
+
+        std::os::unix::fs::symlink("releases/2", dir.join("app/current.new")).unwrap();
+        std::fs::rename(dir.join("app/current.new"), dir.join("app/current")).unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        assert_eq!(next_reload(&mut reloads, wait).await, Some(2322));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn watches_a_directory_made_again() {
+        let dir = temp_dir("made-again");
+        std::fs::create_dir(dir.join("conf")).unwrap();
+        std::fs::write(dir.join("conf/config.toml"), config(2331)).unwrap();
+        let mut reloads = watch(&dir.join("conf/config.toml")).await;
+
+        std::fs::remove_dir_all(dir.join("conf")).unwrap();
+        std::fs::create_dir(dir.join("conf")).unwrap();
+        std::fs::write(dir.join("conf/config.toml"), config(2332)).unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        let mut port = next_reload(&mut reloads, wait).await;
+        // The deletion may make a reload of its own, which fails and keeps the old setup.
+        while port == Some(2331) {
+            port = next_reload(&mut reloads, wait).await;
+        }
+        assert_eq!(port, Some(2332));
+
+        // Changes in the new directory are seen too.
+        std::fs::write(dir.join("conf/config.toml"), config(2333)).unwrap();
+        assert_eq!(next_reload(&mut reloads, wait).await, Some(2333));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
