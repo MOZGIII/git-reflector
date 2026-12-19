@@ -905,6 +905,7 @@ dependencies = [
  "gr-policy",
  "indoc",
  "jsonc-parser",
+ "proptest",
  "serde-saphyr",
  "strum",
  "thiserror",
@@ -918,6 +919,7 @@ version = "0.1.0"
 dependencies = [
  "gr-repo",
  "mitsein",
+ "proptest",
  "ssh-key",
  "thiserror",
 ]
@@ -938,6 +940,7 @@ name = "gr-repo"
 version = "0.1.0"
 dependencies = [
  "mitsein",
+ "proptest",
  "thiserror",
 ]
 
@@ -952,6 +955,7 @@ dependencies = [
  "gr-repo",
  "gr-upstream",
  "mitsein",
+ "proptest",
  "russh",
  "strum",
  "thiserror",
@@ -985,6 +989,7 @@ dependencies = [
  "gr-repo",
  "hmac",
  "mitsein",
+ "proptest",
  "russh",
  "sha1",
  "ssh-key",
