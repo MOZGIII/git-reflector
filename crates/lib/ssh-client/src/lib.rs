@@ -12,34 +12,6 @@ pub use self::known_hosts::KnownHosts;
 /// How long a connection may stay idle before it is dropped.
 const INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
 
-/// What tells a host's key is the right one.
-#[derive(Debug, Clone, Copy)]
-pub enum HostKeyTrust<'a> {
-    /// The key is one of these, pinned for the host.
-    Pinned(&'a Slice1<ssh_key::public::KeyData>),
-
-    /// The key is in these `known_hosts` entries.
-    KnownHosts(&'a std::sync::Arc<KnownHosts>),
-
-    /// Nothing does: every key is refused.
-    NoKeys,
-}
-
-impl<'a> HostKeyTrust<'a> {
-    /// The host's `pinned` keys if it has any, which `known_hosts` doesn't add to, or else the
-    /// `known_hosts` entries if there are any.
-    pub fn choose(
-        pinned: Option<&'a Slice1<ssh_key::public::KeyData>>,
-        known_hosts: Option<&'a std::sync::Arc<KnownHosts>>,
-    ) -> Self {
-        match (pinned, known_hosts) {
-            (Some(keys), _) => Self::Pinned(keys),
-            (None, Some(known_hosts)) => Self::KnownHosts(known_hosts),
-            (None, None) => Self::NoKeys,
-        }
-    }
-}
-
 /// What to connect to, and how to tell it is the right host.
 #[derive(Debug, Clone, Copy)]
 pub struct Target<'a> {
@@ -47,7 +19,7 @@ pub struct Target<'a> {
     pub address: &'a gr_repo_url::Address,
 
     /// What tells the host's key is the right one.
-    pub host_key_trust: HostKeyTrust<'a>,
+    pub host_key_trust: host_key::Trust<'a>,
 
     /// The SSH agent, if not the platform's default.
     pub agent: Option<&'a gr_config::AgentLocation>,

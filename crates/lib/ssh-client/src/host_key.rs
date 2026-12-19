@@ -56,6 +56,34 @@ pub enum Error {
     },
 }
 
+/// What tells a host's key is the right one.
+#[derive(Debug, Clone, Copy)]
+pub enum Trust<'a> {
+    /// The key is one of these, pinned for the host.
+    Pinned(&'a Slice1<ssh_key::public::KeyData>),
+
+    /// The key is in these `known_hosts` entries.
+    KnownHosts(&'a std::sync::Arc<crate::KnownHosts>),
+
+    /// Nothing does: every key is refused.
+    NoKeys,
+}
+
+impl<'a> Trust<'a> {
+    /// The host's `pinned` keys if it has any, which `known_hosts` doesn't add to, or else the
+    /// `known_hosts` entries if there are any.
+    pub fn choose(
+        pinned: Option<&'a Slice1<ssh_key::public::KeyData>>,
+        known_hosts: Option<&'a std::sync::Arc<crate::KnownHosts>>,
+    ) -> Self {
+        match (pinned, known_hosts) {
+            (Some(keys), _) => Self::Pinned(keys),
+            (None, Some(known_hosts)) => Self::KnownHosts(known_hosts),
+            (None, None) => Self::NoKeys,
+        }
+    }
+}
+
 /// Why a host key was turned down, if one was; shareable between tasks.
 #[derive(Debug, Default)]
 pub(crate) struct RejectionSlot(std::sync::Mutex<Option<Error>>);
@@ -83,14 +111,14 @@ pub(crate) struct Checker {
     port: std::num::NonZeroU16,
 
     /// What tells the host's key is the right one.
-    trust: Trust,
+    trust: HeldTrust,
 
     /// Where to record why a key was turned down.
     rejection: std::sync::Arc<RejectionSlot>,
 }
 
-/// [`crate::HostKeyTrust`], held by the checker.
-enum Trust {
+/// A [`Trust`] the checker holds for itself.
+enum HeldTrust {
     /// The key is one of these, pinned for the host.
     Pinned(Vec1<ssh_key::public::KeyData>),
 
@@ -109,11 +137,11 @@ impl Checker {
             host: target.address.host.connect_name().to_owned(),
             port: target.address.port,
             trust: match target.host_key_trust {
-                crate::HostKeyTrust::Pinned(keys) => Trust::Pinned(keys.to_vec1()),
-                crate::HostKeyTrust::KnownHosts(known_hosts) => {
-                    Trust::KnownHosts(std::sync::Arc::clone(known_hosts))
+                Trust::Pinned(keys) => HeldTrust::Pinned(keys.to_vec1()),
+                Trust::KnownHosts(known_hosts) => {
+                    HeldTrust::KnownHosts(std::sync::Arc::clone(known_hosts))
                 }
-                crate::HostKeyTrust::NoKeys => Trust::NoKeys,
+                Trust::NoKeys => HeldTrust::NoKeys,
             },
             rejection: std::sync::Arc::clone(&rejection),
         };
@@ -131,7 +159,7 @@ impl Checker {
         let target = format!("{}:{}", self.host, self.port);
         let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
         let known_hosts = match &self.trust {
-            Trust::Pinned(pinned) => {
+            HeldTrust::Pinned(pinned) => {
                 return if pinned.contains(key.key_data()) {
                     Ok(())
                 } else {
@@ -141,8 +169,8 @@ impl Checker {
                     })
                 };
             }
-            Trust::KnownHosts(known_hosts) => known_hosts,
-            Trust::NoKeys => {
+            HeldTrust::KnownHosts(known_hosts) => known_hosts,
+            HeldTrust::NoKeys => {
                 return Err(Error::Unknown {
                     target,
                     fingerprint,
@@ -214,7 +242,7 @@ mod tests {
             known_hosts.map(|text| std::sync::Arc::new(crate::KnownHosts::parse(text).0));
         let target = crate::Target {
             address: &url.address,
-            host_key_trust: crate::HostKeyTrust::choose(
+            host_key_trust: super::Trust::choose(
                 Slice1::try_from_slice(&pinned).ok(),
                 known_hosts.as_ref(),
             ),

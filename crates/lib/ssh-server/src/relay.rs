@@ -361,7 +361,7 @@ async fn relay<L: gr_audit_log::Log>(
 ) {
     let target = gr_ssh_client::Target {
         address: &plan.repo.address,
-        host_key_trust: gr_ssh_client::HostKeyTrust::choose(
+        host_key_trust: gr_ssh_client::host_key::Trust::choose(
             setup.config.pinned_keys(&plan.repo.address),
             setup.known_hosts.as_ref(),
         ),
