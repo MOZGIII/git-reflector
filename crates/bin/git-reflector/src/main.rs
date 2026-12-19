@@ -531,7 +531,7 @@ enum IdentitiesAddCommandError {
     #[error("{error}; add the key by hand, under identities:\n  {identity}:\n    - \"{key}\"")]
     Edit {
         /// Why it can't.
-        error: gr_config_loader::EditError,
+        error: gr_config_loader::edit::Error,
 
         /// The identity.
         identity: gr_policy::IdentityName,
@@ -1208,14 +1208,13 @@ fn identities_add(
         None => {}
     }
 
-    let new =
-        gr_config_loader::add_identity_key(format, &old, identity, line).map_err(|error| {
-            IdentitiesAddCommandError::Edit {
-                error,
-                identity: identity.clone(),
-                key: line.to_owned(),
-            }
-        })?;
+    let new = gr_config_loader::edit::add_identity_key(format, &old, identity, line).map_err(
+        |error| IdentitiesAddCommandError::Edit {
+            error,
+            identity: identity.clone(),
+            key: line.to_owned(),
+        },
+    )?;
     // Nothing is written unless the result is a valid configuration.
     gr_config_loader::load_text(config_path, &new).map_err(IdentitiesAddCommandError::Invalid)?;
     replace_file(&target, &new).map_err(io)?;

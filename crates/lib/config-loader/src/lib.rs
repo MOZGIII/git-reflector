@@ -1,9 +1,7 @@
 //! Loading the reflector's configuration: finding the file, parsing it into
 //! [`gr_config::file::Config`] in the format its extension names, and checking it.
 
-mod edit;
-
-pub use self::edit::{EditError, EditTextError, add_identity_key};
+pub mod edit;
 
 /// A configuration to start from, in TOML.
 pub const STARTER_TEXT: &str = include_str!("starter.toml");

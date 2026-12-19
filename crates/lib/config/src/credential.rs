@@ -6,15 +6,15 @@ use mitsein::prelude::*;
 ///
 /// Letters, digits, `.`, `_` and `-`, starting with a letter, a digit or `_`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct CredentialName(String);
+pub struct Name(String);
 
 /// A string that isn't a valid credential name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid credential name {0:?}: use letters, digits, `.`, `_` and `-`")]
-pub struct ParseCredentialNameError(pub String);
+pub struct ParseNameError(pub String);
 
-impl std::str::FromStr for CredentialName {
-    type Err = ParseCredentialNameError;
+impl std::str::FromStr for Name {
+    type Err = ParseNameError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let mut chars = s.chars();
@@ -25,19 +25,19 @@ impl std::str::FromStr for CredentialName {
         if valid {
             Ok(Self(s.to_owned()))
         } else {
-            Err(ParseCredentialNameError(s.to_owned()))
+            Err(ParseNameError(s.to_owned()))
         }
     }
 }
 
-impl CredentialName {
+impl Name {
     /// The name as the configuration spells it.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-impl std::fmt::Display for CredentialName {
+impl std::fmt::Display for Name {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
@@ -45,9 +45,9 @@ impl std::fmt::Display for CredentialName {
 
 /// The credentials an access rule names, to log in with in order until one works.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CredentialChain {
+pub struct Chain {
     /// The name the configuration gives the chain.
-    pub name: CredentialName,
+    pub name: Name,
 
     /// The credentials, in the order to try them.
     pub credentials: Vec1<Credential>,
@@ -116,7 +116,7 @@ impl EnvVarName {
 
 /// Why a credential entry is invalid.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum CredentialError {
+pub enum Error {
     /// Both or neither of `agent` and `key_file` are set.
     #[error("set exactly one of `agent` or `key_file`")]
     NotExactlyOneKind,
@@ -138,11 +138,11 @@ pub enum CredentialError {
 pub fn parse(
     raw: crate::file::Credential,
     paths: crate::PathBases<'_>,
-) -> Result<Credential, CredentialError> {
+) -> Result<Credential, Error> {
     match (raw.agent, raw.key_file) {
         (Some(agent), None) => {
             if raw.passphrase_env.is_some() {
-                return Err(CredentialError::PassphraseWithoutKeyFile);
+                return Err(Error::PassphraseWithoutKeyFile);
             }
             let key = if agent == "*" {
                 AgentKeySelector::Any
@@ -152,7 +152,7 @@ pub fn parse(
                     .parse::<ssh_key::Fingerprint>()
                     .ok()
                     .filter(|f| f.is_sha256())
-                    .ok_or_else(|| CredentialError::Fingerprint(agent.clone()))?;
+                    .ok_or_else(|| Error::Fingerprint(agent.clone()))?;
                 AgentKeySelector::Fingerprint(fingerprint)
             };
             Ok(Credential::Agent(key))
@@ -167,6 +167,6 @@ pub fn parse(
                 passphrase_env,
             }))
         }
-        _ => Err(CredentialError::NotExactlyOneKind),
+        _ => Err(Error::NotExactlyOneKind),
     }
 }

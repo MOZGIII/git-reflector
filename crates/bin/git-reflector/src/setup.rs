@@ -29,7 +29,7 @@ pub enum Warning {
     #[error("upstream_credentials.{name}[{index}]: key file {}: {error}", path.display())]
     KeyFile {
         /// The chain the credential is in.
-        name: gr_config::CredentialName,
+        name: gr_config::credential::Name,
 
         /// The credential's index in the chain.
         index: usize,
@@ -137,7 +137,9 @@ pub fn load(config_path: &std::path::Path) -> Result<(gr_server::Setup, Vec<Warn
 }
 
 /// Reads and decrypts the key in `key_file`.
-fn load_key_file(key_file: &gr_config::KeyFile) -> Result<ssh_key::PrivateKey, KeyFileError> {
+fn load_key_file(
+    key_file: &gr_config::credential::KeyFile,
+) -> Result<ssh_key::PrivateKey, KeyFileError> {
     let text = std::fs::read_to_string(&key_file.path).map_err(KeyFileError::Read)?;
     let passphrase = match &key_file.passphrase_env {
         Some(name) => envfury::maybe::<String>(name.as_str().to_owned())?,

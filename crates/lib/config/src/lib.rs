@@ -1,15 +1,12 @@
 //! The reflector's configuration: the data model a configuration file holds, and the checks
 //! that turn it into a policy. This crate reads no files.
 
-mod credential;
+pub mod credential;
 pub mod file;
 
 use mitsein::prelude::*;
 
-pub use self::credential::{
-    AgentKeySelector, Credential, CredentialChain, CredentialError, CredentialName, EnvVarName,
-    KeyFile, ParseCredentialNameError, ParseEnvVarNameError,
-};
+pub use self::credential::Credential;
 
 /// A checked configuration.
 #[derive(Debug)]
@@ -39,14 +36,15 @@ pub struct Config {
     pub identities: std::collections::BTreeSet<gr_policy::IdentityName>,
 
     /// Every upstream credential chain.
-    pub credentials: std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
+    pub credentials:
+        std::collections::BTreeMap<credential::Name, std::sync::Arc<credential::Chain>>,
 
     /// The SSH host keys pinned for each upstream host, or port of one.
     pub upstream_host_keys:
         std::collections::HashMap<gr_repo::HostSelector, Vec1<ssh_key::public::KeyData>>,
 
     /// Who may reach what, and with which credential.
-    pub policy: gr_policy::Policy<std::sync::Arc<CredentialChain>>,
+    pub policy: gr_policy::Policy<std::sync::Arc<credential::Chain>>,
 }
 
 /// Which SSH key exchanges the reflector takes.
@@ -197,23 +195,23 @@ pub enum CheckError {
 
     /// A credential has an invalid name.
     #[error("upstream_credentials: {0}")]
-    CredentialName(#[from] ParseCredentialNameError),
+    CredentialName(#[from] credential::ParseNameError),
 
     /// A credential chain is empty.
     #[error("upstream_credentials.{0} is empty")]
-    EmptyCredentials(CredentialName),
+    EmptyCredentials(credential::Name),
 
     /// A credential is invalid.
     #[error("upstream_credentials.{name}[{index}]: {error}")]
     Credential {
         /// The chain the credential is in.
-        name: CredentialName,
+        name: credential::Name,
 
         /// The credential's index in the chain.
         index: usize,
 
         /// What is wrong with it.
-        error: CredentialError,
+        error: credential::Error,
     },
 
     /// A host entry is invalid.
@@ -370,7 +368,7 @@ pub enum Warning {
 
     /// No access rule names a credential.
     #[error("upstream_credentials.{0} is used by no [[repositories]] entry")]
-    UnusedCredential(CredentialName),
+    UnusedCredential(credential::Name),
 }
 
 /// Where the paths in a configuration lead.
@@ -421,7 +419,7 @@ impl Config {
 
         let mut credentials = std::collections::BTreeMap::new();
         for (name, raw) in raw.upstream_credentials {
-            let name: CredentialName = name.parse()?;
+            let name: credential::Name = name.parse()?;
             let chain = raw
                 .into_iter()
                 .enumerate()
@@ -435,7 +433,7 @@ impl Config {
                 .collect::<Result<Vec<_>, _>>()?
                 .try_into()
                 .map_err(|_| CheckError::EmptyCredentials(name.clone()))?;
-            let chain = std::sync::Arc::new(CredentialChain {
+            let chain = std::sync::Arc::new(credential::Chain {
                 name: name.clone(),
                 credentials: chain,
             });
@@ -648,8 +646,8 @@ fn parse_rewrite(raw: file::Rewrite) -> Result<gr_policy::Rewrite, RewriteError>
 fn parse_access(
     raw: file::Repository,
     identities: &std::collections::BTreeSet<gr_policy::IdentityName>,
-    credentials: &std::collections::BTreeMap<CredentialName, std::sync::Arc<CredentialChain>>,
-) -> Result<gr_policy::access::Rule<std::sync::Arc<CredentialChain>>, AccessError> {
+    credentials: &std::collections::BTreeMap<credential::Name, std::sync::Arc<credential::Chain>>,
+) -> Result<gr_policy::access::Rule<std::sync::Arc<credential::Chain>>, AccessError> {
     let rule_identities = raw
         .identities
         .iter()

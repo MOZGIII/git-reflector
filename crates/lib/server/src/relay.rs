@@ -77,7 +77,7 @@ struct Plan {
     repo: gr_repo::Url,
 
     /// The credentials to log in to the upstream with, in order.
-    credentials: std::sync::Arc<gr_config::CredentialChain>,
+    credentials: std::sync::Arc<gr_config::credential::Chain>,
 }
 
 /// A git service the policy lets a request run, with what the policy holds it to.

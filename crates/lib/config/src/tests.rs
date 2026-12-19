@@ -163,7 +163,7 @@ fn full_config() {
     let dep = &c.credentials[&"dep".parse().unwrap()].credentials;
     assert_eq!(
         dep.as_slice(),
-        [crate::Credential::KeyFile(crate::KeyFile {
+        [crate::Credential::KeyFile(crate::credential::KeyFile {
             path: "/nonexistent/key".into(),
             passphrase_env: Some("DEP_PASS".parse().unwrap()),
         })]
@@ -172,7 +172,7 @@ fn full_config() {
     assert_eq!(me.len().get(), 2);
     assert_eq!(
         me[1],
-        crate::Credential::Agent(crate::AgentKeySelector::Any),
+        crate::Credential::Agent(crate::credential::AgentKeySelector::Any),
         "credentials keep their order"
     );
 }
