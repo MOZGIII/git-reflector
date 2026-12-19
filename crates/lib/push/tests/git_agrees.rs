@@ -226,7 +226,7 @@ fn known_tricks() {
         return;
     };
     let v = vocabulary(&upstream.commit);
-    // By index into the vocabulary: the review's NUL tricks, and friends.
+    // By index into the vocabulary: tricks with NUL, and friends.
     let cases: &[&[usize]] = &[
         &[2],
         &[3],

@@ -161,8 +161,8 @@ mod tests {
         s.parse().unwrap()
     }
 
-    /// A policy like the PoC's example: `alice` may push agent branches to one repository and
-    /// read the rest of its organisation, and `bob` may only read. Credentials are names.
+    /// A policy in which `alice` may push agent branches to one repository and read the rest of
+    /// its organisation, and `bob` may only read. Credentials are names.
     fn policy() -> crate::Policy<&'static str> {
         crate::Policy {
             identities: [(key(K1), id("alice")), (key(K2), id("bob"))].into(),

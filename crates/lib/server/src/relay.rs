@@ -34,8 +34,7 @@ pub struct Request<L> {
 /// message to either side may take.
 const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// What the client sees when the upstream can't be reached or logged in to; the reflector's
-/// log and the audit entry say why.
+/// What the client sees when the upstream can't be reached or logged in to. It leaves out why.
 const UPSTREAM_UNREACHED: &str = "the reflector couldn't reach the upstream repository";
 
 /// How the upstream's side of a request ended.
