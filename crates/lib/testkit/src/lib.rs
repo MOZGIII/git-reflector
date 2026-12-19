@@ -16,13 +16,13 @@ mod upstream;
 
 #[cfg(unix)]
 pub use self::agent::FakeAgent;
-pub use self::audit::MemoryAudit;
-pub use self::client::{Client, Output, collect_output};
+pub use self::audit::MemoryAuditLog;
+pub use self::client::{Client, CommandOutput, collect_output};
 pub use self::reflector::{CONFIG_DIR, Reflector, key_files};
 pub use self::upstream::{ExecReply, FakeUpstream, LoginReply, RunningCommand};
 
 /// How long a test waits for something it expects before it fails.
-pub const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+pub const WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A fake upstream, a reflector in front of it, and a client key the reflector knows as
 /// `alice`, with the standard configuration: [`Scenario::config`].
@@ -34,7 +34,7 @@ pub struct Scenario {
     pub reflector: Reflector,
 
     /// The key alice logs in with.
-    pub alice: ssh_key::PrivateKey,
+    pub alice_key: ssh_key::PrivateKey,
 
     /// The key the reflector logs in to the upstream with.
     pub upstream_key: ssh_key::PrivateKey,
@@ -58,7 +58,7 @@ impl Scenario {
         Self {
             upstream,
             reflector,
-            alice,
+            alice_key: alice,
             upstream_key,
         }
     }
@@ -94,6 +94,6 @@ impl Scenario {
 
     /// Logs in as alice.
     pub async fn alice(&self) -> Client {
-        Client::connect(self.reflector.addr, &self.alice).await
+        Client::connect(self.reflector.addr, &self.alice_key).await
     }
 }

@@ -2,7 +2,7 @@
 
 /// An audit log that keeps its entries in memory, for a test to look into.
 #[derive(Debug, Clone, Default)]
-pub struct MemoryAudit {
+pub struct MemoryAuditLog {
     /// The entries, in the order they came.
     entries: std::sync::Arc<std::sync::Mutex<Vec<gr_audit::Entry>>>,
 
@@ -10,7 +10,7 @@ pub struct MemoryAudit {
     added: std::sync::Arc<tokio::sync::Notify>,
 }
 
-impl gr_audit::Log for MemoryAudit {
+impl gr_audit::Log for MemoryAuditLog {
     async fn append(&self, entry: gr_audit::Entry) {
         self.entries
             .lock()
@@ -20,7 +20,7 @@ impl gr_audit::Log for MemoryAudit {
     }
 }
 
-impl MemoryAudit {
+impl MemoryAuditLog {
     /// The entries so far.
     pub fn entries(&self) -> Vec<gr_audit::Entry> {
         self.entries
@@ -29,13 +29,13 @@ impl MemoryAudit {
             .clone()
     }
 
-    /// The entry at `index`, counted from zero, waiting for it up to [`crate::PATIENCE`].
+    /// The entry at `index`, counted from zero, waiting for it up to [`crate::WAIT_TIMEOUT`].
     ///
     /// # Panics
     ///
     /// If it doesn't come in time.
     pub async fn wait_for(&self, index: usize) -> gr_audit::Entry {
-        self.wait_for_within(index, crate::PATIENCE)
+        self.wait_for_within(index, crate::WAIT_TIMEOUT)
             .await
             .unwrap_or_else(|| panic!("no audit entry {index} in time: {:?}", self.entries()))
     }

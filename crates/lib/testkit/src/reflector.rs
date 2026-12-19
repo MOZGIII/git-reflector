@@ -44,7 +44,7 @@ pub struct Reflector {
     pub host_key: ssh_key::PublicKey,
 
     /// Its audit log.
-    pub audit: crate::MemoryAudit,
+    pub audit: crate::MemoryAuditLog,
 
     /// How it is told to stop.
     pub shutdown: gr_server::ShutdownTokens,
@@ -75,7 +75,7 @@ impl Reflector {
             .await
             .expect("binding the reflector");
         let addr = listener.local_addr().expect("the reflector's address");
-        let audit = crate::MemoryAudit::default();
+        let audit = crate::MemoryAuditLog::default();
         let shutdown = gr_server::ShutdownTokens::default();
         let (sender, receiver) = tokio::sync::watch::channel(std::sync::Arc::new(setup));
         let task = tokio::spawn(gr_server::serve_on(

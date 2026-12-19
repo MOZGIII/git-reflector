@@ -2,7 +2,7 @@
 
 /// What a command sent back.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Output {
+pub struct CommandOutput {
     /// Its standard output.
     pub stdout: Vec<u8>,
 
@@ -13,7 +13,7 @@ pub struct Output {
     pub exit_status: Option<u32>,
 }
 
-impl Output {
+impl CommandOutput {
     /// The standard error, as text.
     pub fn stderr_text(&self) -> String {
         String::from_utf8_lossy(&self.stderr).into_owned()
@@ -75,7 +75,7 @@ impl Client {
     }
 
     /// Runs `command`, sends it `stdin` and EOF, and returns what it sent back.
-    pub async fn run(&self, command: &str, stdin: &[u8]) -> Output {
+    pub async fn run(&self, command: &str, stdin: &[u8]) -> CommandOutput {
         let mut channel = self.channel().await;
         channel
             .exec(true, command)
@@ -98,13 +98,13 @@ impl Client {
     }
 }
 
-/// What `channel` sends back until it closes, waiting up to [`crate::PATIENCE`].
+/// What `channel` sends back until it closes, waiting up to [`crate::WAIT_TIMEOUT`].
 ///
 /// # Panics
 ///
 /// If the channel doesn't close in time.
-pub async fn collect_output(channel: &mut russh::Channel<russh::client::Msg>) -> Output {
-    let mut output = Output::default();
+pub async fn collect_output(channel: &mut russh::Channel<russh::client::Msg>) -> CommandOutput {
+    let mut output = CommandOutput::default();
     let reading = async {
         while let Some(message) = channel.wait().await {
             match message {
@@ -120,7 +120,7 @@ pub async fn collect_output(channel: &mut russh::Channel<russh::client::Msg>) ->
             }
         }
     };
-    tokio::time::timeout(crate::PATIENCE, reading)
+    tokio::time::timeout(crate::WAIT_TIMEOUT, reading)
         .await
         .expect("the channel didn't close in time");
     output

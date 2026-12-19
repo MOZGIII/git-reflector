@@ -34,7 +34,7 @@ async fn an_empty_git_protocol_is_refused() {
     let alice = scenario.alice().await;
     let mut channel = alice.channel().await;
     channel.set_env(true, "GIT_PROTOCOL", "").await.unwrap();
-    let reply = tokio::time::timeout(gr_testkit::PATIENCE, channel.wait())
+    let reply = tokio::time::timeout(gr_testkit::WAIT_TIMEOUT, channel.wait())
         .await
         .unwrap();
     assert!(
@@ -238,11 +238,8 @@ const GUARDED: &str = indoc::indoc! {r#"
 async fn guarded() -> gr_testkit::Scenario {
     let scenario = pushing("").await;
     let rules = GUARDED.replace("PORT", &scenario.upstream.addr.port().to_string());
-    let config = gr_testkit::Scenario::config(&scenario.upstream, &scenario.alice, "").replacen(
-        "[[repositories]]",
-        &format!("{rules}\n[[repositories]]"),
-        1,
-    );
+    let config = gr_testkit::Scenario::config(&scenario.upstream, &scenario.alice_key, "")
+        .replacen("[[repositories]]", &format!("{rules}\n[[repositories]]"), 1);
     let key_files = gr_testkit::key_files([("upstream_key", &scenario.upstream_key)]);
     scenario.reflector.reload(&config, key_files);
     scenario
@@ -258,12 +255,12 @@ async fn a_nul_in_a_push_certificate_moves_nothing() {
     push.extend(gr_testkit::pkt::line("\n"));
     push.extend(gr_testkit::pkt::line(format!(
         "{}\n",
-        gr_testkit::pkt::create("refs/heads/main")
+        gr_testkit::pkt::create_command("refs/heads/main")
     )));
     push.extend(gr_testkit::pkt::line("\0\n\n"));
     push.extend(gr_testkit::pkt::line(format!(
         "{}\n",
-        gr_testkit::pkt::create("refs/heads/agent/x")
+        gr_testkit::pkt::create_command("refs/heads/agent/x")
     )));
     for line in gr_testkit::pkt::SIGNATURE.lines() {
         push.extend(gr_testkit::pkt::line(format!("{line}\n")));
@@ -285,7 +282,7 @@ async fn a_push_cut_off_inside_its_certificate_sends_nothing() {
     let mut push = gr_testkit::pkt::certificate_start();
     push.extend(gr_testkit::pkt::line(format!(
         "{}\n",
-        gr_testkit::pkt::create("refs/heads/main")
+        gr_testkit::pkt::create_command("refs/heads/main")
     )));
     scenario
         .alice()
@@ -299,9 +296,9 @@ async fn a_push_cut_off_inside_its_certificate_sends_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forbidden_ref_update_sends_nothing() {
     let scenario = guarded().await;
-    let push = gr_testkit::pkt::push(&[
-        gr_testkit::pkt::create("refs/heads/agent/x"),
-        gr_testkit::pkt::create("refs/heads/main"),
+    let push = gr_testkit::pkt::command_list(&[
+        gr_testkit::pkt::create_command("refs/heads/agent/x"),
+        gr_testkit::pkt::create_command("refs/heads/main"),
     ]);
     let output = scenario
         .alice()
@@ -320,7 +317,8 @@ async fn a_forbidden_ref_update_sends_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unrestricted_push_records_its_refs() {
     let scenario = pushing("").await;
-    let push = gr_testkit::pkt::push(&[gr_testkit::pkt::create("refs/heads/feature")]);
+    let push =
+        gr_testkit::pkt::command_list(&[gr_testkit::pkt::create_command("refs/heads/feature")]);
     let output = scenario
         .alice()
         .await
@@ -337,10 +335,10 @@ async fn a_removed_key_runs_no_more_commands_on_an_open_connection() {
     let scenario = pushing("").await;
     let alice = scenario.alice().await;
     // A configuration in which alice has no key any more.
-    let config = gr_testkit::Scenario::config(&scenario.upstream, &scenario.alice, "").replace(
+    let config = gr_testkit::Scenario::config(&scenario.upstream, &scenario.alice_key, "").replace(
         &format!(
             "alice = [\"{}\"]",
-            gr_testkit::keys::line(scenario.alice.public_key())
+            gr_testkit::keys::line(scenario.alice_key.public_key())
         ),
         "alice = []",
     );
@@ -360,11 +358,14 @@ async fn a_graceful_stop_waits_for_a_transfer_and_then_finishes() {
     let output = scenario
         .alice()
         .await
-        .run("git-receive-pack '/up/repo'", &gr_testkit::pkt::push(&[]))
+        .run(
+            "git-receive-pack '/up/repo'",
+            &gr_testkit::pkt::command_list(&[]),
+        )
         .await;
     assert_eq!(output.exit_status, Some(0));
     let mut reflector = scenario.reflector;
-    assert!(reflector.stop_within(gr_testkit::PATIENCE).await);
+    assert!(reflector.stop_within(gr_testkit::WAIT_TIMEOUT).await);
 }
 
 /// A limit of one second for the upstream, so the timeout tests take a second.
@@ -451,7 +452,10 @@ async fn an_agent_key_that_wont_sign_leaves_the_others_to_try() {
     let reflector = through_agent(&upstream, &agent, &alice).await;
     let output = gr_testkit::Client::connect(reflector.addr, &alice)
         .await
-        .run("git-receive-pack '/up/repo'", &gr_testkit::pkt::push(&[]))
+        .run(
+            "git-receive-pack '/up/repo'",
+            &gr_testkit::pkt::command_list(&[]),
+        )
         .await;
     assert_eq!(
         output.exit_status,
@@ -511,7 +515,7 @@ async fn a_hard_stop_ends_a_transfer_whose_client_stopped_reading() {
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     let mut reflector = scenario.reflector;
     assert!(
-        reflector.abort_within(gr_testkit::PATIENCE).await,
+        reflector.abort_within(gr_testkit::WAIT_TIMEOUT).await,
         "the reflector didn't stop"
     );
     let entry = reflector.audit.wait_for(0).await;
@@ -526,9 +530,9 @@ async fn a_hard_stop_ends_a_transfer_whose_client_stopped_reading() {
 async fn a_large_push_in_small_pieces_goes_through_promptly() {
     let scenario = pushing("").await;
     let refs: Vec<String> = (0..35_000)
-        .map(|n| gr_testkit::pkt::create(&format!("refs/heads/b{n}")))
+        .map(|n| gr_testkit::pkt::create_command(&format!("refs/heads/b{n}")))
         .collect();
-    let list = gr_testkit::pkt::push(&refs);
+    let list = gr_testkit::pkt::command_list(&refs);
     let alice = scenario.alice().await;
     let mut channel = alice.channel().await;
     channel
@@ -553,14 +557,14 @@ async fn a_large_push_in_small_pieces_goes_through_promptly() {
     assert_eq!(output.exit_status, Some(0), "{output:?}");
     let entry = scenario.reflector.audit.wait_for(0).await;
     assert_eq!(entry.refs.len(), 35_000);
-    assert!(started.elapsed() < gr_testkit::PATIENCE);
+    assert!(started.elapsed() < gr_testkit::WAIT_TIMEOUT);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_audit_entry_names_a_repository_with_its_git_suffix() {
     let scenario = pushing("").await;
     // On this host `x` and `x.git` are different repositories, the default.
-    let config = gr_testkit::Scenario::config(&scenario.upstream, &scenario.alice, "")
+    let config = gr_testkit::Scenario::config(&scenario.upstream, &scenario.alice_key, "")
         .replace("git_suffix = \"ignored\"\n", "");
     let key_files = gr_testkit::key_files([("upstream_key", &scenario.upstream_key)]);
     scenario.reflector.reload(&config, key_files);
