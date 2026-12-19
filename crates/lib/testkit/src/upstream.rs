@@ -2,7 +2,7 @@
 
 /// How the upstream answers a login.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Login {
+pub enum LoginReply {
     /// It takes any key.
     Accept,
 
@@ -30,7 +30,7 @@ pub enum ExecReply {
 }
 
 /// A command the reflector ran on the upstream, for a script to act on.
-pub struct Exec {
+pub struct RunningCommand {
     /// The command, as the reflector sent it.
     pub command: String,
 
@@ -41,7 +41,7 @@ pub struct Exec {
     received: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
 }
 
-impl Exec {
+impl RunningCommand {
     /// Sends `data` to the reflector, as the command's output.
     pub async fn send(&self, data: impl AsRef<[u8]>) {
         let _ = self.channel.data_bytes(data.as_ref().to_vec()).await;
@@ -97,7 +97,7 @@ impl Exec {
 
 /// The script for each command.
 type Script = std::sync::Arc<
-    dyn Fn(Exec) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync,
+    dyn Fn(RunningCommand) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync,
 >;
 
 /// A fake upstream SSH server on a port of its own.
@@ -127,9 +127,9 @@ impl Drop for FakeUpstream {
 impl FakeUpstream {
     /// Starts an upstream that answers logins as `login` says and commands as `reply` says,
     /// and runs `script` for each command it runs.
-    pub async fn start<F, S>(login: Login, reply: ExecReply, script: S) -> Self
+    pub async fn start<F, S>(login: LoginReply, reply: ExecReply, script: S) -> Self
     where
-        S: Fn(Exec) -> F + Send + Sync + 'static,
+        S: Fn(RunningCommand) -> F + Send + Sync + 'static,
         F: Future<Output = ()> + Send + 'static,
     {
         let host_key = crate::keys::generate();
@@ -201,7 +201,7 @@ impl FakeUpstream {
 /// One connection to the fake upstream.
 struct Session {
     /// How it answers a login.
-    login: Login,
+    login: LoginReply,
 
     /// How it answers a command.
     reply: ExecReply,
@@ -236,13 +236,13 @@ impl russh::server::Handler for Session {
         key: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<russh::server::Auth, Self::Error> {
         match &self.login {
-            Login::Accept => Ok(russh::server::Auth::Accept),
-            Login::Only(only) if key.public_key.key_data() == only => {
+            LoginReply::Accept => Ok(russh::server::Auth::Accept),
+            LoginReply::Only(only) if key.public_key.key_data() == only => {
                 Ok(russh::server::Auth::Accept)
             }
-            Login::Only(_) => Ok(russh::server::Auth::reject()),
-            Login::Reject => Ok(russh::server::Auth::reject()),
-            Login::Never => std::future::pending().await,
+            LoginReply::Only(_) => Ok(russh::server::Auth::reject()),
+            LoginReply::Reject => Ok(russh::server::Auth::reject()),
+            LoginReply::Never => std::future::pending().await,
         }
     }
 
@@ -286,7 +286,7 @@ impl russh::server::Handler for Session {
             ExecReply::Never => std::future::pending().await,
             ExecReply::Run => {
                 session.channel_success(channel)?;
-                let exec = Exec {
+                let exec = RunningCommand {
                     command,
                     channel: open,
                     received: std::sync::Arc::clone(&self.received),

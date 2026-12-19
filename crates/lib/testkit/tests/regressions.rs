@@ -2,7 +2,7 @@
 //! client that sends what stock `ssh` won't.
 
 /// An upstream `git-receive-pack`: it advertises, reads the push to EOF, and exits 0.
-async fn receive_pack(mut exec: gr_testkit::Exec) {
+async fn receive_pack(mut exec: gr_testkit::RunningCommand) {
     exec.send(gr_testkit::pkt::receive_pack_advertisement())
         .await;
     exec.read_to_eof().await;
@@ -11,7 +11,7 @@ async fn receive_pack(mut exec: gr_testkit::Exec) {
 
 /// An upstream `git-upload-pack` that advertises its refs and then ignores everything,
 /// EOF included.
-async fn stubborn_upload_pack(exec: gr_testkit::Exec) {
+async fn stubborn_upload_pack(exec: gr_testkit::RunningCommand) {
     exec.send(gr_testkit::pkt::upload_pack_advertisement())
         .await;
     exec.hang().await;
@@ -20,7 +20,7 @@ async fn stubborn_upload_pack(exec: gr_testkit::Exec) {
 /// A scenario whose upstream runs `receive_pack` for every command.
 async fn pushing(rules: &str) -> gr_testkit::Scenario {
     gr_testkit::Scenario::start(
-        gr_testkit::Login::Accept,
+        gr_testkit::LoginReply::Accept,
         gr_testkit::ExecReply::Run,
         rules,
         receive_pack,
@@ -80,7 +80,7 @@ async fn data_before_a_command_ends_the_channel() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connection_has_a_limit_of_channels_running_commands() {
     let scenario = gr_testkit::Scenario::start(
-        gr_testkit::Login::Accept,
+        gr_testkit::LoginReply::Accept,
         gr_testkit::ExecReply::Run,
         "",
         stubborn_upload_pack,
@@ -120,7 +120,7 @@ async fn a_connection_has_a_limit_of_channels_waiting_for_a_command() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_leaves_ends_the_relay_even_when_the_upstream_ignores_eof() {
     let scenario = gr_testkit::Scenario::start(
-        gr_testkit::Login::Accept,
+        gr_testkit::LoginReply::Accept,
         gr_testkit::ExecReply::Run,
         "",
         stubborn_upload_pack,
@@ -151,10 +151,10 @@ async fn a_client_that_leaves_ends_the_relay_even_when_the_upstream_ignores_eof(
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upstream_that_closes_without_an_exit_status_is_a_failure() {
     let scenario = gr_testkit::Scenario::start(
-        gr_testkit::Login::Accept,
+        gr_testkit::LoginReply::Accept,
         gr_testkit::ExecReply::Run,
         "",
-        |exec: gr_testkit::Exec| async move {
+        |exec: gr_testkit::RunningCommand| async move {
             exec.send(gr_testkit::pkt::upload_pack_advertisement())
                 .await;
             exec.close_without_status().await;
@@ -177,7 +177,7 @@ async fn an_upstream_that_closes_without_an_exit_status_is_a_failure() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upstream_that_refuses_the_command_is_a_failure() {
     let scenario = gr_testkit::Scenario::start(
-        gr_testkit::Login::Accept,
+        gr_testkit::LoginReply::Accept,
         gr_testkit::ExecReply::Refuse,
         "",
         receive_pack,
@@ -199,7 +199,7 @@ async fn an_upstream_that_refuses_the_command_is_a_failure() {
 #[tokio::test(flavor = "multi_thread")]
 async fn upstream_errors_stay_with_the_reflector() {
     let scenario = gr_testkit::Scenario::start(
-        gr_testkit::Login::Reject,
+        gr_testkit::LoginReply::Reject,
         gr_testkit::ExecReply::Run,
         "",
         receive_pack,
@@ -376,7 +376,7 @@ const QUICK_UPSTREAM: &str = indoc::indoc! {"
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upstream_that_never_answers_the_login_times_out() {
     let scenario = gr_testkit::Scenario::start(
-        gr_testkit::Login::Never,
+        gr_testkit::LoginReply::Never,
         gr_testkit::ExecReply::Run,
         QUICK_UPSTREAM,
         receive_pack,
@@ -398,7 +398,7 @@ async fn an_upstream_that_never_answers_the_login_times_out() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upstream_that_never_starts_the_command_times_out() {
     let scenario = gr_testkit::Scenario::start(
-        gr_testkit::Login::Accept,
+        gr_testkit::LoginReply::Accept,
         gr_testkit::ExecReply::Never,
         QUICK_UPSTREAM,
         receive_pack,
@@ -441,7 +441,7 @@ async fn an_agent_key_that_wont_sign_leaves_the_others_to_try() {
     let good = gr_testkit::keys::generate();
     let refusing: Vec<_> = (0..9).map(|_| gr_testkit::keys::generate()).collect();
     let upstream = gr_testkit::FakeUpstream::start(
-        gr_testkit::Login::Only(good.public_key().key_data().clone()),
+        gr_testkit::LoginReply::Only(good.public_key().key_data().clone()),
         gr_testkit::ExecReply::Run,
         receive_pack,
     )
@@ -468,7 +468,7 @@ async fn an_agent_key_that_wont_sign_leaves_the_others_to_try() {
 async fn an_agent_that_signs_with_no_key_is_reported() {
     let refusing: Vec<_> = (0..2).map(|_| gr_testkit::keys::generate()).collect();
     let upstream = gr_testkit::FakeUpstream::start(
-        gr_testkit::Login::Accept,
+        gr_testkit::LoginReply::Accept,
         gr_testkit::ExecReply::Run,
         receive_pack,
     )
@@ -491,10 +491,10 @@ async fn an_agent_that_signs_with_no_key_is_reported() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hard_stop_ends_a_transfer_whose_client_stopped_reading() {
     let scenario = gr_testkit::Scenario::start(
-        gr_testkit::Login::Accept,
+        gr_testkit::LoginReply::Accept,
         gr_testkit::ExecReply::Run,
         "",
-        |exec: gr_testkit::Exec| async move {
+        |exec: gr_testkit::RunningCommand| async move {
             // Far more than any window holds: the reflector blocks writing it to the client.
             let chunk = vec![b'x'; 32 * 1024];
             loop {

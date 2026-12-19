@@ -19,7 +19,7 @@ pub use self::agent::FakeAgent;
 pub use self::audit::MemoryAudit;
 pub use self::client::{Client, Output};
 pub use self::reflector::Reflector;
-pub use self::upstream::{Exec, ExecReply, FakeUpstream, Login};
+pub use self::upstream::{ExecReply, FakeUpstream, LoginReply, RunningCommand};
 
 /// How long a test waits for something it expects before it fails.
 pub const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -44,9 +44,9 @@ impl Scenario {
     /// Starts an upstream that logs in as `login` says, answers each command as `reply` says
     /// and then runs `script`, and a reflector with the standard configuration and `rules`
     /// added to it.
-    pub async fn start<F, S>(login: Login, reply: ExecReply, rules: &str, script: S) -> Self
+    pub async fn start<F, S>(login: LoginReply, reply: ExecReply, rules: &str, script: S) -> Self
     where
-        S: Fn(Exec) -> F + Send + Sync + 'static,
+        S: Fn(RunningCommand) -> F + Send + Sync + 'static,
         F: Future<Output = ()> + Send + 'static,
     {
         let upstream_key = keys::generate();
