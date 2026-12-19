@@ -1,7 +1,7 @@
 //! A git proxy for git over SSH: gives identities (other hosts, containers, CI jobs, …)
 //! policy-controlled access to upstream repositories, using credentials only the host holds.
 
-mod client;
+mod client_git_config;
 mod reload;
 mod service;
 mod setup;
@@ -951,7 +951,7 @@ fn client_git_config(
     println!(
         "# The client must also trust the reflector's host keys: see `git-reflector host-key`."
     );
-    let instead_of = client::instead_of(&config.policy, &base, https);
+    let instead_of = client_git_config::instead_of(&config.policy, &base, https);
     for left_out in &instead_of.left_out {
         println!("# {left_out}");
     }
