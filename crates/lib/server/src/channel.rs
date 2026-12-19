@@ -78,7 +78,7 @@ impl<L: gr_audit::Log> OpenSession<L> {
 
     /// Starts `command` under the current setup, if it still accepts the client's key as its
     /// identity.
-    fn start(self, command: &[u8], git_protocol: Option<crate::GitProtocol>) {
+    fn start(self, command: &[u8], git_protocol: Option<crate::command::GitProtocol>) {
         let Self {
             channel,
             place,

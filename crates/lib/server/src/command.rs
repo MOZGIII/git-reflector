@@ -83,7 +83,7 @@ impl GitProtocol {
 
 /// Why a command isn't allowed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ParseCommandError {
+pub enum ParseError {
     /// The command isn't one of the git services with a path.
     #[error("only git fetch, clone, archive and push are allowed")]
     NotGit,
@@ -94,28 +94,25 @@ pub enum ParseCommandError {
 }
 
 impl std::str::FromStr for Command {
-    type Err = ParseCommandError;
+    type Err = ParseError;
 
     /// Parses `git-upload-pack '/path'` and the like, also as `git upload-pack path`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let s = s.trim();
-        let (program, arg) = s.split_once(' ').ok_or(ParseCommandError::NotGit)?;
+        let (program, arg) = s.split_once(' ').ok_or(ParseError::NotGit)?;
         let (program, arg) = if program == "git" {
-            let (sub, arg) = arg
-                .trim_start()
-                .split_once(' ')
-                .ok_or(ParseCommandError::NotGit)?;
+            let (sub, arg) = arg.trim_start().split_once(' ').ok_or(ParseError::NotGit)?;
             (format!("git-{sub}"), arg)
         } else {
             (program.to_owned(), arg)
         };
-        let service: GitService = program.parse().map_err(|_| ParseCommandError::NotGit)?;
+        let service: GitService = program.parse().map_err(|_| ParseError::NotGit)?;
         let arg = arg.trim();
         let path = arg
             .strip_prefix('\'')
             .and_then(|a| a.strip_suffix('\''))
             .unwrap_or(arg);
-        let path = RequestPath::parse(path).ok_or(ParseCommandError::Path)?;
+        let path = RequestPath::parse(path).ok_or(ParseError::Path)?;
         Ok(Self { service, path })
     }
 }
@@ -123,7 +120,7 @@ impl std::str::FromStr for Command {
 #[cfg(test)]
 mod tests {
     /// Parses `s` as a command.
-    fn parse(s: &str) -> Result<super::Command, super::ParseCommandError> {
+    fn parse(s: &str) -> Result<super::Command, super::ParseError> {
         s.parse()
     }
 
@@ -147,18 +144,12 @@ mod tests {
 
     #[test]
     fn refusals() {
-        assert_eq!(parse("ls /"), Err(super::ParseCommandError::NotGit));
-        assert_eq!(
-            parse("git-upload-pack"),
-            Err(super::ParseCommandError::NotGit)
-        );
-        assert_eq!(
-            parse("git-shell -c foo"),
-            Err(super::ParseCommandError::NotGit)
-        );
+        assert_eq!(parse("ls /"), Err(super::ParseError::NotGit));
+        assert_eq!(parse("git-upload-pack"), Err(super::ParseError::NotGit));
+        assert_eq!(parse("git-shell -c foo"), Err(super::ParseError::NotGit));
         assert_eq!(
             parse("git-upload-packx 'a'"),
-            Err(super::ParseCommandError::NotGit)
+            Err(super::ParseError::NotGit)
         );
         for path in [
             "git-upload-pack 'a'; rm -rf /'",
@@ -168,7 +159,7 @@ mod tests {
             "git-upload-pack 'a\nb'",
             "git-upload-pack ''",
         ] {
-            assert_eq!(parse(path), Err(super::ParseCommandError::Path), "{path}");
+            assert_eq!(parse(path), Err(super::ParseError::Path), "{path}");
         }
     }
 

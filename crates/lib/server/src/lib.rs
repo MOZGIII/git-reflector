@@ -2,7 +2,7 @@
 //! checked against the policy and relayed to the upstream.
 
 mod channel;
-mod command;
+pub mod command;
 mod relay;
 mod slots;
 
@@ -10,9 +10,7 @@ use mitsein::prelude::*;
 
 use self::slots::{IdentitySlot, IdentitySlots};
 
-pub use self::command::{
-    Command, GitProtocol, GitService, ParseCommandError, ParseGitProtocolError, RequestPath,
-};
+pub use self::command::Command;
 
 /// How long a client gets between a failed login attempt and the next.
 const AUTH_REJECTION_TIME: std::time::Duration = std::time::Duration::from_millis(500);
@@ -461,7 +459,7 @@ impl<L: gr_audit::Log> russh::server::Handler for Connection<L> {
         session: &mut russh::server::Session,
     ) -> Result<(), Self::Error> {
         // The channel's task reads the value itself; this only answers the request.
-        if name == "GIT_PROTOCOL" && value.parse::<GitProtocol>().is_ok() {
+        if name == "GIT_PROTOCOL" && value.parse::<command::GitProtocol>().is_ok() {
             session.channel_success(channel)
         } else {
             session.channel_failure(channel)

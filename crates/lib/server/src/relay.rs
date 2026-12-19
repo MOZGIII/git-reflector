@@ -21,7 +21,7 @@ pub struct Request<L> {
     pub command: String,
 
     /// The `GIT_PROTOCOL` the client asked for.
-    pub git_protocol: Option<crate::GitProtocol>,
+    pub git_protocol: Option<crate::command::GitProtocol>,
 
     /// How the server is told to stop.
     pub shutdown: crate::ShutdownTokens,
@@ -97,11 +97,11 @@ enum AllowedService {
 
 impl AllowedService {
     /// The service to run upstream.
-    fn service(&self) -> crate::GitService {
+    fn service(&self) -> crate::command::GitService {
         match self {
-            Self::UploadPack => crate::GitService::UploadPack,
-            Self::UploadArchive => crate::GitService::UploadArchive,
-            Self::ReceivePack { .. } => crate::GitService::ReceivePack,
+            Self::UploadPack => crate::command::GitService::UploadPack,
+            Self::UploadArchive => crate::command::GitService::UploadArchive,
+            Self::ReceivePack { .. } => crate::command::GitService::ReceivePack,
         }
     }
 }
@@ -158,7 +158,7 @@ fn mark_denied(entry: &mut gr_audit::Entry, reason: String) {
 enum RefusalError {
     /// The command isn't one the reflector runs.
     #[error(transparent)]
-    Command(#[from] crate::ParseCommandError),
+    Command(#[from] crate::command::ParseError),
 
     /// The request path names no repository.
     #[error(transparent)]
@@ -189,9 +189,9 @@ fn decide(
         Ok::<_, RefusalError>((grant.index, &grant.rule.upstream_credential, service))
     };
     let (index, credential, service) = match command.service {
-        crate::GitService::UploadPack => read(AllowedService::UploadPack)?,
-        crate::GitService::UploadArchive => read(AllowedService::UploadArchive)?,
-        crate::GitService::ReceivePack => {
+        crate::command::GitService::UploadPack => read(AllowedService::UploadPack)?,
+        crate::command::GitService::UploadArchive => read(AllowedService::UploadArchive)?,
+        crate::command::GitService::ReceivePack => {
             let grant = config.policy.authorize_write(identity, &repo)?;
             let service = AllowedService::ReceivePack {
                 push_rules: grant.push.clone(),
@@ -225,7 +225,7 @@ async fn relay<L: gr_audit::Log>(
     audit: &L,
     mut entry: gr_audit::Entry,
     plan: Plan,
-    git_protocol: Option<crate::GitProtocol>,
+    git_protocol: Option<crate::command::GitProtocol>,
     abort: &tokio_util::sync::CancellationToken,
 ) {
     let target = gr_upstream::Target {
@@ -263,7 +263,9 @@ async fn relay<L: gr_audit::Log>(
         setup.config.limits.upstream_timeout.get(),
         upstream.exec(
             &command,
-            git_protocol.as_ref().map(crate::GitProtocol::as_str),
+            git_protocol
+                .as_ref()
+                .map(crate::command::GitProtocol::as_str),
         ),
     );
     let started = tokio::select! {
