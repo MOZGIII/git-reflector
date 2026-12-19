@@ -126,8 +126,8 @@ pub enum CredentialError {
     PassphraseWithoutKeyFile,
 
     /// `passphrase_env` isn't something an environment variable can be called.
-    #[error("`passphrase_env` = {0:?} is not an environment variable name")]
-    EnvName(String),
+    #[error("`passphrase_env`: {0}")]
+    EnvName(#[from] ParseEnvVarNameError),
 
     /// `agent` is neither `*` nor a fingerprint.
     #[error("`agent` must be \"*\" or a \"SHA256:...\" fingerprint, not {0:?}")]
@@ -160,10 +160,7 @@ pub fn parse(
         (None, Some(path)) => {
             let passphrase_env = raw
                 .passphrase_env
-                .map(|name| {
-                    name.parse::<EnvVarName>()
-                        .map_err(|error| CredentialError::EnvName(error.0))
-                })
+                .map(|name| name.parse::<EnvVarName>())
                 .transpose()?;
             Ok(Credential::KeyFile(KeyFile {
                 path: paths.resolve(&path),
