@@ -5,10 +5,10 @@ edition = "2024"
 publish = false
 
 [dependencies]
-gr-config = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 
 russh = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 
 [lints]
 workspace = true

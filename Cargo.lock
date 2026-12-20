@@ -890,6 +890,7 @@ dependencies = [
  "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
+ "gr-ssh-core",
  "indoc",
  "mitsein",
  "serde",
@@ -977,9 +978,9 @@ dependencies = [
 name = "gr-ssh-core"
 version = "0.1.0"
 dependencies = [
- "gr-config",
  "gr-nonzero-duration",
  "russh",
+ "serde",
 ]
 
 [[package]]

@@ -29,7 +29,7 @@ pub struct Target<'a> {
     pub agent: Option<&'a gr_config::AgentLocation>,
 
     /// Which key exchanges to take.
-    pub key_exchange: gr_config::KeyExchangePolicy,
+    pub key_exchange: gr_ssh_core::KeyExchangePolicy,
 
     /// How long the host has to accept the connection and finish the key exchange, and then
     /// again to log the reflector in, every credential of the chain together.

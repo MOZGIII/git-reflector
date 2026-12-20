@@ -27,7 +27,7 @@ pub struct Config {
     pub agent: Option<AgentLocation>,
 
     /// Which SSH key exchanges the reflector takes, from clients and with upstreams.
-    pub key_exchange: KeyExchangePolicy,
+    pub key_exchange: gr_ssh_core::KeyExchangePolicy,
 
     /// Limits on clients.
     pub limits: Limits,
@@ -45,18 +45,6 @@ pub struct Config {
 
     /// Who may reach what, and with which credential.
     pub policy: gr_policy::Policy<std::sync::Arc<credential::Chain>>,
-}
-
-/// Which SSH key exchanges the reflector takes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum KeyExchangePolicy {
-    /// Post-quantum hybrids first, then classical ones for peers without them.
-    #[default]
-    PostQuantumFirst,
-
-    /// Post-quantum hybrids only: a peer without one can't connect.
-    PostQuantumOnly,
 }
 
 /// Limits on clients.

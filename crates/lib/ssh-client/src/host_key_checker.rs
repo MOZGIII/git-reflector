@@ -168,7 +168,7 @@ mod tests {
                 known_hosts.as_ref(),
             ),
             agent: None,
-            key_exchange: gr_config::KeyExchangePolicy::default(),
+            key_exchange: gr_ssh_core::KeyExchangePolicy::default(),
             timeout: gr_config::Limits::DEFAULT.upstream_timeout,
         };
         let (check, _) = super::HostKeyChecker::new(&target);

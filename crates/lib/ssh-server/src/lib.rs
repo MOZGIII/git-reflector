@@ -162,12 +162,12 @@ pub async fn serve_on<L: gr_audit_log::Log>(
     Ok(())
 }
 
-/// The russh server configuration for each [`gr_config::KeyExchangePolicy`] setting.
+/// The russh server configuration for each [`gr_ssh_core::KeyExchangePolicy`] setting.
 struct SessionConfigs {
-    /// For [`gr_config::KeyExchangePolicy::PostQuantumFirst`].
+    /// For [`gr_ssh_core::KeyExchangePolicy::PostQuantumFirst`].
     post_quantum_first: std::sync::Arc<russh::server::Config>,
 
-    /// For [`gr_config::KeyExchangePolicy::PostQuantumOnly`].
+    /// For [`gr_ssh_core::KeyExchangePolicy::PostQuantumOnly`].
     post_quantum_only: std::sync::Arc<russh::server::Config>,
 }
 
@@ -189,19 +189,19 @@ impl SessionConfigs {
             })
         };
         Self {
-            post_quantum_first: config(gr_config::KeyExchangePolicy::PostQuantumFirst),
-            post_quantum_only: config(gr_config::KeyExchangePolicy::PostQuantumOnly),
+            post_quantum_first: config(gr_ssh_core::KeyExchangePolicy::PostQuantumFirst),
+            post_quantum_only: config(gr_ssh_core::KeyExchangePolicy::PostQuantumOnly),
         }
     }
 
     /// The configuration for `key_exchange`.
     fn for_key_exchange(
         &self,
-        key_exchange: gr_config::KeyExchangePolicy,
+        key_exchange: gr_ssh_core::KeyExchangePolicy,
     ) -> std::sync::Arc<russh::server::Config> {
         std::sync::Arc::clone(match key_exchange {
-            gr_config::KeyExchangePolicy::PostQuantumFirst => &self.post_quantum_first,
-            gr_config::KeyExchangePolicy::PostQuantumOnly => &self.post_quantum_only,
+            gr_ssh_core::KeyExchangePolicy::PostQuantumFirst => &self.post_quantum_first,
+            gr_ssh_core::KeyExchangePolicy::PostQuantumOnly => &self.post_quantum_only,
         })
     }
 }
