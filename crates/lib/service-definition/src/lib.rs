@@ -72,7 +72,7 @@ impl Definition {
             Description=git-reflector: a git proxy for git over SSH
             After=network.target
 
-            [Definition]
+            [Service]
             ExecStart={exec}
             {environment}Restart=on-failure
             TimeoutStopSec={stop_timeout}
@@ -185,6 +185,10 @@ mod tests {
         ));
         assert!(unit.contains("Environment=\"SSH_AUTH_SOCK=/run/user/1000/ssh-agent.socket\"\n"));
         assert!(unit.contains("TimeoutStopSec=75\n"));
+        // The sections systemd reads, each by its own name.
+        for section in ["[Unit]\n", "[Service]\n", "[Install]\n"] {
+            assert!(unit.contains(section), "{section}{unit}");
+        }
         assert!(!service(None).systemd_unit().contains("Environment"));
         // systemd expands no variables in Environment=, so `$` stays as it is there.
         let dollar = service(Some("/tmp/a$b")).systemd_unit();
