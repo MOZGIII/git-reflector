@@ -83,7 +83,7 @@ pub fn load(
     let mut failed = std::collections::HashSet::new();
     for (name, chain) in &config.credentials {
         for (index, credential) in chain.credentials.iter().enumerate() {
-            let gr_config::Credential::KeyFile(key_file) = credential else {
+            let gr_ssh_client_core::Credential::KeyFile(key_file) = credential else {
                 continue;
             };
             if key_files.contains_key(&key_file.path) || failed.contains(&key_file.path) {
@@ -140,7 +140,7 @@ pub fn load(
 
 /// Reads and decrypts the key in `key_file`.
 fn load_key_file(
-    key_file: &gr_config::credential::KeyFile,
+    key_file: &gr_ssh_client_core::KeyFile,
 ) -> Result<ssh_key::PrivateKey, KeyFileError> {
     let text = std::fs::read_to_string(&key_file.path).map_err(KeyFileError::Read)?;
     let passphrase = match &key_file.passphrase_env {

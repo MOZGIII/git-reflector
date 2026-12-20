@@ -26,7 +26,7 @@ pub struct Target<'a> {
     pub host_key_trust: host_key::Trust<'a>,
 
     /// The SSH agent, if not the platform's default.
-    pub agent: Option<&'a gr_config::AgentLocation>,
+    pub agent: Option<&'a gr_ssh_client_core::AgentLocation>,
 
     /// Which key exchanges to take.
     pub key_exchange: gr_ssh_core::KeyExchangePolicy,
@@ -171,7 +171,7 @@ pub type KeyFiles =
 /// counts them all.
 pub async fn connect(
     target: Target<'_>,
-    credentials: &Slice1<gr_config::Credential>,
+    credentials: &Slice1<gr_ssh_client_core::Credential>,
     key_files: &KeyFiles,
 ) -> Result<Connection, ConnectError> {
     let address = target.address;
@@ -214,7 +214,7 @@ pub async fn connect(
 async fn log_in_with_first(
     mut handle: russh::client::Handle<HostKeyChecker>,
     target: Target<'_>,
-    credentials: &Slice1<gr_config::Credential>,
+    credentials: &Slice1<gr_ssh_client_core::Credential>,
     key_files: &KeyFiles,
 ) -> Result<Connection, Vec1<LoginError>> {
     let (first, rest) = credentials.split_first();
@@ -249,7 +249,7 @@ async fn log_in_with_first(
 async fn log_in_with(
     handle: &mut russh::client::Handle<HostKeyChecker>,
     target: Target<'_>,
-    credential: &gr_config::Credential,
+    credential: &gr_ssh_client_core::Credential,
     key_files: &KeyFiles,
 ) -> Result<(), LoginError> {
     let session = |error| LoginError::Session(Box::new(error));
@@ -261,7 +261,7 @@ async fn log_in_with(
         .map_err(session)?
         .flatten();
     match credential {
-        gr_config::Credential::KeyFile(key_file) => {
+        gr_ssh_client_core::Credential::KeyFile(key_file) => {
             let key = key_files
                 .get(&key_file.path)
                 .ok_or_else(|| LoginError::KeyFileNotLoaded(key_file.path.clone()))?;
@@ -279,7 +279,7 @@ async fn log_in_with(
                 })
             }
         }
-        gr_config::Credential::Agent(selector) => {
+        gr_ssh_client_core::Credential::Agent(selector) => {
             let mut agent = agent::connect(target.agent).await?;
             let keys = agent::keys(&mut agent, selector)
                 .await?

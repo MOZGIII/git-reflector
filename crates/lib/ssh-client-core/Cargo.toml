@@ -1,0 +1,12 @@
+[package]
+name = "gr-ssh-client-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ssh-key = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

@@ -56,68 +56,7 @@ pub struct Chain {
     pub name: Name,
 
     /// The credentials, in the order to try them.
-    pub credentials: Vec1<Credential>,
-}
-
-/// How to log in to an upstream host.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Credential {
-    /// With a key held by the SSH agent.
-    Agent(AgentKeySelector),
-
-    /// With a private key file.
-    KeyFile(KeyFile),
-}
-
-/// Which keys in the SSH agent to try.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AgentKeySelector {
-    /// Every key, in the agent's order.
-    Any,
-
-    /// The key with this fingerprint.
-    Fingerprint(ssh_key::Fingerprint),
-}
-
-/// A private key file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyFile {
-    /// Where the key is.
-    pub path: std::path::PathBuf,
-
-    /// The environment variable that holds the passphrase, if the key has one.
-    pub passphrase_env: Option<EnvVarName>,
-}
-
-/// The name of an environment variable: letters, digits and `_`, not starting with a digit.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct EnvVarName(String);
-
-/// A string that isn't a valid environment variable name.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("invalid environment variable name {0:?}")]
-pub struct ParseEnvVarNameError(pub String);
-
-impl std::str::FromStr for EnvVarName {
-    type Err = ParseEnvVarNameError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let valid = !s.is_empty()
-            && !s.starts_with(|c: char| c.is_ascii_digit())
-            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        if valid {
-            Ok(Self(s.to_owned()))
-        } else {
-            Err(ParseEnvVarNameError(s.to_owned()))
-        }
-    }
-}
-
-impl EnvVarName {
-    /// The name as the configuration spells it.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+    pub credentials: Vec1<gr_ssh_client_core::Credential>,
 }
 
 /// Why a credential entry is invalid.
@@ -133,7 +72,7 @@ pub enum ParseError {
 
     /// `passphrase_env` isn't something an environment variable can be called.
     #[error("`passphrase_env`: {0}")]
-    EnvName(#[from] ParseEnvVarNameError),
+    EnvName(#[from] gr_ssh_client_core::ParseEnvVarNameError),
 
     /// `agent` is neither `*` nor a fingerprint.
     #[error("`agent` must be \"*\" or a \"SHA256:...\" fingerprint, not {0:?}")]
@@ -144,14 +83,14 @@ pub enum ParseError {
 pub(crate) fn parse(
     raw: crate::file::Credential,
     bases: crate::PathBases<'_>,
-) -> Result<Credential, ParseError> {
+) -> Result<gr_ssh_client_core::Credential, ParseError> {
     match (raw.agent, raw.key_file) {
         (Some(agent), None) => {
             if raw.passphrase_env.is_some() {
                 return Err(ParseError::PassphraseWithoutKeyFile);
             }
             let key = if agent == "*" {
-                AgentKeySelector::Any
+                gr_ssh_client_core::AgentKeySelector::Any
             } else {
                 // Only SHA-256 fingerprints: they are what `ssh-add -l` prints by default.
                 let fingerprint = agent
@@ -159,19 +98,21 @@ pub(crate) fn parse(
                     .ok()
                     .filter(|f| f.is_sha256())
                     .ok_or_else(|| ParseError::Fingerprint(agent.clone()))?;
-                AgentKeySelector::Fingerprint(fingerprint)
+                gr_ssh_client_core::AgentKeySelector::Fingerprint(fingerprint)
             };
-            Ok(Credential::Agent(key))
+            Ok(gr_ssh_client_core::Credential::Agent(key))
         }
         (None, Some(path)) => {
             let passphrase_env = raw
                 .passphrase_env
-                .map(|name| name.parse::<EnvVarName>())
+                .map(|name| name.parse::<gr_ssh_client_core::EnvVarName>())
                 .transpose()?;
-            Ok(Credential::KeyFile(KeyFile {
-                path: bases.resolve(&path),
-                passphrase_env,
-            }))
+            Ok(gr_ssh_client_core::Credential::KeyFile(
+                gr_ssh_client_core::KeyFile {
+                    path: bases.resolve(&path),
+                    passphrase_env,
+                },
+            ))
         }
         _ => Err(ParseError::NotExactlyOneKind),
     }

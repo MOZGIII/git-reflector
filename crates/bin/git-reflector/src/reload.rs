@@ -201,8 +201,8 @@ fn watched_files(
         .values()
         .flat_map(|chain| chain.credentials.iter())
         .filter_map(|credential| match credential {
-            gr_config::Credential::KeyFile(key_file) => Some(key_file.path.clone()),
-            gr_config::Credential::Agent(_) => None,
+            gr_ssh_client_core::Credential::KeyFile(key_file) => Some(key_file.path.clone()),
+            gr_ssh_client_core::Credential::Agent(_) => None,
         });
     std::iter::once(config_path.to_owned())
         .chain(config.known_hosts.clone())

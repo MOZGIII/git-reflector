@@ -8,6 +8,7 @@ publish = false
 gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
 gr-repo-url = { workspace = true }
+gr-ssh-client-core = { workspace = true }
 gr-ssh-core = { workspace = true }
 
 mitsein = { workspace = true }

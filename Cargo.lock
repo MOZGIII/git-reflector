@@ -852,6 +852,7 @@ dependencies = [
  "gr-policy",
  "gr-repo-url",
  "gr-ssh-client",
+ "gr-ssh-client-core",
  "gr-ssh-server",
  "indoc",
  "mitsein",
@@ -890,6 +891,7 @@ dependencies = [
  "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
+ "gr-ssh-client-core",
  "gr-ssh-core",
  "indoc",
  "mitsein",
@@ -960,9 +962,9 @@ version = "0.1.0"
 dependencies = [
  "base64ct",
  "envfury",
- "gr-config",
  "gr-nonzero-duration",
  "gr-repo-url",
+ "gr-ssh-client-core",
  "gr-ssh-core",
  "hmac",
  "mitsein",
@@ -972,6 +974,14 @@ dependencies = [
  "ssh-key",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "gr-ssh-client-core"
+version = "0.1.0"
+dependencies = [
+ "ssh-key",
+ "thiserror",
 ]
 
 [[package]]

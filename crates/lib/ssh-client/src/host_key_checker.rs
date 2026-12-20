@@ -169,7 +169,7 @@ mod tests {
             ),
             agent: None,
             key_exchange: gr_ssh_core::KeyExchangePolicy::default(),
-            timeout: gr_config::Limits::DEFAULT.upstream_timeout,
+            timeout: gr_nonzero_duration::NonZeroDuration::from_secs(30).unwrap(),
         };
         let (check, _) = super::HostKeyChecker::new(&target);
         check.check(&russh::keys::PublicKeyOrCertificate::PublicKey {

@@ -6,8 +6,6 @@ pub mod file;
 
 use mitsein::prelude::*;
 
-pub use self::credential::Credential;
-
 /// A checked configuration.
 #[derive(Debug)]
 pub struct Config {
@@ -24,7 +22,7 @@ pub struct Config {
     pub known_hosts: Option<std::path::PathBuf>,
 
     /// The SSH agent, if not the platform's default.
-    pub agent: Option<AgentLocation>,
+    pub agent: Option<gr_ssh_client_core::AgentLocation>,
 
     /// Which SSH key exchanges the reflector takes, from clients and with upstreams.
     pub key_exchange: gr_ssh_core::KeyExchangePolicy,
@@ -121,16 +119,6 @@ impl Limits {
             upstream_timeout,
         })
     }
-}
-
-/// Where the SSH agent is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AgentLocation {
-    /// A Unix socket, or a Windows named pipe.
-    Path(std::path::PathBuf),
-
-    /// PuTTY's Pageant, on Windows.
-    Pageant,
 }
 
 /// What is wrong with a configuration.
@@ -477,8 +465,8 @@ impl Config {
             audit_log: raw.audit_log.map(|p| bases.resolve(&p)),
             known_hosts: raw.known_hosts.map(|p| bases.resolve(&p)),
             agent: raw.agent.map(|agent| match agent.as_str() {
-                "pageant" => AgentLocation::Pageant,
-                path => AgentLocation::Path(bases.resolve(path)),
+                "pageant" => gr_ssh_client_core::AgentLocation::Pageant,
+                path => gr_ssh_client_core::AgentLocation::Path(bases.resolve(path)),
             }),
             key_exchange: raw.key_exchange,
             identities,

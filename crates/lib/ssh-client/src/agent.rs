@@ -52,13 +52,13 @@ pub enum KeysError {
 
 /// Connects to the agent at `location`, or to the platform's default agent.
 pub(crate) async fn connect(
-    location: Option<&gr_config::AgentLocation>,
+    location: Option<&gr_ssh_client_core::AgentLocation>,
 ) -> Result<Client, ConnectError> {
     #[cfg(unix)]
     {
         let path = match location {
-            Some(gr_config::AgentLocation::Path(path)) => path.clone(),
-            Some(gr_config::AgentLocation::Pageant) => {
+            Some(gr_ssh_client_core::AgentLocation::Path(path)) => path.clone(),
+            Some(gr_ssh_client_core::AgentLocation::Pageant) => {
                 return Err(ConnectError::Unsupported("Pageant"));
             }
             None => envfury::maybe::<std::path::PathBuf>("SSH_AUTH_SOCK")?
@@ -77,7 +77,7 @@ pub(crate) async fn connect(
         /// The pipe Windows' own OpenSSH agent listens on.
         const OPENSSH_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
         let path = match location {
-            Some(gr_config::AgentLocation::Pageant) => {
+            Some(gr_ssh_client_core::AgentLocation::Pageant) => {
                 let client = russh::keys::agent::client::AgentClient::connect_pageant()
                     .await
                     .map_err(|error| ConnectError::Connect {
@@ -86,7 +86,7 @@ pub(crate) async fn connect(
                     })?;
                 return Ok(client.dynamic());
             }
-            Some(gr_config::AgentLocation::Path(path)) => path.clone(),
+            Some(gr_ssh_client_core::AgentLocation::Path(path)) => path.clone(),
             None => envfury::maybe::<std::path::PathBuf>("SSH_AUTH_SOCK")?
                 .unwrap_or_else(|| OPENSSH_PIPE.into()),
         };
@@ -108,15 +108,15 @@ pub(crate) async fn connect(
 /// The agent's keys that `selector` picks, in the agent's order, or `None` if it picks none.
 pub(crate) async fn keys(
     agent: &mut Client,
-    selector: &gr_config::credential::AgentKeySelector,
+    selector: &gr_ssh_client_core::AgentKeySelector,
 ) -> Result<Option<Vec1<ssh_key::PublicKey>>, ListError> {
     let keys: Vec<_> = list(agent)
         .await?
         .into_iter()
         .map(|(key, _)| key)
         .filter(|key| match selector {
-            gr_config::credential::AgentKeySelector::Any => true,
-            gr_config::credential::AgentKeySelector::Fingerprint(fingerprint) => {
+            gr_ssh_client_core::AgentKeySelector::Any => true,
+            gr_ssh_client_core::AgentKeySelector::Fingerprint(fingerprint) => {
                 key.fingerprint(ssh_key::HashAlg::Sha256) == *fingerprint
             }
         })
@@ -141,7 +141,7 @@ async fn list(agent: &mut Client) -> Result<Vec<(ssh_key::PublicKey, String)>, L
 /// The public keys in the agent at `location`, or in the platform's default agent, with their
 /// comments.
 pub async fn keys_at(
-    location: Option<&gr_config::AgentLocation>,
+    location: Option<&gr_ssh_client_core::AgentLocation>,
 ) -> Result<Vec<(ssh_key::PublicKey, String)>, KeysError> {
     Ok(list(&mut connect(location).await?).await?)
 }

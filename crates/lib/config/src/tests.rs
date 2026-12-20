@@ -110,7 +110,7 @@ fn full_config() {
     assert_eq!(c.listen, "0.0.0.0:2200".parse().unwrap());
     assert_eq!(c.host_keys.as_slice(), [base().join("host_ed25519_key")]);
     assert_eq!(c.audit_log, Some(base().join("audit.jsonl")));
-    assert_eq!(c.agent, Some(crate::AgentLocation::Pageant));
+    assert_eq!(c.agent, Some(gr_ssh_client_core::AgentLocation::Pageant));
     assert_eq!(c.identities.len(), 3);
     assert_eq!(c.credentials.len(), 3);
     assert_eq!(c.policy.rewrites.len(), 3);
@@ -163,16 +163,18 @@ fn full_config() {
     let dep = &c.credentials[&"dep".parse().unwrap()].credentials;
     assert_eq!(
         dep.as_slice(),
-        [crate::Credential::KeyFile(crate::credential::KeyFile {
-            path: "/nonexistent/key".into(),
-            passphrase_env: Some("DEP_PASS".parse().unwrap()),
-        })]
+        [gr_ssh_client_core::Credential::KeyFile(
+            gr_ssh_client_core::KeyFile {
+                path: "/nonexistent/key".into(),
+                passphrase_env: Some("DEP_PASS".parse().unwrap()),
+            }
+        )]
     );
     let me = &c.credentials[&"me".parse().unwrap()].credentials;
     assert_eq!(me.len().get(), 2);
     assert_eq!(
         me[1],
-        crate::Credential::Agent(crate::credential::AgentKeySelector::Any),
+        gr_ssh_client_core::Credential::Agent(gr_ssh_client_core::AgentKeySelector::Any),
         "credentials keep their order"
     );
 }

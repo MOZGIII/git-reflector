@@ -12,6 +12,7 @@ gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
 gr-repo-url = { workspace = true }
 gr-ssh-client = { workspace = true }
+gr-ssh-client-core = { workspace = true }
 gr-ssh-server = { workspace = true }
 
 clap = { workspace = true, features = ["derive", "env"] }
