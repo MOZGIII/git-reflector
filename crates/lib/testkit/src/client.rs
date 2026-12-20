@@ -120,7 +120,7 @@ pub async fn collect_output(channel: &mut russh::Channel<russh::client::Msg>) ->
             }
         }
     };
-    tokio::time::timeout(crate::WAIT_TIMEOUT, reading)
+    tokio::time::timeout(crate::WAIT_TIMEOUT.get(), reading)
         .await
         .expect("the channel didn't close in time");
     output

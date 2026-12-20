@@ -6,7 +6,7 @@ pub const NAME: &str = "git-reflector";
 
 /// How long the service manager waits for the reflector to stop before it kills it:
 /// [`SHUTDOWN_GRACE`](crate::SHUTDOWN_GRACE), and some time to spare.
-const STOP_TIMEOUT: std::time::Duration =
+const STOP_TIMEOUT: gr_config::NonZeroDuration =
     crate::SHUTDOWN_GRACE.saturating_add(std::time::Duration::from_secs(15));
 
 /// The service manager of this platform.
@@ -67,7 +67,7 @@ impl Service {
                 format!("Environment={}\n", systemd_quote_value(&assignment))
             })
             .unwrap_or_default();
-        let stop_timeout = STOP_TIMEOUT.as_secs();
+        let stop_timeout = STOP_TIMEOUT.get().as_secs();
         indoc::formatdoc!(
             "
             [Unit]
@@ -95,7 +95,7 @@ impl Service {
             .collect::<Vec<_>>()
             .join("\n        ");
         let log = xml_escape(&log.display().to_string());
-        let stop_timeout = STOP_TIMEOUT.as_secs();
+        let stop_timeout = STOP_TIMEOUT.get().as_secs();
         indoc::formatdoc!(
             r#"
             <?xml version="1.0" encoding="UTF-8"?>

@@ -999,6 +999,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gr-audit-log",
+ "gr-config",
  "gr-config-loader",
  "gr-ssh-client",
  "gr-ssh-server",

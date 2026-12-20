@@ -34,7 +34,7 @@ async fn an_empty_git_protocol_is_refused() {
     let alice = scenario.alice().await;
     let mut channel = alice.channel().await;
     channel.set_env(true, "GIT_PROTOCOL", "").await.unwrap();
-    let reply = tokio::time::timeout(gr_testkit::WAIT_TIMEOUT, channel.wait())
+    let reply = tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), channel.wait())
         .await
         .unwrap();
     assert!(
@@ -374,7 +374,7 @@ async fn a_graceful_stop_waits_for_a_transfer_and_then_finishes() {
         .await;
     assert_eq!(output.exit_status, Some(0));
     let mut reflector = scenario.reflector;
-    assert!(reflector.stop_within(gr_testkit::WAIT_TIMEOUT).await);
+    assert!(reflector.stop_within(gr_testkit::WAIT_TIMEOUT.get()).await);
 }
 
 /// A limit of one second for the upstream, so the timeout tests take a second.
@@ -524,7 +524,7 @@ async fn a_hard_stop_ends_a_transfer_whose_client_stopped_reading() {
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     let mut reflector = scenario.reflector;
     assert!(
-        reflector.abort_within(gr_testkit::WAIT_TIMEOUT).await,
+        reflector.abort_within(gr_testkit::WAIT_TIMEOUT.get()).await,
         "the reflector didn't stop"
     );
     let entry = reflector.audit.wait_for(0).await;
@@ -566,7 +566,7 @@ async fn a_large_push_in_small_pieces_goes_through_promptly() {
     assert_eq!(output.exit_status, Some(0), "{output:?}");
     let entry = scenario.reflector.audit.wait_for(0).await;
     assert_eq!(entry.refs.len(), 35_000);
-    assert!(started.elapsed() < gr_testkit::WAIT_TIMEOUT);
+    assert!(started.elapsed() < gr_testkit::WAIT_TIMEOUT.get());
 }
 
 #[tokio::test(flavor = "multi_thread")]

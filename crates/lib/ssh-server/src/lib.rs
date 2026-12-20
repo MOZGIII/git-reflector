@@ -13,18 +13,22 @@ use self::slots::{IdentitySlot, IdentitySlots};
 pub use self::command::Command;
 
 /// How long a client gets between a failed login attempt and the next.
-const AUTH_REJECTION_TIME: std::time::Duration = std::time::Duration::from_millis(500);
+const AUTH_REJECTION_TIME: gr_config::NonZeroDuration =
+    gr_config::NonZeroDuration::from_millis(std::num::NonZeroU64::new(500).unwrap());
 
 /// How long a session gets to say goodbye: to send its disconnect, and then to end. A client
 /// that stopped reading never lets the disconnect through, so its connection is dropped then.
-const GOODBYE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+const GOODBYE_GRACE: gr_config::NonZeroDuration =
+    gr_config::NonZeroDuration::from_secs(std::num::NonZeroU64::new(2).unwrap());
 
 /// How long a client connection may stay idle before it is dropped.
-const INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
+const INACTIVITY_TIMEOUT: gr_config::NonZeroDuration =
+    gr_config::NonZeroDuration::from_secs(std::num::NonZeroU64::new(3600).unwrap());
 
 /// How long to wait before accepting again after `accept` fails, such as when the process is
 /// out of file descriptors.
-const ACCEPT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
+const ACCEPT_RETRY_DELAY: gr_config::NonZeroDuration =
+    gr_config::NonZeroDuration::from_millis(std::num::NonZeroU64::new(100).unwrap());
 
 /// What the server works from: the configuration, and the files it names, read in advance.
 #[derive(Debug)]
@@ -109,7 +113,7 @@ pub async fn serve_on<L: gr_audit_log::Log>(
                 Ok(accepted) => accepted,
                 Err(error) => {
                     tracing::warn!("accepting a connection: {error}");
-                    tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
+                    tokio::time::sleep(ACCEPT_RETRY_DELAY.get()).await;
                     continue;
                 }
             },
@@ -174,10 +178,10 @@ impl SessionConfigs {
             std::sync::Arc::new(russh::server::Config {
                 methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]),
                 keys: host_keys.to_vec(),
-                auth_rejection_time: AUTH_REJECTION_TIME,
+                auth_rejection_time: AUTH_REJECTION_TIME.get(),
                 auth_rejection_time_initial: Some(std::time::Duration::ZERO),
-                inactivity_timeout: Some(INACTIVITY_TIMEOUT),
-                keepalive_interval: Some(gr_ssh_core::KEEPALIVE_INTERVAL),
+                inactivity_timeout: Some(INACTIVITY_TIMEOUT.get()),
+                keepalive_interval: Some(gr_ssh_core::KEEPALIVE_INTERVAL.get()),
                 keepalive_max: gr_ssh_core::KEEPALIVE_MAX,
                 nodelay: true,
                 preferred: gr_ssh_core::preferred_algorithms(key_exchange),
@@ -249,8 +253,10 @@ async fn serve<L: gr_audit_log::Log>(
     // Dropping the session, when it doesn't end in time, closes the stream.
     let goodbye = async |session: &mut russh::server::RunningSession<Connection<L>>,
                          reason: &'static str| {
-        let _ = tokio::time::timeout(GOODBYE_GRACE, end(reason)).await;
-        tokio::time::timeout(GOODBYE_GRACE, session).await.ok()
+        let _ = tokio::time::timeout(GOODBYE_GRACE.get(), end(reason)).await;
+        tokio::time::timeout(GOODBYE_GRACE.get(), session)
+            .await
+            .ok()
     };
     let logged_in = tokio::select! {
         result = &mut session => Err(Some(result)),

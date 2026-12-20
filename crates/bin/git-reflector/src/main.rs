@@ -699,7 +699,8 @@ fn serve(
 }
 
 /// How long transfers in progress get to finish after the first stop signal.
-const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
+const SHUTDOWN_GRACE: gr_config::NonZeroDuration =
+    gr_config::NonZeroDuration::from_secs(std::num::NonZeroU64::new(60).unwrap());
 
 /// Turns stop signals into `shutdown`: the first one drains the server, and a second one, or
 /// [`SHUTDOWN_GRACE`] later, aborts what is still running.
@@ -711,12 +712,12 @@ async fn stop_on_signals(shutdown: gr_ssh_server::ShutdownTokens) {
     tracing::info!(
         "stopping: taking no new requests; transfers in progress get {}s to finish, or stop \
          again to cut them off",
-        SHUTDOWN_GRACE.as_secs()
+        SHUTDOWN_GRACE.get().as_secs()
     );
     shutdown.drain.cancel();
     tokio::select! {
         _ = stop_signal() => tracing::info!("stopping now"),
-        () = tokio::time::sleep(SHUTDOWN_GRACE) => {
+        () = tokio::time::sleep(SHUTDOWN_GRACE.get()) => {
             tracing::info!("the grace period is over: cutting off transfers in progress");
         }
     }

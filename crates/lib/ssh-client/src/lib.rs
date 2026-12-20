@@ -10,7 +10,8 @@ use mitsein::prelude::*;
 pub use self::known_hosts::KnownHosts;
 
 /// How long a connection may stay idle before it is dropped.
-const INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
+const INACTIVITY_TIMEOUT: gr_config::NonZeroDuration =
+    gr_config::NonZeroDuration::from_secs(std::num::NonZeroU64::new(3600).unwrap());
 
 /// What to connect to, and how to tell it is the right host.
 #[derive(Debug, Clone, Copy)]
@@ -176,8 +177,8 @@ pub async fn connect(
     let target_name = format!("{}:{port}", address.host);
 
     let config = std::sync::Arc::new(russh::client::Config {
-        inactivity_timeout: Some(INACTIVITY_TIMEOUT),
-        keepalive_interval: Some(gr_ssh_core::KEEPALIVE_INTERVAL),
+        inactivity_timeout: Some(INACTIVITY_TIMEOUT.get()),
+        keepalive_interval: Some(gr_ssh_core::KEEPALIVE_INTERVAL.get()),
         keepalive_max: gr_ssh_core::KEEPALIVE_MAX,
         preferred: gr_ssh_core::preferred_algorithms(target.key_exchange),
         ..Default::default()

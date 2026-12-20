@@ -3,11 +3,13 @@
 
 /// How long after a change to the setup's files the reload waits for more changes, so that an
 /// edit made in several writes leads to one reload.
-const SETTLE_TIME: std::time::Duration = std::time::Duration::from_millis(200);
+const SETTLE_TIME: gr_config::NonZeroDuration =
+    gr_config::NonZeroDuration::from_millis(std::num::NonZeroU64::new(200).unwrap());
 
 /// How often a directory that couldn't be watched, as one that doesn't exist yet, is tried
 /// again.
-const WATCH_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+const WATCH_RETRY: gr_config::NonZeroDuration =
+    gr_config::NonZeroDuration::from_secs(std::num::NonZeroU64::new(30).unwrap());
 
 /// The most symlinks followed while resolving one path, as the kernel limits them.
 const MAX_SYMLINKS: usize = 40;
@@ -141,7 +143,7 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
 
         // Waits for a change to one of the files, or for a directory that couldn't be watched
         // to appear, then for the changes to settle.
-        let mut retry = tokio::time::Instant::now() + WATCH_RETRY;
+        let mut retry = tokio::time::Instant::now() + WATCH_RETRY.get();
         loop {
             tokio::select! {
                 event = events.recv() => match event {
@@ -155,18 +157,18 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
                     if unwatched.iter().any(|dir| dir.is_dir()) {
                         break;
                     }
-                    retry = tokio::time::Instant::now() + WATCH_RETRY;
+                    retry = tokio::time::Instant::now() + WATCH_RETRY.get();
                 }
             }
         }
-        let mut settled = tokio::time::Instant::now() + SETTLE_TIME;
+        let mut settled = tokio::time::Instant::now() + SETTLE_TIME.get();
         loop {
             tokio::select! {
                 () = tokio::time::sleep_until(settled) => break,
                 event = events.recv() => match event {
                     None => return,
                     Some(Ok(event)) if files.is_changed_by(&event) => {
-                        settled = tokio::time::Instant::now() + SETTLE_TIME;
+                        settled = tokio::time::Instant::now() + SETTLE_TIME.get();
                     }
                     Some(_) => {}
                 },

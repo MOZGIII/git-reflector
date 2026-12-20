@@ -35,7 +35,8 @@ pub struct Request<L> {
 
 /// How long the client gets to acknowledge the end of its channel, and how long any last
 /// message to either side may take.
-const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+const CLOSE_GRACE: gr_config::NonZeroDuration =
+    gr_config::NonZeroDuration::from_secs(std::num::NonZeroU64::new(2).unwrap());
 
 /// What the client sees when the upstream can't be reached or logged in to. It leaves out why.
 const UPSTREAM_UNREACHED_MESSAGE: &str = "the reflector couldn't reach the upstream repository";
@@ -576,5 +577,5 @@ async fn relay<L: gr_audit_log::Log>(
 /// may have stopped reading.
 async fn within_grace<F: Future>(future: F) {
     // Whether it got there or not, the request ends.
-    let _ = tokio::time::timeout(CLOSE_GRACE, future).await;
+    let _ = tokio::time::timeout(CLOSE_GRACE.get(), future).await;
 }

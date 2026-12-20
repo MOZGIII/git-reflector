@@ -35,7 +35,7 @@ impl MemoryAuditLog {
     ///
     /// If it doesn't come in time.
     pub async fn wait_for(&self, index: usize) -> gr_audit_log::Entry {
-        self.wait_for_within(index, crate::WAIT_TIMEOUT)
+        self.wait_for_within(index, crate::WAIT_TIMEOUT.get())
             .await
             .unwrap_or_else(|| panic!("no audit entry {index} in time: {:?}", self.entries()))
     }

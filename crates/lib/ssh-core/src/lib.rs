@@ -2,7 +2,8 @@
 //! they keep connections alive.
 
 /// How often a peer that sends nothing is asked whether it is still there.
-pub const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+pub const KEEPALIVE_INTERVAL: gr_config::NonZeroDuration =
+    gr_config::NonZeroDuration::from_secs(std::num::NonZeroU64::new(30).unwrap());
 
 /// How many keepalives in a row may go unanswered before the connection is dropped.
 pub const KEEPALIVE_MAX: usize = 4;

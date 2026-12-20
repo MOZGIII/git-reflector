@@ -86,6 +86,17 @@ impl NonZeroDuration {
         Self(std::time::Duration::from_secs(seconds.get()))
     }
 
+    /// `milliseconds` long.
+    pub const fn from_millis(milliseconds: std::num::NonZeroU64) -> Self {
+        Self(std::time::Duration::from_millis(milliseconds.get()))
+    }
+
+    /// This duration and `more`, or the longest duration there is if that is too long.
+    #[must_use]
+    pub const fn saturating_add(self, more: std::time::Duration) -> Self {
+        Self(self.0.saturating_add(more))
+    }
+
     /// The duration, as a plain [`std::time::Duration`].
     pub const fn get(self) -> std::time::Duration {
         self.0

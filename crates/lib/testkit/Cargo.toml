@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 gr-audit-log = { workspace = true }
+gr-config = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-server = { workspace = true }
