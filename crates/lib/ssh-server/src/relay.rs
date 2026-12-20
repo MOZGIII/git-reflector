@@ -110,9 +110,8 @@ impl AllowedService {
     }
 }
 
-/// What the audit log gets to know of a request before a rule has allowed it. Such a request
-/// can only end refused.
-struct Received {
+/// What the audit log gets to know of every request, whatever becomes of it.
+struct ReceivedRequest {
     /// When the command came in.
     at: std::time::SystemTime,
 
@@ -124,50 +123,33 @@ struct Received {
 
     /// The command, as the client sent it.
     command: String,
-
-    /// The git service the command names, once it has parsed.
-    service: Option<String>,
-
-    /// The upstream repository the request path maps to, once it has resolved.
-    url: Option<String>,
 }
 
-impl Received {
-    /// The entry for the request, ended with `outcome` and `exit_status`.
-    fn ended(
-        self,
-        outcome: gr_audit_log::Outcome,
-        refs: Vec<String>,
-        exit_status: u32,
-    ) -> gr_audit_log::Entry {
+impl ReceivedRequest {
+    /// The entry for the request, ended with `outcome`.
+    fn ended(self, outcome: gr_audit_log::Outcome) -> gr_audit_log::Entry {
         gr_audit_log::Entry {
             ts: gr_audit_log::unix_seconds(self.at),
             peer: self.peer,
             identity: self.identity,
             command: self.command,
-            service: self.service,
-            url: self.url,
             outcome,
-            refs,
-            exit_status,
         }
     }
 
-    /// The entry for the request, refused for `reason` before any rule allowed it.
-    fn denied(self, reason: String) -> gr_audit_log::Entry {
-        let outcome = gr_audit_log::Outcome::Deny {
-            rule: None,
-            upstream_credential_index: None,
-            reason,
-        };
-        self.ended(outcome, Vec::new(), 1)
+    /// The entry for the request, refused for `reason` when it had got as far as `reached`.
+    fn denied(self, reached: gr_audit_log::Reached, reason: String) -> gr_audit_log::Entry {
+        self.ended(gr_audit_log::Outcome::Deny { reached, reason })
     }
 }
 
 /// What the audit log gets to know of a request a rule has allowed.
-struct Authorized {
-    /// What was known before the rule applied.
-    received: Received,
+struct AuthorizedRequest {
+    /// What is known of every request.
+    received: ReceivedRequest,
+
+    /// What the request asks for.
+    asked: gr_audit_log::Asked,
 
     /// The rule that allowed the request.
     rule: gr_audit_log::AppliedRule,
@@ -185,53 +167,51 @@ enum Ending {
     Denied(String),
 }
 
-impl Authorized {
-    /// The entry for the request, which failed for `reason` before it was relayed.
+impl AuthorizedRequest {
+    /// The entry for the request, which failed for `reason` before a login upstream.
     fn failed(self, reason: String) -> gr_audit_log::Entry {
-        let outcome = gr_audit_log::Outcome::Error {
-            rule: self.rule,
-            upstream_credential_index: None,
+        let Self {
+            received,
+            asked,
+            rule,
+        } = self;
+        received.ended(gr_audit_log::Outcome::Error {
+            asked,
+            rule,
+            relayed: None,
             reason,
-        };
-        self.received.ended(outcome, Vec::new(), 1)
+        })
     }
 
-    /// The entry for the request, relayed with the credential at `credential_index` of the
-    /// rule's chain, which updated or tried to update `refs` and came to `ending`.
-    fn relayed(
-        self,
-        credential_index: usize,
-        refs: Vec<String>,
-        ending: Ending,
-    ) -> gr_audit_log::Entry {
-        let Self { received, rule } = self;
-        let upstream_credential_index = Some(credential_index);
-        let (outcome, exit_status) = match ending {
-            Ending::Finished(status) => (
-                gr_audit_log::Outcome::Allow {
+    /// The entry for the request, relayed as `relayed` says, which came to `ending`.
+    fn relayed(self, relayed: gr_audit_log::Relayed, ending: Ending) -> gr_audit_log::Entry {
+        let Self {
+            received,
+            asked,
+            rule,
+        } = self;
+        received.ended(match ending {
+            Ending::Finished(exit_status) => gr_audit_log::Outcome::Allow {
+                asked,
+                rule,
+                relayed,
+                exit_status,
+            },
+            Ending::Failed(reason) => gr_audit_log::Outcome::Error {
+                asked,
+                rule,
+                relayed: Some(relayed),
+                reason,
+            },
+            Ending::Denied(reason) => gr_audit_log::Outcome::Deny {
+                reached: gr_audit_log::Reached::Upstream {
+                    asked,
                     rule,
-                    upstream_credential_index: credential_index,
+                    relayed,
                 },
-                status,
-            ),
-            Ending::Failed(reason) => (
-                gr_audit_log::Outcome::Error {
-                    rule,
-                    upstream_credential_index,
-                    reason,
-                },
-                1,
-            ),
-            Ending::Denied(reason) => (
-                gr_audit_log::Outcome::Deny {
-                    rule: Some(rule),
-                    upstream_credential_index,
-                    reason,
-                },
-                1,
-            ),
-        };
-        received.ended(outcome, refs, exit_status)
+                reason,
+            },
+        })
     }
 }
 
@@ -249,23 +229,26 @@ pub async fn handle<L: gr_audit_log::Log>(request: Request<L>) {
         shutdown,
         audit,
     } = request;
-    let mut received = Received {
+    let received = ReceivedRequest {
         at: received_at,
         peer,
         identity: identity.to_string(),
         command: command.clone(),
-        service: None,
-        url: None,
     };
     if shutdown.is_stopping() {
         let reason = "the reflector is shutting down".to_owned();
-        record(&audit, received.denied(reason.clone())).await;
+        let entry = received.denied(gr_audit_log::Reached::Command, reason.clone());
+        record(&audit, entry).await;
         crate::refuse(&client, reason).await;
         return;
     }
-    match decide(&setup.config, &identity, &command, &mut received) {
-        Ok((plan, rule)) => {
-            let authorized = Authorized { received, rule };
+    match decide(&setup.config, &identity, &command) {
+        Ok((plan, asked, rule)) => {
+            let authorized = AuthorizedRequest {
+                received,
+                asked,
+                rule,
+            };
             relay(
                 client,
                 &setup,
@@ -278,8 +261,9 @@ pub async fn handle<L: gr_audit_log::Log>(request: Request<L>) {
             .await;
         }
         Err(refusal) => {
-            record(&audit, received.denied(refusal.to_string())).await;
-            crate::refuse(&client, format!("access denied: {refusal}")).await;
+            let Refusal { reached, error } = *refusal;
+            record(&audit, received.denied(reached, error.to_string())).await;
+            crate::refuse(&client, format!("access denied: {error}")).await;
         }
     }
 }
@@ -304,32 +288,67 @@ enum RefusalError {
     Write(#[from] gr_policy::AuthorizeWriteError),
 }
 
-/// Checks `command` from `identity` against the policy, noting in `received` what it finds
-/// on the way. An allowed request comes with the rule that allowed it.
+/// A refused request: how far it had got, and why it went no further.
+struct Refusal {
+    /// How far the request had got.
+    reached: gr_audit_log::Reached,
+
+    /// Why it is refused.
+    error: RefusalError,
+}
+
+/// Checks `command` from `identity` against the policy. An allowed request comes with what it
+/// asks for and the rule that allowed it.
 fn decide(
     config: &gr_config::Config,
     identity: &gr_policy::IdentityName,
     command: &str,
-    received: &mut Received,
-) -> Result<(Plan, gr_audit_log::AppliedRule), RefusalError> {
-    let command: crate::Command = command.parse()?;
-    received.service = Some(command.service.to_string());
-    let repo = config.policy.resolve(command.path.as_str())?;
-    received.url = Some(repo.exact_spelling());
+) -> Result<(Plan, gr_audit_log::Asked, gr_audit_log::AppliedRule), Box<Refusal>> {
+    let refused = |reached, error| Box::new(Refusal { reached, error });
+    let command: crate::Command = match command.parse() {
+        Ok(command) => command,
+        Err(error) => {
+            return Err(refused(
+                gr_audit_log::Reached::Command,
+                RefusalError::Command(error),
+            ));
+        }
+    };
+    let service = command.service.to_string();
+    let repo = match config.policy.resolve(command.path.as_str()) {
+        Ok(repo) => repo,
+        Err(error) => {
+            return Err(refused(
+                gr_audit_log::Reached::Service(service),
+                error.into(),
+            ));
+        }
+    };
+    let asked = gr_audit_log::Asked {
+        service,
+        url: repo.exact_spelling(),
+    };
     let read = |service| {
         let grant = config.policy.authorize_read(identity, &repo)?;
         Ok::<_, RefusalError>((grant.index, &grant.rule.upstream_credential, service))
     };
-    let (index, credential, service) = match command.service {
-        crate::command::GitService::UploadPack => read(AllowedService::UploadPack)?,
-        crate::command::GitService::UploadArchive => read(AllowedService::UploadArchive)?,
-        crate::command::GitService::ReceivePack => {
-            let grant = config.policy.authorize_write(identity, &repo)?;
-            let service = AllowedService::ReceivePack {
-                push_rules: grant.push.clone(),
-            };
-            (grant.index, &grant.rule.upstream_credential, service)
-        }
+    let authorized = match command.service {
+        crate::command::GitService::UploadPack => read(AllowedService::UploadPack),
+        crate::command::GitService::UploadArchive => read(AllowedService::UploadArchive),
+        crate::command::GitService::ReceivePack => config
+            .policy
+            .authorize_write(identity, &repo)
+            .map(|grant| {
+                let service = AllowedService::ReceivePack {
+                    push_rules: grant.push.clone(),
+                };
+                (grant.index, &grant.rule.upstream_credential, service)
+            })
+            .map_err(RefusalError::from),
+    };
+    let (index, credential, service) = match authorized {
+        Ok(authorized) => authorized,
+        Err(error) => return Err(refused(gr_audit_log::Reached::Repository(asked), error)),
     };
     let rule = gr_audit_log::AppliedRule {
         repository_rule: index,
@@ -340,7 +359,7 @@ fn decide(
         repo,
         credentials: std::sync::Arc::clone(credential),
     };
-    Ok((plan, rule))
+    Ok((plan, asked, rule))
 }
 
 /// Records `entry` in the reflector's log and in `audit`.
@@ -355,7 +374,7 @@ async fn relay<L: gr_audit_log::Log>(
     client: russh::Channel<russh::server::Msg>,
     setup: &crate::Setup,
     audit: &L,
-    authorized: Authorized,
+    authorized: AuthorizedRequest,
     plan: Plan,
     git_protocol: Option<crate::command::GitProtocol>,
     abort: &tokio_util::sync::CancellationToken,
@@ -555,8 +574,12 @@ async fn relay<L: gr_audit_log::Log>(
         .lock()
         .map(|refs| refs.iter().map(ToString::to_string).collect())
         .unwrap_or_default();
-    let entry = authorized.relayed(upstream.credential_index, refs, ending);
-    let status = entry.exit_status;
+    let relayed = gr_audit_log::Relayed {
+        upstream_credential_index: upstream.credential_index,
+        refs,
+    };
+    let entry = authorized.relayed(relayed, ending);
+    let status = entry.exit_status();
     // The client may have gone; the record below is what matters then.
     within_grace(async {
         let _ = client_tx.exit_status(status).await;

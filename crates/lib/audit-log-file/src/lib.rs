@@ -149,15 +149,10 @@ mod tests {
             peer: "127.0.0.1:5000".parse().unwrap(),
             identity: "alice".to_owned(),
             command: command.to_owned(),
-            service: None,
-            url: None,
             outcome: gr_audit_log::Outcome::Deny {
-                rule: None,
-                upstream_credential_index: None,
+                reached: gr_audit_log::Reached::Command,
                 reason: "refused".to_owned(),
             },
-            refs: Vec::new(),
-            exit_status: 1,
         }
     }
 

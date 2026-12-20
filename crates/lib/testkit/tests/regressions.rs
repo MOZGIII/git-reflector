@@ -327,18 +327,13 @@ async fn an_unrestricted_push_records_its_refs() {
         .await;
     assert_eq!(output.exit_status, Some(0), "{output:?}");
     let entry = scenario.reflector.audit.wait_for(0).await;
-    assert_eq!(entry.refs, ["refs/heads/feature"]);
+    assert_eq!(entry.relayed().unwrap().refs, ["refs/heads/feature"]);
     assert!(
-        matches!(
-            &entry.outcome,
-            gr_audit_log::Outcome::Allow {
-                upstream_credential_index: 0,
-                ..
-            }
-        ),
+        matches!(&entry.outcome, gr_audit_log::Outcome::Allow { .. }),
         "{entry:?}"
     );
-    assert_eq!(entry.exit_status, 0);
+    assert_eq!(entry.relayed().unwrap().upstream_credential_index, 0);
+    assert_eq!(entry.exit_status(), 0);
     assert_eq!(scenario.upstream.received(), push);
 }
 
@@ -568,7 +563,7 @@ async fn a_large_push_in_small_pieces_goes_through_promptly() {
     let output = gr_testkit::client::collect_output(&mut channel).await;
     assert_eq!(output.exit_status, Some(0), "{output:?}");
     let entry = scenario.reflector.audit.wait_for(0).await;
-    assert_eq!(entry.refs.len(), 35_000);
+    assert_eq!(entry.relayed().unwrap().refs.len(), 35_000);
     assert!(started.elapsed() < gr_testkit::WAIT_TIMEOUT.get());
 }
 
@@ -589,6 +584,6 @@ async fn the_audit_entry_names_a_repository_with_its_git_suffix() {
         let output = alice.run(&command, b"").await;
         assert_eq!(output.exit_status, Some(0), "{output:?}");
         let entry = scenario.reflector.audit.wait_for(index).await;
-        assert!(entry.url.as_deref().unwrap().ends_with(suffix), "{entry:?}");
+        assert!(entry.asked().unwrap().url.ends_with(suffix), "{entry:?}");
     }
 }
