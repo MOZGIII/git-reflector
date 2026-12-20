@@ -220,7 +220,7 @@ impl AuthorizedRequest {
 pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
     let Request {
         client,
-        place: _place,
+        place,
         params,
         received_at,
         peer,
@@ -251,7 +251,7 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
                 rule,
             };
             relay(
-                client,
+                ClientChannel { client, place },
                 &params,
                 &audit,
                 authorized,
@@ -362,10 +362,19 @@ async fn record<Log: gr_audit_log::Log>(audit: &Log, entry: gr_audit_log::Entry)
     audit.append(entry).await;
 }
 
+/// A client's channel, with what it holds while its request runs.
+struct ClientChannel {
+    /// The channel.
+    client: russh::Channel<russh::server::Msg>,
+
+    /// The channel's place among its connection's open channels.
+    place: tokio::sync::OwnedSemaphorePermit,
+}
+
 /// Runs `plan` upstream and copies data both ways until the upstream is done, checking a push
 /// against the rule's push rules on the way, and records the outcome.
 async fn relay<Log: gr_audit_log::Log>(
-    client: russh::Channel<russh::server::Msg>,
+    channel: ClientChannel,
     params: &crate::Params,
     audit: &Log,
     authorized: AuthorizedRequest,
@@ -373,6 +382,7 @@ async fn relay<Log: gr_audit_log::Log>(
     git_protocol: Option<crate::command::GitProtocol>,
     abort: &tokio_util::sync::CancellationToken,
 ) {
+    let ClientChannel { client, place } = channel;
     let target = gr_ssh_client::Target {
         address: &plan.repo.address,
         host_key_trust: gr_ssh_client::host_key::Trust::choose(
@@ -566,8 +576,7 @@ async fn relay<Log: gr_audit_log::Log>(
     let relayed = gr_audit_log::Relayed::new(upstream.credential_index, &refs);
     let entry = authorized.relayed(relayed, ending);
     let status = entry.exit_status();
-    // The outcome is settled, so it is recorded now: what follows only winds the request down,
-    // and may take the whole grace period for a client that keeps its connection.
+    // The outcome is settled, so it is recorded now: what follows only winds the request down.
     record(audit, entry).await;
     // The client may have gone already.
     within_grace(async {
@@ -576,14 +585,23 @@ async fn relay<Log: gr_audit_log::Log>(
         let _ = client_tx.close().await;
     })
     .await;
-    // The session must stay up until the client has everything sent before the close: a
-    // disconnect can overtake what is still on its way. The SSH library doesn't pass on the
-    // client's answer to a close the reflector sent first, so this lasts the grace period
-    // unless the client's connection ends before.
-    if !up_done {
-        within_grace(&mut up).await;
-    }
+    // The channel is closed on this side, so what it held goes now: the upstream connection,
+    // and its place among the connection's open channels.
     within_grace(upstream.disconnect()).await;
+    drop(place);
+    // The relay itself counts as running a while longer, because the server ends its sessions
+    // once its relays are done, and a disconnect can overtake what is still on its way to the
+    // client. The SSH library doesn't pass on the client's answer to a close the reflector
+    // sent first, so the wait ends early only when the client's connection does.
+    if !up_done {
+        within_grace(async {
+            if !matches!((&mut up).await, Ok(ClientEnd::Closed)) {
+                // The copy ended on the upstream going, which says nothing of the client.
+                std::future::pending::<()>().await;
+            }
+        })
+        .await;
+    }
 }
 
 /// Waits for `future`, but no longer than [`CLOSE_GRACE`]: for a last message to a peer that

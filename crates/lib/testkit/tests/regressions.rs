@@ -54,6 +54,24 @@ async fn a_request_is_recorded_before_its_connection_is_wound_down() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_finished_request_frees_its_place_on_the_connection_at_once() {
+    let scenario = pushing("").await;
+    let alice = scenario.alice().await;
+    // As many requests at once as one connection may have open.
+    let push = || alice.run("git-receive-pack '/up/repo'", gr_testkit::pkt::FLUSH);
+    let outputs = futures::future::join_all((0..16).map(|_| push())).await;
+    for output in outputs {
+        assert_eq!(output.exit_status, Some(0), "{output:?}");
+    }
+    // Each one's place is free again once it is over, not after the relay's grace period: the
+    // connection takes as many channels again right away.
+    let channels = futures::future::join_all((0..16).map(|_| alice.try_channel())).await;
+    for channel in &channels {
+        assert!(channel.is_ok(), "{:?}", channel.as_ref().err());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_empty_git_protocol_is_refused() {
     let scenario = pushing("").await;
     let alice = scenario.alice().await;
