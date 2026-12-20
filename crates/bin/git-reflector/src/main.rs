@@ -243,7 +243,7 @@ enum ServeCommandError {
 
     /// The configuration, or a file it names, couldn't be loaded.
     #[error(transparent)]
-    Setup(#[from] gr_reflector_bringup::LoadError),
+    Load(#[from] gr_reflector_bringup::LoadError),
 
     /// The async runtime didn't start.
     #[error("starting the async runtime: {0}")]
@@ -291,7 +291,7 @@ enum InitCommandError {
 
     /// The host key couldn't be loaded or generated.
     #[error(transparent)]
-    HostKey(#[from] gr_ssh_server_bringup::host_keys::Error),
+    HostKey(#[from] gr_ssh_server_bringup::host_keys::LoadOrCreateError),
 }
 
 /// Why `check` failed.
@@ -315,7 +315,7 @@ enum HostKeyCommandError {
 
     /// The host key couldn't be loaded or generated.
     #[error(transparent)]
-    HostKey(#[from] gr_ssh_server_bringup::host_keys::Error),
+    HostKey(#[from] gr_ssh_server_bringup::host_keys::LoadOrCreateError),
 
     /// The public key couldn't be encoded.
     #[error("encoding the host key: {0}")]
@@ -683,8 +683,8 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// The `validate` command: loads the setup as `serve` would, and prints what it holds and its
-/// warnings.
+/// The `validate` command: loads the configuration and the files it names as `serve` would,
+/// and prints what it holds and its warnings.
 fn validate(
     config_path: &std::path::Path,
 ) -> Result<std::process::ExitCode, gr_reflector_bringup::LoadError> {
@@ -867,10 +867,10 @@ fn service(
     command: ServiceCommand,
 ) -> Result<std::process::ExitCode, ServiceCommandError> {
     let manager =
-        gr_service_definition::Manager::current().ok_or(ServiceCommandError::Unsupported)?;
+        gr_service_definition::ServiceManager::current().ok_or(ServiceCommandError::Unsupported)?;
     let home = dirs::home_dir().ok_or(ServiceCommandError::NoServiceDir)?;
     match manager {
-        gr_service_definition::Manager::Systemd => {
+        gr_service_definition::ServiceManager::Systemd => {
             let dir = dirs::config_dir()
                 .ok_or(ServiceCommandError::NoServiceDir)?
                 .join("systemd/user");
@@ -902,7 +902,7 @@ fn service(
                 }
             }
         }
-        gr_service_definition::Manager::Launchd => {
+        gr_service_definition::ServiceManager::Launchd => {
             let dir = home.join("Library/LaunchAgents");
             let plist = dir.join(format!("{}.plist", gr_service_definition::NAME));
             let domain = format!("gui/{}", user_id()?);

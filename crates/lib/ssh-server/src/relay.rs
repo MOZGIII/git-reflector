@@ -137,18 +137,6 @@ impl ReceivedRequest {
     }
 }
 
-/// What the audit log gets to know of a request a rule has allowed.
-struct AuthorizedRequest {
-    /// What is known of every request.
-    received: ReceivedRequest,
-
-    /// What the request asks for.
-    asked: gr_audit_log::Asked,
-
-    /// The rule that allowed the request.
-    rule: gr_audit_log::AppliedRule,
-}
-
 /// How a relayed request ended.
 enum Ending {
     /// The upstream ran it to the end, and exited with this status.
@@ -161,7 +149,26 @@ enum Ending {
     Denied(String),
 }
 
+/// What the audit log gets to know of a request a rule has allowed.
+struct AuthorizedRequest {
+    /// What is known of every request.
+    received: ReceivedRequest,
+
+    /// What the request asks for.
+    asked: gr_audit_log::Asked,
+
+    /// The rule that allowed the request.
+    rule: gr_audit_log::AppliedRule,
+}
+
 impl AuthorizedRequest {
+    /// The entry for the request, which failed for `reason` after a login upstream with the
+    /// credential at `credential_index` of the rule's chain, before anything was relayed.
+    fn failed_to_start(self, credential_index: usize, reason: String) -> gr_audit_log::Entry {
+        let relayed = gr_audit_log::Relayed::new(credential_index, std::iter::empty::<&str>());
+        self.relayed(relayed, Ending::Failed(reason))
+    }
+
     /// The entry for the request, which failed for `reason` before a login upstream.
     fn failed(self, reason: String) -> gr_audit_log::Entry {
         let Self {
@@ -356,7 +363,7 @@ async fn record<Log: gr_audit_log::Log>(audit: &Log, entry: gr_audit_log::Entry)
 }
 
 /// Runs `plan` upstream and copies data both ways until the upstream is done, checking a push
-/// against its limits on the way.
+/// against the rule's push rules on the way, and records the outcome.
 async fn relay<Log: gr_audit_log::Log>(
     client: russh::Channel<russh::server::Msg>,
     params: &crate::Params,
@@ -408,7 +415,9 @@ async fn relay<Log: gr_audit_log::Log>(
     let started = tokio::select! {
         started = executing => started,
         () = abort.cancelled() => {
-            record(audit, authorized.failed(ABORTED_REASON.to_owned())).await;
+            let entry =
+                authorized.failed_to_start(upstream.credential_index, ABORTED_REASON.to_owned());
+            record(audit, entry).await;
             crate::refuse(&client, ABORTED_REASON.to_owned()).await;
             within_grace(upstream.disconnect()).await;
             return;
@@ -417,21 +426,17 @@ async fn relay<Log: gr_audit_log::Log>(
     let channel = match started {
         Ok(Ok(channel)) => channel,
         Ok(Err(error)) => {
-            record(
-                audit,
-                authorized.failed(format!("running {command}: {error}")),
-            )
-            .await;
+            let reason = format!("running {command}: {error}");
+            let entry = authorized.failed_to_start(upstream.credential_index, reason);
+            record(audit, entry).await;
             crate::refuse(&client, "the upstream refused the request".to_owned()).await;
             within_grace(upstream.disconnect()).await;
             return;
         }
         Err(_) => {
-            record(
-                audit,
-                authorized.failed(format!("running {command}: timed out")),
-            )
-            .await;
+            let reason = format!("running {command}: timed out");
+            let entry = authorized.failed_to_start(upstream.credential_index, reason);
+            record(audit, entry).await;
             crate::refuse(&client, "the upstream didn't start the request".to_owned()).await;
             within_grace(upstream.disconnect()).await;
             return;

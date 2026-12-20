@@ -30,8 +30,9 @@ const INACTIVITY_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
 const ACCEPT_RETRY_DELAY: gr_nonzero_duration::NonZeroDuration =
     gr_nonzero_duration::NonZeroDuration::from_millis(100).unwrap();
 
-/// What the server decides and relays requests under. New parameters apply to the connections
-/// accepted after them.
+/// What the server decides and relays requests under. A connection logs in under the
+/// parameters current when it is accepted, and each command runs under those current when it
+/// arrives.
 #[derive(Debug)]
 pub struct Params {
     /// Who may reach what, and with which credentials.
@@ -123,8 +124,7 @@ impl ShutdownTokens {
 /// Serves clients on `listener` until `shutdown` says to stop, then waits for every connection
 /// to end. Each request goes in `audit`.
 ///
-/// Each connection works from the parameters `params` holds when it is accepted, so new
-/// parameters apply to the connections after them.
+/// `params` holds the current [`Params`], and may be given new ones while the server runs.
 pub async fn serve_on<Log: gr_audit_log::Log>(
     listener: tokio::net::TcpListener,
     params: tokio::sync::watch::Receiver<std::sync::Arc<Params>>,
@@ -157,7 +157,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
             tracing::warn!(%peer, "refusing a connection: {} are open already", limits.connections);
             continue;
         };
-        // The parameters the connection works from, from login to its last request.
+        // The parameters the connection logs in under.
         let current = std::sync::Arc::clone(&params.borrow());
         let config = configs.for_key_exchange(current.key_exchange);
         let (logged_in, login) = tokio::sync::oneshot::channel();
@@ -176,7 +176,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
         let deadline = tokio::time::Instant::now() + limits.login_timeout.get();
         let disconnect = disconnect.clone();
         sessions.spawn(async move {
-            serve(config, stream, connection, login, deadline, disconnect).await;
+            serve_connection(config, stream, connection, login, deadline, disconnect).await;
             drop(permit);
         });
     }
@@ -185,7 +185,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
     relays.close();
     if !relays.is_empty() {
         tracing::info!(
-            "shutting down: open_session for {} transfer(s) to finish",
+            "shutting down: waiting for {} transfer(s) to finish",
             relays.len()
         );
     }
@@ -217,7 +217,7 @@ impl SessionConfigs {
                 auth_rejection_time_initial: Some(std::time::Duration::ZERO),
                 inactivity_timeout: Some(INACTIVITY_TIMEOUT.get()),
                 keepalive_interval: Some(gr_ssh_core::KEEPALIVE_INTERVAL.get()),
-                keepalive_max: gr_ssh_core::KEEPALIVE_MAX,
+                keepalive_max: gr_ssh_core::KEEPALIVE_MAX.get(),
                 nodelay: true,
                 preferred: gr_ssh_algorithms::preferred(key_exchange),
                 ..Default::default()
@@ -243,7 +243,7 @@ impl SessionConfigs {
 
 /// Runs the SSH session on `stream` until it ends or `disconnect` says to end it. A client
 /// that hasn't logged in, as `login` reports, by `deadline` is disconnected.
-async fn serve<Log: gr_audit_log::Log>(
+async fn serve_connection<Log: gr_audit_log::Log>(
     config: std::sync::Arc<russh::server::Config>,
     stream: tokio::net::TcpStream,
     connection: Connection<Log>,
@@ -376,7 +376,7 @@ enum LoginState {
 }
 
 impl<Log> Connection<Log> {
-    /// The identity `key` belongs to under this connection's configuration.
+    /// The identity `key` belongs to under the parameters this connection logs in under.
     fn identify(&self, key: &ssh_key::PublicKey) -> Option<gr_policy::IdentityName> {
         self.params.policy.identify(key.key_data()).cloned()
     }

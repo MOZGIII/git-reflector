@@ -24,7 +24,7 @@ pub struct OpenSession<Log> {
     /// The client's address.
     pub peer: std::net::SocketAddr,
 
-    /// The parameters, as of the latest reload.
+    /// The current parameters.
     pub params: tokio::sync::watch::Receiver<std::sync::Arc<crate::Params>>,
 
     /// How the server is told to stop.

@@ -7,7 +7,5 @@ publish = false
 [dependencies]
 gr-nonzero-duration = { workspace = true }
 
-serde = { workspace = true, features = ["derive"] }
-
 [lints]
 workspace = true

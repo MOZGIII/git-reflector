@@ -1101,7 +1101,6 @@ name = "gr-ssh-core"
 version = "0.1.0"
 dependencies = [
  "gr-nonzero-duration",
- "serde",
 ]
 
 [[package]]

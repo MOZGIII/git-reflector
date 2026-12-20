@@ -191,7 +191,7 @@ impl Started {
 pub enum StartError {
     /// A host key couldn't be loaded or generated.
     #[error(transparent)]
-    HostKeys(#[from] gr_ssh_server_bringup::host_keys::Error),
+    HostKeys(#[from] gr_ssh_server_bringup::host_keys::LoadOrCreateError),
 
     /// The server couldn't listen on its address.
     #[error(transparent)]

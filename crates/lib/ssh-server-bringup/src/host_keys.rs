@@ -4,7 +4,7 @@ use mitsein::prelude::*;
 
 /// Why a host key couldn't be loaded or generated.
 #[derive(Debug, thiserror::Error)]
-pub enum Error {
+pub enum LoadOrCreateError {
     /// The key couldn't be read, generated or encoded.
     #[error("host key {}: {error}", path.display())]
     Key {
@@ -40,7 +40,7 @@ pub enum Error {
 /// Loads the host keys at `paths`, generating any that are missing.
 pub fn load_or_create(
     paths: &Slice1<std::path::PathBuf>,
-) -> Result<Vec1<ssh_key::PrivateKey>, Error> {
+) -> Result<Vec1<ssh_key::PrivateKey>, LoadOrCreateError> {
     let (first, rest) = paths.split_first();
     let mut keys = Vec1::from_one(load_or_create_one(first)?);
     for path in rest {
@@ -74,21 +74,21 @@ fn algorithm(path: &std::path::Path) -> Option<ssh_key::Algorithm> {
 
 /// Loads the host key at `path`, or generates one there, of the type its name says, if there is
 /// none.
-fn load_or_create_one(path: &std::path::Path) -> Result<ssh_key::PrivateKey, Error> {
-    let key_error = |error| Error::Key {
+fn load_or_create_one(path: &std::path::Path) -> Result<ssh_key::PrivateKey, LoadOrCreateError> {
+    let key_error = |error| LoadOrCreateError::Key {
         path: path.to_owned(),
         error,
     };
     if path.exists() {
         return ssh_key::PrivateKey::read_openssh_file(path).map_err(key_error);
     }
-    let algorithm = algorithm(path).ok_or_else(|| Error::UnknownType {
+    let algorithm = algorithm(path).ok_or_else(|| LoadOrCreateError::UnknownType {
         path: path.to_owned(),
     })?;
     let key = ssh_key::PrivateKey::random(&mut rand::rng(), algorithm).map_err(key_error)?;
     let io = |path: &std::path::Path| {
         let path = path.to_owned();
-        move |error| Error::Write { path, error }
+        move |error| LoadOrCreateError::Write { path, error }
     };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(io(dir))?;

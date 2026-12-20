@@ -182,7 +182,7 @@ pub async fn connect(
     let config = std::sync::Arc::new(russh::client::Config {
         inactivity_timeout: Some(INACTIVITY_TIMEOUT.get()),
         keepalive_interval: Some(gr_ssh_core::KEEPALIVE_INTERVAL.get()),
-        keepalive_max: gr_ssh_core::KEEPALIVE_MAX,
+        keepalive_max: gr_ssh_core::KEEPALIVE_MAX.get(),
         preferred: gr_ssh_algorithms::preferred(target.key_exchange),
         ..Default::default()
     });

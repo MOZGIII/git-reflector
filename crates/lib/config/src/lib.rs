@@ -468,7 +468,14 @@ impl Config {
                 "pageant" => gr_ssh_client_core::AgentLocation::Pageant,
                 path => gr_ssh_client_core::AgentLocation::Path(bases.resolve(path)),
             }),
-            key_exchange: raw.key_exchange,
+            key_exchange: match raw.key_exchange {
+                file::KeyExchange::PostQuantumFirst => {
+                    gr_ssh_core::KeyExchangePolicy::PostQuantumFirst
+                }
+                file::KeyExchange::PostQuantumOnly => {
+                    gr_ssh_core::KeyExchangePolicy::PostQuantumOnly
+                }
+            },
             identities,
             credentials,
             upstream_host_keys,
@@ -479,17 +486,6 @@ impl Config {
                 access,
             },
         })
-    }
-
-    /// The SSH host keys pinned for the host at `address`, as [`HostSelector::lookup`] finds
-    /// them.
-    ///
-    /// [`HostSelector::lookup`]: gr_repo_url::HostSelector::lookup
-    pub fn pinned_keys(
-        &self,
-        address: &gr_repo_url::Address,
-    ) -> Option<&Slice1<ssh_key::public::KeyData>> {
-        gr_repo_url::HostSelector::lookup(&self.upstream_host_keys, address).map(Vec1::as_slice1)
     }
 
     /// What in the configuration is allowed but likely a mistake, as far as the configuration

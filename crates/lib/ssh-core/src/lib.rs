@@ -6,11 +6,10 @@ pub const KEEPALIVE_INTERVAL: gr_nonzero_duration::NonZeroDuration =
     gr_nonzero_duration::NonZeroDuration::from_secs(30).unwrap();
 
 /// How many keepalives in a row may go unanswered before the connection is dropped.
-pub const KEEPALIVE_MAX: usize = 4;
+pub const KEEPALIVE_MAX: std::num::NonZeroUsize = std::num::NonZeroUsize::new(4).unwrap();
 
 /// Which SSH key exchanges the reflector takes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum KeyExchangePolicy {
     /// Post-quantum hybrids first, then classical ones for peers without them.
     #[default]

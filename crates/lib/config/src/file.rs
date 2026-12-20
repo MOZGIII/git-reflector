@@ -27,7 +27,7 @@ pub struct Config {
 
     /// Which SSH key exchanges the reflector takes.
     #[serde(default)]
-    pub key_exchange: gr_ssh_core::KeyExchangePolicy,
+    pub key_exchange: KeyExchange,
 
     /// Limits on clients.
     #[serde(default)]
@@ -121,6 +121,18 @@ pub struct Host {
     /// The host's SSH host keys, in OpenSSH form.
     #[serde(default)]
     pub keys: Vec<String>,
+}
+
+/// Which SSH key exchanges the reflector takes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeyExchange {
+    /// Post-quantum hybrids first, then classical ones.
+    #[default]
+    PostQuantumFirst,
+
+    /// Post-quantum hybrids only.
+    PostQuantumOnly,
 }
 
 /// How a host treats the case of repository paths.

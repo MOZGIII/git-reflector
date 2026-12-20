@@ -6,7 +6,7 @@ pub const NAME: &str = "git-reflector";
 
 /// The service manager of this platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Manager {
+pub enum ServiceManager {
     /// systemd, running user units.
     Systemd,
 
@@ -14,7 +14,7 @@ pub enum Manager {
     Launchd,
 }
 
-impl Manager {
+impl ServiceManager {
     /// The service manager on this platform, if the reflector supports one.
     pub fn current() -> Option<Self> {
         if cfg!(target_os = "linux") {

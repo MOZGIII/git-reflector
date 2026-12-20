@@ -127,7 +127,10 @@ fn full_config() {
             .key_data()
             .clone()
     };
-    let pinned = |url| c.pinned_keys(&address(url)).map(|keys| keys.to_vec());
+    let pinned = |url| {
+        gr_repo_url::HostSelector::lookup(&c.upstream_host_keys, &address(url))
+            .map(|keys| keys.to_vec())
+    };
     assert_eq!(pinned("git@git.example:x"), Some(vec![key(CLIENT_KEY_1)]));
     assert_eq!(
         pinned("ssh://git@git.example:2222/x"),

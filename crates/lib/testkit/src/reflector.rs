@@ -1,4 +1,5 @@
-//! The real reflector, run in the test's process on a port of its own.
+//! The real SSH server, brought up from a test configuration in the test's process, on a port
+//! of its own.
 
 use mitsein::prelude::*;
 
@@ -24,7 +25,7 @@ pub fn key_files<'a>(
 /// # Panics
 ///
 /// If the configuration isn't valid.
-pub fn params(config: &str, key_files: gr_ssh_client::KeyFiles) -> gr_ssh_server::Params {
+fn params(config: &str, key_files: gr_ssh_client::KeyFiles) -> gr_ssh_server::Params {
     params_and_limits(config, key_files).0
 }
 
