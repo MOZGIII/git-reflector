@@ -127,10 +127,14 @@ impl Drop for FakeUpstream {
 impl FakeUpstream {
     /// Starts an upstream that answers logins as `login` says and commands as `reply` says,
     /// and runs `script` for each command it runs.
-    pub async fn start<F, S>(login: LoginReply, reply: ExecReply, script: S) -> Self
+    pub async fn start<Future, ScriptFn>(
+        login: LoginReply,
+        reply: ExecReply,
+        script: ScriptFn,
+    ) -> Self
     where
-        S: Fn(RunningCommand) -> F + Send + Sync + 'static,
-        F: Future<Output = ()> + Send + 'static,
+        ScriptFn: Fn(RunningCommand) -> Future + Send + Sync + 'static,
+        Future: std::future::Future<Output = ()> + Send + 'static,
     {
         let host_key = crate::keys::generate();
         let public = host_key.public_key().clone();

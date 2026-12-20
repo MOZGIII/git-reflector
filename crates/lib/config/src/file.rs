@@ -208,10 +208,12 @@ pub enum Permission {
 
 /// An optional field that is there. A null, as YAML reads an empty value and JSON writes `null`,
 /// is an error rather than the field left out, so a value commented out isn't silently none.
-fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+fn deserialize_present<'de, Deserializer, Deserialize>(
+    deserializer: Deserializer,
+) -> Result<Option<Deserialize>, Deserializer::Error>
 where
-    D: serde::Deserializer<'de>,
-    T: serde::Deserialize<'de>,
+    Deserializer: serde::Deserializer<'de>,
+    Deserialize: serde::Deserialize<'de>,
 {
-    T::deserialize(deserializer).map(Some)
+    Deserialize::deserialize(deserializer).map(Some)
 }

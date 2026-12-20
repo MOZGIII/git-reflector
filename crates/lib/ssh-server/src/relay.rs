@@ -1,7 +1,7 @@
 //! Deciding a request, and relaying an allowed one to the upstream.
 
 /// A command a logged-in client asked to run.
-pub struct Request<L> {
+pub struct Request<Log> {
     /// The client's channel.
     pub client: russh::Channel<russh::server::Msg>,
 
@@ -30,7 +30,7 @@ pub struct Request<L> {
     pub shutdown: crate::ShutdownTokens,
 
     /// Where the audit entry goes.
-    pub audit: L,
+    pub audit: Log,
 }
 
 /// How long the client gets to acknowledge the end of its channel, and how long any last
@@ -210,7 +210,7 @@ impl AuthorizedRequest {
 }
 
 /// Decides `request`, relays it if allowed, and records it in the audit log.
-pub async fn handle<L: gr_audit_log::Log>(request: Request<L>) {
+pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
     let Request {
         client,
         place: _place,
@@ -350,17 +350,17 @@ fn decide(
 }
 
 /// Records `entry` in the reflector's log and in `audit`.
-async fn record<L: gr_audit_log::Log>(audit: &L, entry: gr_audit_log::Entry) {
+async fn record<Log: gr_audit_log::Log>(audit: &Log, entry: gr_audit_log::Entry) {
     tracing::info!(target: "audit", "{}", entry.to_line());
     audit.append(entry).await;
 }
 
 /// Runs `plan` upstream and copies data both ways until the upstream is done, checking a push
 /// against its limits on the way.
-async fn relay<L: gr_audit_log::Log>(
+async fn relay<Log: gr_audit_log::Log>(
     client: russh::Channel<russh::server::Msg>,
     setup: &crate::Setup,
-    audit: &L,
+    audit: &Log,
     authorized: AuthorizedRequest,
     plan: Plan,
     git_protocol: Option<crate::command::GitProtocol>,
@@ -579,7 +579,7 @@ async fn relay<L: gr_audit_log::Log>(
 
 /// Waits for `future`, but no longer than [`CLOSE_GRACE`]: for a last message to a peer that
 /// may have stopped reading.
-async fn within_grace<F: Future>(future: F) {
+async fn within_grace<Future: std::future::Future>(future: Future) {
     // Whether it got there or not, the request ends.
     let _ = tokio::time::timeout(CLOSE_GRACE.get(), future).await;
 }

@@ -4,7 +4,7 @@ use mitsein::prelude::*;
 
 /// Who may use which repositories, how, and with which upstream credential.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Rule<C> {
+pub struct Rule<Credential> {
     /// The identities the rule is for.
     pub identities: Vec1<crate::IdentityName>,
 
@@ -15,7 +15,7 @@ pub struct Rule<C> {
     pub permission: Permission,
 
     /// The credential to reach the upstream with.
-    pub upstream_credential: C,
+    pub upstream_credential: Credential,
 }
 
 /// What an access rule allows.
@@ -92,23 +92,23 @@ impl PushRules {
 /// An access rule that allows reading, and where it stands in
 /// [`Policy::access`](crate::Policy::access).
 #[derive(Debug)]
-pub struct ReadGrant<'a, C> {
+pub struct ReadGrant<'a, Credential> {
     /// The rule's index.
     pub index: usize,
 
     /// The first rule that names the identity for the repository.
-    pub rule: &'a Rule<C>,
+    pub rule: &'a Rule<Credential>,
 }
 
 /// An access rule that allows pushing, where it stands in
 /// [`Policy::access`](crate::Policy::access), and its limits.
 #[derive(Debug)]
-pub struct WriteGrant<'a, C> {
+pub struct WriteGrant<'a, Credential> {
     /// The rule's index.
     pub index: usize,
 
     /// The first rule that names the identity for the repository.
-    pub rule: &'a Rule<C>,
+    pub rule: &'a Rule<Credential>,
 
     /// The rule's limits on pushes.
     pub push: &'a PushRules,

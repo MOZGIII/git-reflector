@@ -225,12 +225,12 @@ pub struct StartError {
 
 /// Starts a server on `listen` that works from `setup` within `limits`, shows clients
 /// `host_keys`, records each request in `audit`, and runs until `shutdown` says to stop.
-pub async fn start<L: gr_audit_log::Log>(
+pub async fn start<Log: gr_audit_log::Log>(
     setup: gr_ssh_server::Setup,
     limits: gr_ssh_server::Limits,
     host_keys: Vec1<ssh_key::PrivateKey>,
     listen: std::net::SocketAddr,
-    audit: L,
+    audit: Log,
     shutdown: gr_ssh_server::ShutdownTokens,
 ) -> Result<Started, StartError> {
     let failed = |error| StartError { listen, error };

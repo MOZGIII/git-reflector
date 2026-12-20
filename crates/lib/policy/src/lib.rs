@@ -13,7 +13,7 @@ pub use self::rewrite::Rewrite;
 
 /// The whole policy, generic over what an access rule names as its upstream credential.
 #[derive(Debug, Clone)]
-pub struct Policy<C> {
+pub struct Policy<Credential> {
     /// The identity each client key belongs to.
     pub identities: std::collections::HashMap<ssh_key::public::KeyData, IdentityName>,
 
@@ -27,7 +27,7 @@ pub struct Policy<C> {
 
     /// The access rules, in order: the first that names the identity and matches the
     /// repository decides.
-    pub access: Vec<access::Rule<C>>,
+    pub access: Vec<access::Rule<Credential>>,
 }
 
 /// No access rule names the identity for the repository.
@@ -59,9 +59,12 @@ pub enum AuthorizeWriteError {
     },
 }
 
-impl<C> Policy<C> {
+impl<Credential> Policy<Credential> {
     /// This policy with each access rule's credential replaced by what `map` makes of it.
-    pub fn map_credentials<D>(&self, mut map: impl FnMut(&C) -> D) -> Policy<D> {
+    pub fn map_credentials<Mapped>(
+        &self,
+        mut map: impl FnMut(&Credential) -> Mapped,
+    ) -> Policy<Mapped> {
         Policy {
             identities: self.identities.clone(),
             hosts: self.hosts.clone(),
@@ -104,7 +107,7 @@ impl<C> Policy<C> {
         &self,
         identity: &IdentityName,
         repo: &gr_repo_url::Url,
-    ) -> Result<(usize, &access::Rule<C>), NoRuleError> {
+    ) -> Result<(usize, &access::Rule<Credential>), NoRuleError> {
         let options = self.match_options(&repo.address);
         self.access
             .iter()
@@ -121,7 +124,7 @@ impl<C> Policy<C> {
         &self,
         identity: &IdentityName,
         repo: &gr_repo_url::Url,
-    ) -> Result<access::ReadGrant<'_, C>, NoRuleError> {
+    ) -> Result<access::ReadGrant<'_, Credential>, NoRuleError> {
         let (index, rule) = self.find(identity, repo)?;
         Ok(access::ReadGrant { index, rule })
     }
@@ -131,7 +134,7 @@ impl<C> Policy<C> {
         &self,
         identity: &IdentityName,
         repo: &gr_repo_url::Url,
-    ) -> Result<access::WriteGrant<'_, C>, AuthorizeWriteError> {
+    ) -> Result<access::WriteGrant<'_, Credential>, AuthorizeWriteError> {
         let (index, rule) = self.find(identity, repo)?;
         match &rule.permission {
             access::Permission::Read => Err(AuthorizeWriteError::ReadOnly {

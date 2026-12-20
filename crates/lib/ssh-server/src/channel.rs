@@ -8,7 +8,7 @@ pub const MAX_OPEN: usize = 16;
 ///
 /// Its task reads every message the client sends on the channel until a command arrives, so
 /// the channel's queue never fills while it waits.
-pub struct OpenSession<L> {
+pub struct OpenSession<Log> {
     /// The channel the command is awaited on.
     pub channel: russh::Channel<russh::server::Msg>,
 
@@ -34,10 +34,10 @@ pub struct OpenSession<L> {
     pub relays: tokio_util::task::TaskTracker,
 
     /// Where audit entries go.
-    pub audit: L,
+    pub audit: Log,
 }
 
-impl<L: gr_audit_log::Log> OpenSession<L> {
+impl<Log: gr_audit_log::Log> OpenSession<Log> {
     /// Waits for the channel's command and starts it, or ends the channel without one.
     pub async fn run(mut self) {
         let mut git_protocol = None;

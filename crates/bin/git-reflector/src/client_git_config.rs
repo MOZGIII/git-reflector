@@ -89,8 +89,8 @@ pub struct InsteadOfRules {
 ///
 /// A rewrite gets no rule when the reflector wouldn't send what the rule catches back to the same
 /// upstream: [`InsteadOfRules::left_out`] names those.
-pub fn instead_of_rules<C>(
-    policy: &gr_policy::Policy<C>,
+pub fn instead_of_rules<Credential>(
+    policy: &gr_policy::Policy<Credential>,
     base: &str,
     https: bool,
 ) -> InsteadOfRules {

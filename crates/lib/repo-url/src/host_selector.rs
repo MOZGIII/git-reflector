@@ -57,10 +57,10 @@ impl std::fmt::Display for HostSelector {
 impl HostSelector {
     /// The value `map` holds for `address`'s host: the one for its exact port if there is one,
     /// else the one for the whole host.
-    pub fn lookup<'a, V>(
-        map: &'a std::collections::HashMap<Self, V>,
+    pub fn lookup<'a, Value>(
+        map: &'a std::collections::HashMap<Self, Value>,
         address: &crate::Address,
-    ) -> Option<&'a V> {
+    ) -> Option<&'a Value> {
         let mut selector = Self {
             host: address.host.clone(),
             port: Some(address.port),

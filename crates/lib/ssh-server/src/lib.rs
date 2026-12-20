@@ -125,12 +125,12 @@ impl ShutdownTokens {
 ///
 /// Each connection works from the setup `setup` holds when it is accepted, so a new setup
 /// applies to the connections after it.
-pub async fn serve_on<L: gr_audit_log::Log>(
+pub async fn serve_on<Log: gr_audit_log::Log>(
     listener: tokio::net::TcpListener,
     setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
     host_keys: Vec1<ssh_key::PrivateKey>,
     limits: Limits,
-    audit: L,
+    audit: Log,
     shutdown: ShutdownTokens,
 ) -> std::io::Result<()> {
     let configs = SessionConfigs::new(&host_keys);
@@ -243,10 +243,10 @@ impl SessionConfigs {
 
 /// Runs the SSH session on `stream` until it ends or `disconnect` says to end it. A client
 /// that hasn't logged in, as `login` reports, by `deadline` is disconnected.
-async fn serve<L: gr_audit_log::Log>(
+async fn serve<Log: gr_audit_log::Log>(
     config: std::sync::Arc<russh::server::Config>,
     stream: tokio::net::TcpStream,
-    connection: Connection<L>,
+    connection: Connection<Log>,
     login: tokio::sync::oneshot::Receiver<()>,
     deadline: tokio::time::Instant,
     disconnect: tokio_util::sync::CancellationToken,
@@ -286,7 +286,7 @@ async fn serve<L: gr_audit_log::Log>(
         }
     };
     // Dropping the session, when it doesn't end in time, closes the stream.
-    let goodbye = async |session: &mut russh::server::RunningSession<Connection<L>>,
+    let goodbye = async |session: &mut russh::server::RunningSession<Connection<Log>>,
                          reason: &'static str| {
         let _ = tokio::time::timeout(GOODBYE_GRACE.get(), end(reason)).await;
         tokio::time::timeout(GOODBYE_GRACE.get(), session)
@@ -324,7 +324,7 @@ async fn serve<L: gr_audit_log::Log>(
 }
 
 /// One client connection.
-struct Connection<L> {
+struct Connection<Log> {
     /// What the connection's login works from.
     setup: std::sync::Arc<Setup>,
 
@@ -347,7 +347,7 @@ struct Connection<L> {
     relays: tokio_util::task::TaskTracker,
 
     /// Where audit entries go.
-    audit: L,
+    audit: Log,
 
     /// The server's count of connections per identity.
     identity_slots: IdentitySlots,
@@ -375,7 +375,7 @@ enum LoginState {
     },
 }
 
-impl<L> Connection<L> {
+impl<Log> Connection<Log> {
     /// The identity `key` belongs to under this connection's configuration.
     fn identify(&self, key: &ssh_key::PublicKey) -> Option<gr_policy::IdentityName> {
         self.setup.policy.identify(key.key_data()).cloned()
@@ -399,7 +399,7 @@ async fn finish(channel: &russh::Channel<russh::server::Msg>, status: u32) {
     let _ = channel.close().await;
 }
 
-impl<L: gr_audit_log::Log> russh::server::Handler for Connection<L> {
+impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
     type Error = russh::Error;
 
     async fn auth_publickey_offered(

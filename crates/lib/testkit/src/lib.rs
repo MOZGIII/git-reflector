@@ -45,15 +45,15 @@ impl Scenario {
     /// Starts an upstream that logs in as `login` says, answers each command as `reply` says
     /// and then runs `script`, and a reflector with the standard configuration and `rules`
     /// added to it.
-    pub async fn start<F, S>(
+    pub async fn start<Future, ScriptFn>(
         login: fake_upstream::LoginReply,
         reply: fake_upstream::ExecReply,
         rules: &str,
-        script: S,
+        script: ScriptFn,
     ) -> Self
     where
-        S: Fn(fake_upstream::RunningCommand) -> F + Send + Sync + 'static,
-        F: Future<Output = ()> + Send + 'static,
+        ScriptFn: Fn(fake_upstream::RunningCommand) -> Future + Send + Sync + 'static,
+        Future: std::future::Future<Output = ()> + Send + 'static,
     {
         let upstream_key = keys::generate();
         let upstream = FakeUpstream::start(login, reply, script).await;
