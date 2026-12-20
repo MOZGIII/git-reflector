@@ -621,7 +621,7 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
             )?,
             Subcommand::HostKey { name } => print_host_keys(&find_config(config)?, &name)?,
             Subcommand::ClientGitConfig { host, port, https } => {
-                client_git_config(&find_config(config)?, host, port, https)?
+                print_client_git_config(&find_config(config)?, host, port, https)?
             }
             // The agent's keys are worth listing without a configuration, too.
             Subcommand::AgentKeys => print_agent_keys(find_config(config).ok().as_deref())?,
@@ -922,7 +922,7 @@ fn print_host_keys(
 
 /// The `client-git-config` command: prints the `git config` commands that send a client's
 /// upstream URLs to the reflector.
-fn client_git_config(
+fn print_client_git_config(
     config_path: &std::path::Path,
     host: Option<gr_repo_url::address::Host>,
     port: Option<std::num::NonZeroU16>,
@@ -952,11 +952,11 @@ fn client_git_config(
     println!(
         "# The client must also trust the reflector's host keys: see `git-reflector host-key`."
     );
-    let instead_of = client_git_config::instead_of(&config.policy, &base, https);
-    for left_out in &instead_of.left_out {
+    let rules = client_git_config::instead_of_rules(&config.policy, &base, https);
+    for left_out in &rules.left_out {
         println!("# {left_out}");
     }
-    for rule in &instead_of.rules {
+    for rule in &rules.rules {
         println!("{}", rule.command());
     }
     Ok(std::process::ExitCode::SUCCESS)

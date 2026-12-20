@@ -92,11 +92,11 @@ enum TryParseError {
 /// Parses `text` as TOML and checks it.
 fn try_parse(text: &str) -> Result<crate::Config, TryParseError> {
     let file = toml::from_str(text)?;
-    let paths = crate::PathBases {
+    let bases = crate::PathBases {
         dir: base(),
         home: Some(std::path::Path::new("/home/user")),
     };
-    Ok(crate::Config::check(file, paths)?)
+    Ok(crate::Config::check(file, bases)?)
 }
 
 /// Parses `s`, which the test expects to be valid.

@@ -238,11 +238,11 @@ pub fn load_text(path: &std::path::Path, text: &str) -> Result<gr_config::Config
         error,
     })?;
     let home = dirs::home_dir();
-    let paths = gr_config::PathBases {
+    let bases = gr_config::PathBases {
         dir: path.parent().unwrap_or_else(|| std::path::Path::new("")),
         home: home.as_deref(),
     };
-    gr_config::Config::check(file, paths).map_err(|error| TextError::Check {
+    gr_config::Config::check(file, bases).map_err(|error| TextError::Check {
         path: path.to_owned(),
         error: Box::new(error),
     })

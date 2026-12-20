@@ -222,7 +222,7 @@ pub enum CheckError {
         index: usize,
 
         /// What is wrong with it.
-        error: credential::Error,
+        error: credential::ParseError,
     },
 
     /// A host entry is invalid.
@@ -405,8 +405,8 @@ impl PathBases<'_> {
 }
 
 impl Config {
-    /// Checks a configuration as written, resolving its paths with `paths`.
-    pub fn check(raw: file::Config, paths: PathBases<'_>) -> Result<Self, CheckError> {
+    /// Checks a configuration as written, resolving its paths with `bases`.
+    pub fn check(raw: file::Config, bases: PathBases<'_>) -> Result<Self, CheckError> {
         let mut identities = std::collections::BTreeSet::new();
         let mut keys = std::collections::HashMap::new();
         for (name, lines) in raw.identities {
@@ -435,7 +435,7 @@ impl Config {
                 .into_iter()
                 .enumerate()
                 .map(|(index, raw)| {
-                    credential::parse(raw, paths).map_err(|error| CheckError::Credential {
+                    credential::parse(raw, bases).map_err(|error| CheckError::Credential {
                         name: name.clone(),
                         index,
                         error,
@@ -501,7 +501,7 @@ impl Config {
         let host_keys = raw
             .host_keys
             .iter()
-            .map(|path| paths.resolve(path))
+            .map(|path| bases.resolve(path))
             .collect::<Vec<_>>()
             .try_into()
             .map_err(|_| CheckError::NoHostKeys)?;
@@ -510,11 +510,11 @@ impl Config {
             listen: raw.listen,
             limits: Limits::from_file(raw.limits)?,
             host_keys,
-            audit_log: raw.audit_log.map(|p| paths.resolve(&p)),
-            known_hosts: raw.known_hosts.map(|p| paths.resolve(&p)),
+            audit_log: raw.audit_log.map(|p| bases.resolve(&p)),
+            known_hosts: raw.known_hosts.map(|p| bases.resolve(&p)),
             agent: raw.agent.map(|agent| match agent.as_str() {
                 "pageant" => AgentLocation::Pageant,
-                path => AgentLocation::Path(paths.resolve(path)),
+                path => AgentLocation::Path(bases.resolve(path)),
             }),
             key_exchange: raw.key_exchange,
             identities,

@@ -2,7 +2,7 @@
 
 use mitsein::prelude::*;
 
-/// The name an access rule refers to a credential by.
+/// The name an access rule refers to a credential chain by.
 ///
 /// Letters, digits, `.`, `_` and `-`, starting with a letter, a digit or `_`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -116,7 +116,7 @@ impl EnvVarName {
 
 /// Why a credential entry is invalid.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Error {
+pub enum ParseError {
     /// Both or neither of `agent` and `key_file` are set.
     #[error("set exactly one of `agent` or `key_file`")]
     NotExactlyOneKind,
@@ -134,15 +134,15 @@ pub enum Error {
     Fingerprint(String),
 }
 
-/// Checks a credential entry, resolving a key file path with `paths`.
-pub fn parse(
+/// Checks a credential entry, resolving a key file path with `bases`.
+pub(crate) fn parse(
     raw: crate::file::Credential,
-    paths: crate::PathBases<'_>,
-) -> Result<Credential, Error> {
+    bases: crate::PathBases<'_>,
+) -> Result<Credential, ParseError> {
     match (raw.agent, raw.key_file) {
         (Some(agent), None) => {
             if raw.passphrase_env.is_some() {
-                return Err(Error::PassphraseWithoutKeyFile);
+                return Err(ParseError::PassphraseWithoutKeyFile);
             }
             let key = if agent == "*" {
                 AgentKeySelector::Any
@@ -152,7 +152,7 @@ pub fn parse(
                     .parse::<ssh_key::Fingerprint>()
                     .ok()
                     .filter(|f| f.is_sha256())
-                    .ok_or_else(|| Error::Fingerprint(agent.clone()))?;
+                    .ok_or_else(|| ParseError::Fingerprint(agent.clone()))?;
                 AgentKeySelector::Fingerprint(fingerprint)
             };
             Ok(Credential::Agent(key))
@@ -163,10 +163,10 @@ pub fn parse(
                 .map(|name| name.parse::<EnvVarName>())
                 .transpose()?;
             Ok(Credential::KeyFile(KeyFile {
-                path: paths.resolve(&path),
+                path: bases.resolve(&path),
                 passphrase_env,
             }))
         }
-        _ => Err(Error::NotExactlyOneKind),
+        _ => Err(ParseError::NotExactlyOneKind),
     }
 }

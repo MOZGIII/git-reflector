@@ -89,7 +89,11 @@ pub struct InsteadOfRules {
 ///
 /// A rewrite gets no rule when the reflector wouldn't send what the rule catches back to the same
 /// upstream: [`InsteadOfRules::left_out`] names those.
-pub fn instead_of<C>(policy: &gr_policy::Policy<C>, base: &str, https: bool) -> InsteadOfRules {
+pub fn instead_of_rules<C>(
+    policy: &gr_policy::Policy<C>,
+    base: &str,
+    https: bool,
+) -> InsteadOfRules {
     let mut rules: Vec<InsteadOfRule> = Vec::new();
     let mut left_out = Vec::new();
     let mut add = |upstream: String, reflector: String| {
@@ -230,7 +234,7 @@ mod tests {
 
     /// The rules for `rewrites`, with or without `https` spellings.
     fn rules_with(rewrites: &[(&str, &str)], https: bool) -> Vec<(String, String)> {
-        super::instead_of(&policy(rewrites), "ssh://git@gw:2222/", https)
+        super::instead_of_rules(&policy(rewrites), "ssh://git@gw:2222/", https)
             .rules
             .into_iter()
             .map(|rule| (rule.upstream, rule.reflector))
@@ -336,20 +340,20 @@ mod tests {
             ("/gh/*", "git@github.com:*"),
             ("/gh/corp/*", "git@git.corp.example:*"),
         ];
-        let config = super::instead_of(&policy(&rewrites), "ssh://git@gw:2222/", false);
+        let rules = super::instead_of_rules(&policy(&rewrites), "ssh://git@gw:2222/", false);
         assert!(
-            config
+            rules
                 .rules
                 .iter()
                 .all(|rule| !rule.upstream.contains("corp.example"))
         );
         assert!(
             matches!(
-                config.left_out.as_slice(),
+                rules.left_out.as_slice(),
                 [super::LeftOutRewrite::Shadowed { .. }]
             ),
             "{:?}",
-            config.left_out
+            rules.left_out
         );
     }
 
@@ -361,20 +365,20 @@ mod tests {
             ("/backend", "ssh://git@h.example:2201/srv/backend.git"),
             ("*", "git@other.example:*"),
         ];
-        let config = super::instead_of(&policy(&rewrites), "ssh://git@gw:2222/", false);
+        let rules = super::instead_of_rules(&policy(&rewrites), "ssh://git@gw:2222/", false);
         assert!(
-            config
+            rules
                 .rules
                 .iter()
                 .all(|rule| !rule.upstream.contains("h.example:2201"))
         );
         assert!(
             matches!(
-                config.left_out.as_slice(),
+                rules.left_out.as_slice(),
                 [super::LeftOutRewrite::CatchesOthers { .. }]
             ),
             "{:?}",
-            config.left_out
+            rules.left_out
         );
     }
 
