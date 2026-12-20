@@ -1,0 +1,242 @@
+//! Bringup for the whole reflector: a configuration file loaded with what it names, then the
+//! audit log, the SSH server and the reloading of the configuration, in that order.
+
+use mitsein::prelude::*;
+
+/// A configuration, and the server's parameters under it.
+#[derive(Debug)]
+pub struct Loaded {
+    /// The checked configuration.
+    pub config: gr_config::Config,
+
+    /// What the server works from under it, with the files it names read in.
+    pub params: gr_ssh_server::Params,
+}
+
+/// Why a configuration and the server's parameters under it couldn't be loaded.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    /// The configuration couldn't be loaded.
+    #[error(transparent)]
+    Config(#[from] gr_config_loader::LoadError),
+
+    /// A file the configuration names couldn't be read.
+    #[error(transparent)]
+    Files(#[from] gr_ssh_client_bringup::ReadFilesError),
+}
+
+/// Something in what was loaded that is allowed but likely a mistake.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadWarning {
+    /// The configuration itself shows it.
+    #[error(transparent)]
+    Config(#[from] gr_config::Warning),
+
+    /// A file the configuration names shows it.
+    #[error(transparent)]
+    File(#[from] gr_ssh_client_bringup::Warning),
+}
+
+/// Reads the configuration at `config_path` and the key files and `known_hosts` file it names,
+/// and makes the server's parameters from them.
+pub fn load(config_path: &std::path::Path) -> Result<(Loaded, Vec<LoadWarning>), LoadError> {
+    let (config, config_warnings) = gr_config_bringup::load(config_path)?;
+    let (files, file_warnings) = gr_ssh_client_bringup::read_files(&config)?;
+    let warnings = config_warnings
+        .into_iter()
+        .map(LoadWarning::from)
+        .chain(file_warnings.into_iter().map(LoadWarning::from))
+        .collect();
+    let params = gr_ssh_server_bringup::params(&config, files.key_files, files.known_hosts);
+    Ok((Loaded { config, params }, warnings))
+}
+
+/// What a reload loads, and where it goes once it is loaded.
+struct ReloadTargets {
+    /// The configuration file, as an absolute path.
+    config_path: std::path::PathBuf,
+
+    /// The configuration in use.
+    config: tokio::sync::watch::Sender<std::sync::Arc<gr_config::Config>>,
+
+    /// Where the server gets its parameters.
+    params: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Params>>,
+
+    /// Where the audit log gets its path.
+    audit_path: tokio::sync::watch::Sender<Option<std::path::PathBuf>>,
+
+    /// Held while a reload runs, so reloads finish in the order they started.
+    reloading: tokio::sync::Mutex<()>,
+}
+
+impl gr_config_reload::Reload for ReloadTargets {
+    fn files(&self) -> std::collections::HashSet<std::path::PathBuf> {
+        watched_files(&self.config_path, &self.config.borrow())
+    }
+
+    async fn reload(&self) {
+        reload(self).await;
+    }
+}
+
+/// Loads the configuration again and hands what it gives to `targets`, or keeps what is in use
+/// if it fails to load.
+async fn reload(targets: &ReloadTargets) {
+    let _reloading = targets.reloading.lock().await;
+    let config_path = targets.config_path.clone();
+    let loaded = tokio::task::spawn_blocking(move || load(&config_path)).await;
+    let (
+        Loaded {
+            config: new,
+            params,
+        },
+        warnings,
+    ) = match loaded {
+        Ok(Ok(loaded)) => loaded,
+        Ok(Err(error)) => {
+            tracing::error!("reloading the configuration: {error}; keeping the one in use");
+            return;
+        }
+        Err(error) => {
+            tracing::error!("the configuration reload failed: {error}; keeping the one in use");
+            return;
+        }
+    };
+    for warning in warnings {
+        tracing::warn!("{warning}");
+    }
+    {
+        let old = targets.config.borrow();
+        for (field, changed) in [
+            ("listen", old.listen != new.listen),
+            ("host_keys", old.host_keys != new.host_keys),
+            (
+                "limits",
+                // The upstream timeout applies to each request, and so changes at once.
+                gr_config::Limits {
+                    upstream_timeout: new.limits.upstream_timeout,
+                    ..old.limits
+                } != new.limits,
+            ),
+        ] {
+            if changed {
+                tracing::warn!("{field} changed; it takes effect when the reflector restarts");
+            }
+        }
+    }
+    targets.audit_path.send_replace(new.audit_log.clone());
+    targets.params.send_replace(std::sync::Arc::new(params));
+    targets.config.send_replace(std::sync::Arc::new(new));
+    tracing::info!("reloaded the configuration");
+}
+
+/// The files a load of `config` reads: the configuration at `config_path`, and the files it
+/// names.
+fn watched_files(
+    config_path: &std::path::Path,
+    config: &gr_config::Config,
+) -> std::collections::HashSet<std::path::PathBuf> {
+    let key_files = config
+        .credentials
+        .values()
+        .flat_map(|chain| chain.credentials.iter())
+        .filter_map(|credential| match credential {
+            gr_ssh_client_core::Credential::KeyFile(key_file) => Some(key_file.path.clone()),
+            gr_ssh_client_core::Credential::Agent(_) => None,
+        });
+    std::iter::once(config_path.to_owned())
+        .chain(config.known_hosts.clone())
+        .chain(key_files)
+        .collect()
+}
+
+/// A reflector that runs.
+#[derive(Debug)]
+pub struct Started {
+    /// The address the server listens on: the one asked for, with the port the system picked
+    /// if that was 0.
+    pub addr: std::net::SocketAddr,
+
+    /// The server's task. It ends once the server was told to stop and every connection has
+    /// ended.
+    pub server: tokio::task::JoinHandle<std::io::Result<()>>,
+
+    /// The tasks that reload the configuration. They go on until they are aborted.
+    pub reload: gr_config_reload_bringup::Started,
+
+    /// The audit log writer's task. It ends once the server has let go of the log, with every
+    /// entry written.
+    pub audit_log_writer: tokio::task::JoinHandle<()>,
+}
+
+/// Why a reflector that ran didn't end well.
+#[derive(Debug, thiserror::Error)]
+pub enum EndError {
+    /// The server stopped with an error.
+    #[error("serving on {addr}: {error}")]
+    Server {
+        /// The address it listened on.
+        addr: std::net::SocketAddr,
+
+        /// What failed.
+        error: std::io::Error,
+    },
+
+    /// The server's task was cut off, or panicked.
+    #[error("the server's task ended early: {0}")]
+    ServerTask(tokio::task::JoinError),
+}
+
+impl Started {
+    /// Waits for the server to end, then stops the reloading and waits until the audit log is
+    /// written out.
+    pub async fn ended(self) -> Result<(), EndError> {
+        let Self {
+            addr,
+            server,
+            reload,
+            audit_log_writer,
+        } = self;
+        let result = server.await;
+        reload.hangups.abort();
+        reload.changes.abort();
+        if let Err(error) = audit_log_writer.await {
+            tracing::warn!("the audit log writer failed: {error}");
+        }
+        result
+            .map_err(EndError::ServerTask)?
+            .map_err(|error| EndError::Server { addr, error })
+    }
+}
+
+/// Starts a reflector from `loaded`, which was read from the configuration at `config_path`,
+/// an absolute path: the audit log, the server on `listen` with `host_keys`, and the reloading
+/// of the configuration. The server runs until `shutdown` says to stop.
+pub async fn start(
+    config_path: std::path::PathBuf,
+    loaded: Loaded,
+    host_keys: Vec1<ssh_key::PrivateKey>,
+    listen: std::net::SocketAddr,
+    shutdown: gr_ssh_server::ShutdownTokens,
+) -> Result<Started, gr_ssh_server_bringup::StartError> {
+    let Loaded { config, params } = loaded;
+    let limits = gr_ssh_server_bringup::limits(&config.limits);
+    let audit_log = gr_audit_log_bringup::start(config.audit_log.clone());
+    let server =
+        gr_ssh_server_bringup::start(params, limits, host_keys, listen, audit_log.log, shutdown)
+            .await?;
+    let (config, _) = tokio::sync::watch::channel(std::sync::Arc::new(config));
+    let reload = gr_config_reload_bringup::start(ReloadTargets {
+        config_path,
+        config,
+        params: server.params,
+        audit_path: audit_log.path,
+        reloading: tokio::sync::Mutex::default(),
+    });
+    Ok(Started {
+        addr: server.addr,
+        server: server.task,
+        reload,
+        audit_log_writer: audit_log.writer,
+    })
+}

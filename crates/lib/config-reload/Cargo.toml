@@ -11,5 +11,8 @@ notify = { workspace = true }
 tokio = { workspace = true, features = ["macros", "signal", "sync", "time"] }
 tracing = { workspace = true }
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "signal", "sync", "time"] }
+
 [lints]
 workspace = true

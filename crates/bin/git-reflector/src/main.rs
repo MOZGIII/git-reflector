@@ -195,7 +195,7 @@ enum CliError {
 
     /// `validate` found the configuration, or a file it names, invalid.
     #[error(transparent)]
-    Validate(#[from] gr_ssh_server_bringup::LoadError),
+    Validate(#[from] gr_reflector_bringup::LoadError),
 
     /// `check` failed.
     #[error(transparent)]
@@ -285,7 +285,7 @@ enum ServeCommandError {
 
     /// The configuration, or a file it names, couldn't be loaded.
     #[error(transparent)]
-    Setup(#[from] gr_ssh_server_bringup::LoadError),
+    Setup(#[from] gr_reflector_bringup::LoadError),
 
     /// The host key couldn't be loaded or generated.
     #[error(transparent)]
@@ -299,19 +299,9 @@ enum ServeCommandError {
     #[error(transparent)]
     Start(#[from] gr_ssh_server_bringup::StartError),
 
-    /// The server stopped with an error.
-    #[error("serving on {listen}: {error}")]
-    Server {
-        /// The address it listened on.
-        listen: std::net::SocketAddr,
-
-        /// What failed.
-        error: std::io::Error,
-    },
-
-    /// The server's task was cut off, or panicked.
-    #[error("the server's task ended early: {0}")]
-    ServerTask(tokio::task::JoinError),
+    /// The reflector ran, and didn't end well.
+    #[error(transparent)]
+    End(#[from] gr_reflector_bringup::EndError),
 }
 
 /// Why `init` failed.
@@ -666,49 +656,24 @@ fn serve(
 ) -> Result<std::process::ExitCode, ServeCommandError> {
     // Absolute, so the paths resolved from it are too, as change notifications name them.
     let config_path = std::path::absolute(&config_path).map_err(ServeCommandError::ConfigPath)?;
-    let (gr_ssh_server_bringup::Loaded { config, params }, warnings) =
-        gr_ssh_server_bringup::load(&config_path)?;
+    let (loaded, warnings) = gr_reflector_bringup::load(&config_path)?;
     for warning in warnings {
         tracing::warn!("{warning}");
     }
-    let keys = load_or_create_host_keys(&config.host_keys)?;
-    let listen = listen.unwrap_or(config.listen);
-    let limits = gr_ssh_server_bringup::limits(&config.limits);
+    let keys = load_or_create_host_keys(&loaded.config.host_keys)?;
+    let listen = listen.unwrap_or(loaded.config.listen);
     let runtime = tokio::runtime::Runtime::new().map_err(ServeCommandError::Runtime)?;
     runtime.block_on(async {
         let shutdown = gr_ssh_server::ShutdownTokens::default();
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
-        // The bringups, in startup order.
-        let audit = gr_audit_log_bringup::start(config.audit_log.clone());
-        let server =
-            gr_ssh_server_bringup::start(params, limits, keys, listen, audit.log, shutdown).await;
-        let server = match server {
-            Ok(server) => server,
-            Err(error) => {
-                signals.abort();
-                return Err(ServeCommandError::Start(error));
-            }
+        let started =
+            gr_reflector_bringup::start(config_path, loaded, keys, listen, shutdown).await;
+        let ended = match started {
+            Ok(started) => started.ended().await.map_err(ServeCommandError::from),
+            Err(error) => Err(ServeCommandError::Start(error)),
         };
-        let (config, _) = tokio::sync::watch::channel(std::sync::Arc::new(config));
-        let reload = gr_config_reload_bringup::start(gr_config_reload_bringup::Targets {
-            config_path,
-            config,
-            params: server.params,
-            audit_path: audit.path,
-            reloading: tokio::sync::Mutex::default(),
-        });
-        let result = server.task.await;
         signals.abort();
-        reload.hangups.abort();
-        reload.changes.abort();
-        // The writer stops once the server has let go of every copy of the log, with every
-        // entry written.
-        if let Err(error) = audit.writer.await {
-            tracing::warn!("the audit log writer failed: {error}");
-        }
-        result
-            .map_err(ServeCommandError::ServerTask)?
-            .map_err(|error| ServeCommandError::Server { listen, error })
+        ended
     })?;
     Ok(std::process::ExitCode::SUCCESS)
 }
@@ -806,9 +771,9 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
 /// warnings.
 fn validate(
     config_path: &std::path::Path,
-) -> Result<std::process::ExitCode, gr_ssh_server_bringup::LoadError> {
-    let (gr_ssh_server_bringup::Loaded { config, .. }, warnings) =
-        gr_ssh_server_bringup::load(config_path)?;
+) -> Result<std::process::ExitCode, gr_reflector_bringup::LoadError> {
+    let (gr_reflector_bringup::Loaded { config, .. }, warnings) =
+        gr_reflector_bringup::load(config_path)?;
     println!(
         "ok: {} identities, {} upstream credentials, {} hosts, {} rewrites, {} repository rules",
         config.identities.len(),

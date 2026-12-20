@@ -5,11 +5,10 @@ edition = "2024"
 publish = false
 
 [dependencies]
-gr-audit-log-bringup = { workspace = true }
 gr-config-loader = { workspace = true }
-gr-config-reload-bringup = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
+gr-reflector-bringup = { workspace = true }
 gr-repo-url = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-server = { workspace = true }

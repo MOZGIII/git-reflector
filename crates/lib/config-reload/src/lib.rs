@@ -235,3 +235,155 @@ fn symlink_dirs(path: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     dirs
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    /// An empty directory of its own for a test.
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("gr-config-reload-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The text of a file that stands for a configuration listening on `port`.
+    fn config(port: u16) -> String {
+        format!("{port}\n")
+    }
+
+    /// A reload that reads one file, and reports the port in it if it holds one.
+    struct FileReload {
+        /// The file.
+        path: std::path::PathBuf,
+
+        /// Where the port of each reload goes.
+        ports: tokio::sync::watch::Sender<Option<u16>>,
+    }
+
+    impl super::Reload for FileReload {
+        fn files(&self) -> std::collections::HashSet<std::path::PathBuf> {
+            [self.path.clone()].into()
+        }
+
+        async fn reload(&self) {
+            let port = std::fs::read_to_string(&self.path)
+                .ok()
+                .and_then(|text| text.trim().parse().ok());
+            // A file that can't be read keeps what was read before, as a failed reload does.
+            if let Some(port) = port {
+                self.ports.send_replace(Some(port));
+            }
+        }
+    }
+
+    /// Watches the file at `config_path`, and returns what sees each reload.
+    async fn watch(config_path: &std::path::Path) -> tokio::sync::watch::Receiver<Option<u16>> {
+        let (ports, reloads) = tokio::sync::watch::channel(None);
+        let reload = std::sync::Arc::new(FileReload {
+            path: config_path.to_owned(),
+            ports,
+        });
+        tokio::spawn(super::on_changes(reload));
+        // Gives the watcher time to set up its watches.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        reloads
+    }
+
+    /// The port the next reload reads, or `None` if there is none within `wait`.
+    async fn next_reload(
+        reloads: &mut tokio::sync::watch::Receiver<Option<u16>>,
+        wait: std::time::Duration,
+    ) -> Option<u16> {
+        tokio::time::timeout(wait, reloads.changed())
+            .await
+            .ok()?
+            .ok()?;
+        *reloads.borrow_and_update()
+    }
+
+    #[tokio::test]
+    async fn follows_a_configmap_swap() {
+        // As Kubernetes mounts a ConfigMap: config.toml -> ..data/config.toml, and ..data -> a
+        // directory of the current version, swapped by renaming a new symlink over it.
+        let dir = temp_dir("configmap");
+        std::fs::create_dir(dir.join("..v1")).unwrap();
+        std::fs::write(dir.join("..v1/config.toml"), config(2301)).unwrap();
+        std::os::unix::fs::symlink("..v1", dir.join("..data")).unwrap();
+        std::os::unix::fs::symlink("..data/config.toml", dir.join("config.toml")).unwrap();
+        let mut reloads = watch(&dir.join("config.toml")).await;
+
+        std::fs::create_dir(dir.join("..v2")).unwrap();
+        std::fs::write(dir.join("..v2/config.toml"), config(2302)).unwrap();
+        std::os::unix::fs::symlink("..v2", dir.join("..data_tmp")).unwrap();
+        std::fs::rename(dir.join("..data_tmp"), dir.join("..data")).unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        assert_eq!(next_reload(&mut reloads, wait).await, Some(2302));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn follows_a_symlink_swap_higher_up() {
+        // As a deploy does: --config app/current/config.toml, with current -> releases/N,
+        // swapped in app.
+        let dir = temp_dir("higher-up");
+        for (release, port) in [("1", 2321), ("2", 2322)] {
+            let release = dir.join("app/releases").join(release);
+            std::fs::create_dir_all(&release).unwrap();
+            std::fs::write(release.join("config.toml"), config(port)).unwrap();
+        }
+        std::os::unix::fs::symlink("releases/1", dir.join("app/current")).unwrap();
+        let mut reloads = watch(&dir.join("app/current/config.toml")).await;
+
+        std::os::unix::fs::symlink("releases/2", dir.join("app/current.new")).unwrap();
+        std::fs::rename(dir.join("app/current.new"), dir.join("app/current")).unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        assert_eq!(next_reload(&mut reloads, wait).await, Some(2322));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn watches_a_directory_made_again() {
+        let dir = temp_dir("made-again");
+        std::fs::create_dir(dir.join("conf")).unwrap();
+        std::fs::write(dir.join("conf/config.toml"), config(2331)).unwrap();
+        let mut reloads = watch(&dir.join("conf/config.toml")).await;
+
+        std::fs::remove_dir_all(dir.join("conf")).unwrap();
+        std::fs::create_dir(dir.join("conf")).unwrap();
+        std::fs::write(dir.join("conf/config.toml"), config(2332)).unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        let mut port = next_reload(&mut reloads, wait).await;
+        // The deletion may make a reload of its own, which fails and keeps what was read before.
+        while port == Some(2331) {
+            port = next_reload(&mut reloads, wait).await;
+        }
+        assert_eq!(port, Some(2332));
+
+        // Changes in the new directory are seen too.
+        std::fs::write(dir.join("conf/config.toml"), config(2333)).unwrap();
+        assert_eq!(next_reload(&mut reloads, wait).await, Some(2333));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn follows_a_symlink_to_another_directory() {
+        let dir = temp_dir("elsewhere");
+        std::fs::create_dir(dir.join("real")).unwrap();
+        std::fs::create_dir(dir.join("link")).unwrap();
+        std::fs::write(dir.join("real/config.toml"), config(2311)).unwrap();
+        std::os::unix::fs::symlink(dir.join("real/config.toml"), dir.join("link/config.toml"))
+            .unwrap();
+        let mut reloads = watch(&dir.join("link/config.toml")).await;
+
+        // Something else in a watched directory changes nothing.
+        std::fs::write(dir.join("link/audit.jsonl"), "{}\n").unwrap();
+        let quiet = std::time::Duration::from_millis(700);
+        assert_eq!(next_reload(&mut reloads, quiet).await, None);
+
+        std::fs::write(dir.join("real/config.toml"), config(2312)).unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        assert_eq!(next_reload(&mut reloads, wait).await, Some(2312));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "gr-reflector-bringup"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-audit-log-bringup = { workspace = true }
+gr-config = { workspace = true }
+gr-config-bringup = { workspace = true }
+gr-config-loader = { workspace = true }
+gr-config-reload = { workspace = true }
+gr-config-reload-bringup = { workspace = true }
+gr-ssh-client-bringup = { workspace = true }
+gr-ssh-client-core = { workspace = true }
+gr-ssh-server = { workspace = true }
+gr-ssh-server-bringup = { workspace = true }
+
+mitsein = { workspace = true }
+ssh-key = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync"] }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

@@ -845,11 +845,10 @@ dependencies = [
  "clap",
  "dirs",
  "envfury",
- "gr-audit-log-bringup",
  "gr-config-loader",
- "gr-config-reload-bringup",
  "gr-nonzero-duration",
  "gr-policy",
+ "gr-reflector-bringup",
  "gr-repo-url",
  "gr-ssh-client",
  "gr-ssh-server",
@@ -908,6 +907,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-config-bringup"
+version = "0.1.0"
+dependencies = [
+ "gr-config",
+ "gr-config-loader",
+]
+
+[[package]]
 name = "gr-config-loader"
 version = "0.1.0"
 dependencies = [
@@ -938,13 +945,8 @@ dependencies = [
 name = "gr-config-reload-bringup"
 version = "0.1.0"
 dependencies = [
- "gr-config",
  "gr-config-reload",
- "gr-ssh-client-core",
- "gr-ssh-server",
- "gr-ssh-server-bringup",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -977,6 +979,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-reflector-bringup"
+version = "0.1.0"
+dependencies = [
+ "gr-audit-log-bringup",
+ "gr-config",
+ "gr-config-bringup",
+ "gr-config-loader",
+ "gr-config-reload",
+ "gr-config-reload-bringup",
+ "gr-ssh-client-bringup",
+ "gr-ssh-client-core",
+ "gr-ssh-server",
+ "gr-ssh-server-bringup",
+ "mitsein",
+ "ssh-key",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "gr-repo-url"
 version = "0.1.0"
 dependencies = [
@@ -1003,6 +1026,22 @@ dependencies = [
  "ssh-key",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "gr-ssh-client-bringup"
+version = "0.1.0"
+dependencies = [
+ "envfury",
+ "gr-config",
+ "gr-config-loader",
+ "gr-ssh-client",
+ "gr-ssh-client-core",
+ "indoc",
+ "rand",
+ "russh",
+ "ssh-key",
+ "thiserror",
 ]
 
 [[package]]
@@ -1049,17 +1088,11 @@ dependencies = [
 name = "gr-ssh-server-bringup"
 version = "0.1.0"
 dependencies = [
- "envfury",
  "gr-audit-log",
  "gr-config",
- "gr-config-loader",
  "gr-ssh-client",
- "gr-ssh-client-core",
  "gr-ssh-server",
- "indoc",
  "mitsein",
- "rand",
- "russh",
  "ssh-key",
  "thiserror",
  "tokio",

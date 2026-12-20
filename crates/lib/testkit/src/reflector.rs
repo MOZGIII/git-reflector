@@ -36,11 +36,7 @@ fn params_and_limits(
     let path = std::path::Path::new(CONFIG_DIR).join("config.toml");
     let config = gr_config_loader::load_text(&path, config)
         .unwrap_or_else(|error| panic!("the test configuration is invalid: {error}\n{config}"));
-    let files = gr_ssh_server_bringup::Files {
-        key_files,
-        known_hosts: None,
-    };
-    let params = gr_ssh_server_bringup::params(&config, files);
+    let params = gr_ssh_server_bringup::params(&config, key_files, None);
     (params, gr_ssh_server_bringup::limits(&config.limits))
 }
 

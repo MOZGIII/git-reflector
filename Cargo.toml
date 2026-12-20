@@ -7,14 +7,17 @@ gr-audit-log = { path = "crates/lib/audit-log" }
 gr-audit-log-bringup = { path = "crates/lib/audit-log-bringup" }
 gr-audit-log-file = { path = "crates/lib/audit-log-file" }
 gr-config = { path = "crates/lib/config" }
+gr-config-bringup = { path = "crates/lib/config-bringup" }
 gr-config-loader = { path = "crates/lib/config-loader" }
 gr-config-reload = { path = "crates/lib/config-reload" }
 gr-config-reload-bringup = { path = "crates/lib/config-reload-bringup" }
 gr-git-push-inspection = { path = "crates/lib/git-push-inspection" }
 gr-nonzero-duration = { path = "crates/lib/nonzero-duration" }
 gr-policy = { path = "crates/lib/policy" }
+gr-reflector-bringup = { path = "crates/lib/reflector-bringup" }
 gr-repo-url = { path = "crates/lib/repo-url" }
 gr-ssh-client = { path = "crates/lib/ssh-client" }
+gr-ssh-client-bringup = { path = "crates/lib/ssh-client-bringup" }
 gr-ssh-client-core = { path = "crates/lib/ssh-client-core" }
 gr-ssh-core = { path = "crates/lib/ssh-core" }
 gr-ssh-server = { path = "crates/lib/ssh-server" }
