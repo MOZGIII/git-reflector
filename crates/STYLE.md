@@ -151,14 +151,15 @@ there, is allowed, exactly as that exception defines it and no further.
 **Why:** A re-export hides a dependency that exists: the consumer uses a
 crate's API without depending on it, and the dependency graph no longer shows
 that. Hiding the dependency is the only thing a re-export achieves, so it's
-justified only by a concern that requires hiding it. Inside a crate, a
-re-export strips the module path that the item's name relies on (R-NAME-1):
-the item then needs a qualifier in its own name to stay readable at the
-shorter path, such as `acme_ssh::AgentConnectError` for what is
-`agent::ConnectError`, and the name repeats its module where it is defined.
-Most of the time the reason is convenience alone, and that isn't valid. When
-a re-export is justified, re-exporting the whole crate keeps every path below
-it the same as in the original crate.
+justified only by a concern that requires hiding it. Most of the time the
+reason is convenience alone, and that isn't valid. When a re-export is
+justified, re-exporting the whole crate keeps every path below it the same as
+in the original crate.
+
+Inside a crate, a re-export strips the module path that the item's name
+relies on (R-NAME-1): the item then needs a qualifier in its own name to stay
+readable at the shorter path, such as `acme_ssh::AgentConnectError` for what
+is `agent::ConnectError`, and the name repeats its module where it is defined.
 
 **Example:**
 
@@ -190,8 +191,9 @@ pub use self::agent::{AgentConnectError, AgentListError};
 ### R-VIS-1: `pub` and the module tree, not `pub(crate)`
 
 Mark items `pub` and control how far they reach with module visibility
-(`mod` vs. `pub mod`, re-exports). Use `pub(crate)` only when the module
-structure can't express the restriction.
+(`mod` vs. `pub mod`); an item is public at the path of its module, not
+lifted out of it by a re-export (R-USE-2). Use `pub(crate)` only when the
+module structure can't express the restriction.
 
 **Why:** Visibility is decided in one place, the module tree, so what a crate
 exposes can be read from its module declarations instead of item by item. A
