@@ -69,38 +69,11 @@ pub struct Limits {
     pub connections_per_identity: std::num::NonZeroUsize,
 
     /// How long a client has from connecting to logging in, SSH handshake included.
-    pub login_timeout: NonZeroDuration,
+    pub login_timeout: gr_nonzero_duration::NonZeroDuration,
 
     /// How long an upstream has for each of connecting, logging the reflector in and starting
     /// a command.
-    pub upstream_timeout: NonZeroDuration,
-}
-
-/// A duration longer than zero.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct NonZeroDuration(std::time::Duration);
-
-impl NonZeroDuration {
-    /// `seconds` long.
-    pub const fn from_secs(seconds: std::num::NonZeroU64) -> Self {
-        Self(std::time::Duration::from_secs(seconds.get()))
-    }
-
-    /// `milliseconds` long.
-    pub const fn from_millis(milliseconds: std::num::NonZeroU64) -> Self {
-        Self(std::time::Duration::from_millis(milliseconds.get()))
-    }
-
-    /// This duration and `more`, or the longest duration there is if that is too long.
-    #[must_use]
-    pub const fn saturating_add(self, more: std::time::Duration) -> Self {
-        Self(self.0.saturating_add(more))
-    }
-
-    /// The duration, as a plain [`std::time::Duration`].
-    pub const fn get(self) -> std::time::Duration {
-        self.0
-    }
+    pub upstream_timeout: gr_nonzero_duration::NonZeroDuration,
 }
 
 impl Limits {
@@ -108,8 +81,8 @@ impl Limits {
     pub const DEFAULT: Self = Self {
         connections: std::num::NonZeroUsize::new(512).unwrap(),
         connections_per_identity: std::num::NonZeroUsize::new(64).unwrap(),
-        login_timeout: NonZeroDuration::from_secs(std::num::NonZeroU64::new(30).unwrap()),
-        upstream_timeout: NonZeroDuration::from_secs(std::num::NonZeroU64::new(30).unwrap()),
+        login_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(30).unwrap(),
+        upstream_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(30).unwrap(),
     };
 
     /// The most connections a configuration may allow, in total or per identity.
@@ -134,7 +107,10 @@ impl Limits {
                 field,
                 max: Self::MAX_TIMEOUT_SECONDS,
             }),
-            seconds => Ok(seconds.map_or(default, NonZeroDuration::from_secs)),
+            seconds => Ok(seconds.map_or(
+                default,
+                gr_nonzero_duration::NonZeroDuration::from_nonzero_secs,
+            )),
         };
         let login_timeout = timeout(
             "login_timeout_seconds",

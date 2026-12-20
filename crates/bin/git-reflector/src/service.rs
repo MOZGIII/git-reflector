@@ -6,8 +6,13 @@ pub const NAME: &str = "git-reflector";
 
 /// How long the service manager waits for the reflector to stop before it kills it:
 /// [`SHUTDOWN_GRACE`](crate::SHUTDOWN_GRACE), and some time to spare.
-const STOP_TIMEOUT: gr_config::NonZeroDuration =
-    crate::SHUTDOWN_GRACE.saturating_add(std::time::Duration::from_secs(15));
+const STOP_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::new(
+        crate::SHUTDOWN_GRACE
+            .get()
+            .saturating_add(std::time::Duration::from_secs(15)),
+    )
+    .unwrap();
 
 /// The service manager of this platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

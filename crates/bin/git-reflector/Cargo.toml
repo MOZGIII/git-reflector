@@ -8,6 +8,7 @@ publish = false
 gr-audit-log-file = { workspace = true }
 gr-config = { workspace = true }
 gr-config-loader = { workspace = true }
+gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
 gr-repo-url = { workspace = true }
 gr-ssh-client = { workspace = true }

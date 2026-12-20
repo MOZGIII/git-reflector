@@ -848,6 +848,7 @@ dependencies = [
  "gr-audit-log-file",
  "gr-config",
  "gr-config-loader",
+ "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
  "gr-ssh-client",
@@ -886,6 +887,7 @@ dependencies = [
 name = "gr-config"
 version = "0.1.0"
 dependencies = [
+ "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
  "indoc",
@@ -925,6 +927,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-nonzero-duration"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "gr-policy"
 version = "0.1.0"
 dependencies = [
@@ -951,6 +960,7 @@ dependencies = [
  "base64ct",
  "envfury",
  "gr-config",
+ "gr-nonzero-duration",
  "gr-repo-url",
  "gr-ssh-core",
  "hmac",
@@ -968,6 +978,7 @@ name = "gr-ssh-core"
 version = "0.1.0"
 dependencies = [
  "gr-config",
+ "gr-nonzero-duration",
  "russh",
 ]
 
@@ -978,6 +989,7 @@ dependencies = [
  "gr-audit-log",
  "gr-config",
  "gr-git-push-inspection",
+ "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
  "gr-ssh-client",
@@ -999,8 +1011,8 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gr-audit-log",
- "gr-config",
  "gr-config-loader",
+ "gr-nonzero-duration",
  "gr-ssh-client",
  "gr-ssh-server",
  "indoc",

@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 gr-config = { workspace = true }
+gr-nonzero-duration = { workspace = true }
 
 russh = { workspace = true }
 

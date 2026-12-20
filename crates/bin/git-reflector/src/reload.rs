@@ -3,13 +3,13 @@
 
 /// How long after a change to the setup's files the reload waits for more changes, so that an
 /// edit made in several writes leads to one reload.
-const SETTLE_TIME: gr_config::NonZeroDuration =
-    gr_config::NonZeroDuration::from_millis(std::num::NonZeroU64::new(200).unwrap());
+const SETTLE_TIME: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_millis(200).unwrap();
 
 /// How often a directory that couldn't be watched, as one that doesn't exist yet, is tried
 /// again.
-const WATCH_RETRY: gr_config::NonZeroDuration =
-    gr_config::NonZeroDuration::from_secs(std::num::NonZeroU64::new(30).unwrap());
+const WATCH_RETRY: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_secs(30).unwrap();
 
 /// The most symlinks followed while resolving one path, as the kernel limits them.
 const MAX_SYMLINKS: usize = 40;

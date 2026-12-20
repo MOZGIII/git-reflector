@@ -35,8 +35,8 @@ pub struct Request<L> {
 
 /// How long the client gets to acknowledge the end of its channel, and how long any last
 /// message to either side may take.
-const CLOSE_GRACE: gr_config::NonZeroDuration =
-    gr_config::NonZeroDuration::from_secs(std::num::NonZeroU64::new(2).unwrap());
+const CLOSE_GRACE: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_secs(2).unwrap();
 
 /// What the client sees when the upstream can't be reached or logged in to. It leaves out why.
 const UPSTREAM_UNREACHED_MESSAGE: &str = "the reflector couldn't reach the upstream repository";

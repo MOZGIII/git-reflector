@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
 gr-repo-url = { workspace = true }
 

@@ -699,8 +699,8 @@ fn serve(
 }
 
 /// How long transfers in progress get to finish after the first stop signal.
-const SHUTDOWN_GRACE: gr_config::NonZeroDuration =
-    gr_config::NonZeroDuration::from_secs(std::num::NonZeroU64::new(60).unwrap());
+const SHUTDOWN_GRACE: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap();
 
 /// Turns stop signals into `shutdown`: the first one drains the server, and a second one, or
 /// [`SHUTDOWN_GRACE`] later, aborts what is still running.

@@ -13,22 +13,22 @@ use self::identity_slots::{IdentitySlot, IdentitySlots};
 pub use self::command::Command;
 
 /// How long a client gets between a failed login attempt and the next.
-const AUTH_REJECTION_TIME: gr_config::NonZeroDuration =
-    gr_config::NonZeroDuration::from_millis(std::num::NonZeroU64::new(500).unwrap());
+const AUTH_REJECTION_TIME: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_millis(500).unwrap();
 
 /// How long a session gets to say goodbye: to send its disconnect, and then to end. A client
 /// that stopped reading never lets the disconnect through, so its connection is dropped then.
-const GOODBYE_GRACE: gr_config::NonZeroDuration =
-    gr_config::NonZeroDuration::from_secs(std::num::NonZeroU64::new(2).unwrap());
+const GOODBYE_GRACE: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_secs(2).unwrap();
 
 /// How long a client connection may stay idle before it is dropped.
-const INACTIVITY_TIMEOUT: gr_config::NonZeroDuration =
-    gr_config::NonZeroDuration::from_secs(std::num::NonZeroU64::new(3600).unwrap());
+const INACTIVITY_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_secs(3600).unwrap();
 
 /// How long to wait before accepting again after `accept` fails, such as when the process is
 /// out of file descriptors.
-const ACCEPT_RETRY_DELAY: gr_config::NonZeroDuration =
-    gr_config::NonZeroDuration::from_millis(std::num::NonZeroU64::new(100).unwrap());
+const ACCEPT_RETRY_DELAY: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_millis(100).unwrap();
 
 /// What the server works from: the configuration, and the files it names, read in advance.
 #[derive(Debug)]

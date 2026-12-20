@@ -22,8 +22,8 @@ pub use self::memory_audit_log::MemoryAuditLog;
 pub use self::reflector::Reflector;
 
 /// How long a test waits for something it expects before it fails.
-pub const WAIT_TIMEOUT: gr_config::NonZeroDuration =
-    gr_config::NonZeroDuration::from_secs(std::num::NonZeroU64::new(10).unwrap());
+pub const WAIT_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_secs(10).unwrap();
 
 /// A fake upstream, a reflector in front of it, and a client key the reflector knows as
 /// `alice`, with the standard configuration: [`Scenario::config`].
