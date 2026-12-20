@@ -12,12 +12,7 @@ pub struct Started {
 }
 
 /// Starts reloading with `reload` on SIGHUP, and whenever one of the files it says are in use
-/// changes.
-///
-/// The watches are on the files' directories, so a file an editor replaces, rather than writes
-/// in place, still counts. A file that is a symlink is followed: a change to the file it leads
-/// to counts, and so does a swap of a symlink on the way, as when Kubernetes updates a mounted
-/// ConfigMap.
+/// changes: see [`gr_config_reload::on_changes`] for what counts as a change.
 pub fn start<Reload: gr_config_reload::Reload>(reload: Reload) -> Started {
     let reload = std::sync::Arc::new(reload);
     let hangups = tokio::spawn(gr_config_reload::on_hangup(std::sync::Arc::clone(&reload)));

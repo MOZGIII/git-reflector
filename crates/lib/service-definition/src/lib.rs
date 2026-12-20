@@ -1,5 +1,5 @@
-//! Running the reflector as a service of the user's own service manager: a systemd user unit
-//! on Linux, a launchd agent on macOS.
+//! The reflector as a service of the user's own service manager, in that manager's terms: the
+//! text of a systemd user unit on Linux, and of a launchd agent on macOS.
 
 /// The service's name: the systemd unit's, and the launchd agent's label.
 pub const NAME: &str = "git-reflector";
@@ -166,8 +166,8 @@ fn xml_escape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// A service with an odd config path.
-    fn service(agent_socket: Option<&str>) -> super::Definition {
+    /// A definition with an odd config path.
+    fn definition(agent_socket: Option<&str>) -> super::Definition {
         super::Definition {
             exe: "/usr/local/bin/git-reflector".into(),
             config: "/home/a b/.config/git-reflector/100%\"$x\\.toml".into(),
@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn systemd_unit() {
-        let unit = service(Some("/run/user/1000/ssh-agent.socket")).systemd_unit();
+        let unit = definition(Some("/run/user/1000/ssh-agent.socket")).systemd_unit();
         assert!(unit.contains(
             "ExecStart=\"/usr/local/bin/git-reflector\" \"--config\" \
              \"/home/a b/.config/git-reflector/100%%\\\"$$x\\\\.toml\" \"serve\"\n"
@@ -189,9 +189,9 @@ mod tests {
         for section in ["[Unit]\n", "[Service]\n", "[Install]\n"] {
             assert!(unit.contains(section), "{section}{unit}");
         }
-        assert!(!service(None).systemd_unit().contains("Environment"));
+        assert!(!definition(None).systemd_unit().contains("Environment"));
         // systemd expands no variables in Environment=, so `$` stays as it is there.
-        let dollar = service(Some("/tmp/a$b")).systemd_unit();
+        let dollar = definition(Some("/tmp/a$b")).systemd_unit();
         assert!(
             dollar.contains("Environment=\"SSH_AUTH_SOCK=/tmp/a$b\"\n"),
             "{dollar}"
@@ -200,7 +200,8 @@ mod tests {
 
     #[test]
     fn launchd_plist() {
-        let plist = service(None).launchd_plist(std::path::Path::new("/Users/a/Library/Logs/l&g"));
+        let plist =
+            definition(None).launchd_plist(std::path::Path::new("/Users/a/Library/Logs/l&g"));
         assert!(
             plist.contains("<string>/home/a b/.config/git-reflector/100%&quot;$x\\.toml</string>")
         );

@@ -13,7 +13,7 @@ gr-ssh-server = { workspace = true }
 
 mitsein = { workspace = true }
 rand = { workspace = true, features = ["thread_rng"] }
-ssh-key = { workspace = true, features = ["ed25519", "mldsa", "p256", "rand_core", "rsa", "sha2"] }
+ssh-key = { workspace = true, features = ["p256", "rand_core", "rsa", "sha2"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt", "sync"] }
 tracing = { workspace = true }

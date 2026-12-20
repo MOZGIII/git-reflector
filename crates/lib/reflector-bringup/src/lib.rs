@@ -32,7 +32,7 @@ pub enum LoadWarning {
 
     /// A file the configuration names shows it.
     #[error(transparent)]
-    File(#[from] gr_ssh_client_bringup::Warning),
+    File(#[from] gr_ssh_client_bringup::ReadFilesWarning),
 }
 
 /// Reads the configuration at `config_path` and the key files and `known_hosts` file it names,
@@ -49,8 +49,8 @@ pub fn load(config_path: &std::path::Path) -> Result<(Loaded, Vec<LoadWarning>),
     Ok((Loaded { config, params }, warnings))
 }
 
-/// What a reload loads, and where it goes once it is loaded.
-struct ReloadTargets {
+/// The reloading of the configuration: what is loaded, and where it goes once it is loaded.
+struct ConfigReload {
     /// The configuration file, as an absolute path.
     config_path: std::path::PathBuf,
 
@@ -67,85 +67,64 @@ struct ReloadTargets {
     reloading: tokio::sync::Mutex<()>,
 }
 
-impl gr_config_reload::Reload for ReloadTargets {
+impl gr_config_reload::Reload for ConfigReload {
     fn files(&self) -> std::collections::HashSet<std::path::PathBuf> {
-        watched_files(&self.config_path, &self.config.borrow())
+        let mut files = gr_ssh_client_bringup::file_paths(&self.config.borrow());
+        files.insert(self.config_path.clone());
+        files
     }
 
+    /// Loads the configuration again and hands what it gives to the server and the audit log,
+    /// or keeps what is in use if it fails to load.
     async fn reload(&self) {
-        reload(self).await;
-    }
-}
-
-/// Loads the configuration again and hands what it gives to `targets`, or keeps what is in use
-/// if it fails to load.
-async fn reload(targets: &ReloadTargets) {
-    let _reloading = targets.reloading.lock().await;
-    let config_path = targets.config_path.clone();
-    let loaded = tokio::task::spawn_blocking(move || load(&config_path)).await;
-    let (
-        Loaded {
-            config: new,
-            params,
-        },
-        warnings,
-    ) = match loaded {
-        Ok(Ok(loaded)) => loaded,
-        Ok(Err(error)) => {
-            tracing::error!("reloading the configuration: {error}; keeping the one in use");
-            return;
+        let targets = self;
+        let _reloading = targets.reloading.lock().await;
+        let config_path = targets.config_path.clone();
+        let loaded = tokio::task::spawn_blocking(move || load(&config_path)).await;
+        let (
+            Loaded {
+                config: new,
+                params,
+            },
+            warnings,
+        ) = match loaded {
+            Ok(Ok(loaded)) => loaded,
+            Ok(Err(error)) => {
+                tracing::error!("reloading the configuration: {error}; keeping the one in use");
+                return;
+            }
+            Err(error) => {
+                tracing::error!("the configuration reload failed: {error}; keeping the one in use");
+                return;
+            }
+        };
+        for warning in warnings {
+            tracing::warn!("{warning}");
         }
-        Err(error) => {
-            tracing::error!("the configuration reload failed: {error}; keeping the one in use");
-            return;
-        }
-    };
-    for warning in warnings {
-        tracing::warn!("{warning}");
-    }
-    {
-        let old = targets.config.borrow();
-        for (field, changed) in [
-            ("listen", old.listen != new.listen),
-            ("host_keys", old.host_keys != new.host_keys),
-            (
-                "limits",
-                // The upstream timeout applies to each request, and so changes at once.
-                gr_config::Limits {
-                    upstream_timeout: new.limits.upstream_timeout,
-                    ..old.limits
-                } != new.limits,
-            ),
-        ] {
-            if changed {
-                tracing::warn!("{field} changed; it takes effect when the reflector restarts");
+        {
+            let old = targets.config.borrow();
+            for (field, changed) in [
+                ("listen", old.listen != new.listen),
+                ("host_keys", old.host_keys != new.host_keys),
+                (
+                    "limits",
+                    // The upstream timeout applies to each request, and so changes at once.
+                    gr_config::Limits {
+                        upstream_timeout: new.limits.upstream_timeout,
+                        ..old.limits
+                    } != new.limits,
+                ),
+            ] {
+                if changed {
+                    tracing::warn!("{field} changed; it takes effect when the reflector restarts");
+                }
             }
         }
+        targets.audit_path.send_replace(new.audit_log.clone());
+        targets.params.send_replace(std::sync::Arc::new(params));
+        targets.config.send_replace(std::sync::Arc::new(new));
+        tracing::info!("reloaded the configuration");
     }
-    targets.audit_path.send_replace(new.audit_log.clone());
-    targets.params.send_replace(std::sync::Arc::new(params));
-    targets.config.send_replace(std::sync::Arc::new(new));
-    tracing::info!("reloaded the configuration");
-}
-
-/// The files a load of `config` reads: the configuration at `config_path`, and the files it
-/// names.
-fn watched_files(
-    config_path: &std::path::Path,
-    config: &gr_config::Config,
-) -> std::collections::HashSet<std::path::PathBuf> {
-    let key_files = config
-        .credentials
-        .values()
-        .flat_map(|chain| chain.credentials.iter())
-        .filter_map(|credential| match credential {
-            gr_ssh_client_core::Credential::KeyFile(key_file) => Some(key_file.path.clone()),
-            gr_ssh_client_core::Credential::Agent(_) => None,
-        });
-    std::iter::once(config_path.to_owned())
-        .chain(config.known_hosts.clone())
-        .chain(key_files)
-        .collect()
 }
 
 /// A reflector that runs.
@@ -238,7 +217,7 @@ pub async fn start(
         gr_ssh_server_bringup::start(params, limits, host_keys, listen, audit_log.log, shutdown)
             .await?;
     let (config, _) = tokio::sync::watch::channel(std::sync::Arc::new(config));
-    let reload = gr_config_reload_bringup::start(ReloadTargets {
+    let reload = gr_config_reload_bringup::start(ConfigReload {
         config_path,
         config,
         params: server.params,

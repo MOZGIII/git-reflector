@@ -1,7 +1,4 @@
 //! Bringup for the SSH server: from a checked configuration to a server that runs.
-//!
-//! [`params`] and [`limits`] make what the server works from, [`host_keys::load_or_create`]
-//! gets its host keys, and [`start`] binds the listener and spawns the server.
 
 pub mod host_keys;
 

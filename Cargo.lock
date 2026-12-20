@@ -1007,7 +1007,6 @@ dependencies = [
  "gr-config-reload",
  "gr-config-reload-bringup",
  "gr-ssh-client-bringup",
- "gr-ssh-client-core",
  "gr-ssh-server",
  "gr-ssh-server-bringup",
  "gr-testkit",

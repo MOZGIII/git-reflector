@@ -1121,7 +1121,7 @@ fn identities_add(
     )?;
     // Nothing is written unless the result is a valid configuration.
     gr_config_loader::load_text(config_path, &new).map_err(IdentitiesAddCommandError::Invalid)?;
-    gr_atomic_file::replace(&target, &new).map_err(io)?;
+    gr_atomic_file::replace(&target, new.as_bytes()).map_err(io)?;
     println!(
         "added key {fingerprint} to identity {identity} in {}",
         config_path.display()

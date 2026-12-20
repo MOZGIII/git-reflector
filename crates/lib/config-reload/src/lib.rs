@@ -55,7 +55,7 @@ pub async fn on_hangup<Reload: self::Reload>(reload: std::sync::Arc<Reload>) {
 pub async fn on_changes<Reload: self::Reload>(reload: std::sync::Arc<Reload>) {
     let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
     let handler = move |event: notify::Result<notify::Event>| {
-        // The receiver goes only when the reflector stops, and nothing needs the event then.
+        // The receiver goes only when this task ends, and nothing needs the event then.
         let _ = sender.send(event);
     };
     let mut watcher = match notify::recommended_watcher(handler) {

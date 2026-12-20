@@ -12,15 +12,14 @@ pub async fn watch(
         return;
     }
     tracing::info!(
-        "stopping: taking no new requests; transfers in progress get {}s to finish, or stop \
-         again to cut them off",
+        "stopping gracefully; the stop is forced in {}s, or on another stop signal",
         grace.get().as_secs()
     );
     drain.cancel();
     tokio::select! {
         _ = stop_signal() => tracing::info!("stopping now"),
         () = tokio::time::sleep(grace.get()) => {
-            tracing::info!("the grace period is over: cutting off transfers in progress");
+            tracing::info!("the grace period is over: forcing the stop");
         }
     }
     abort.cancel();

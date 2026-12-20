@@ -27,7 +27,7 @@ pub enum ReadFilesError {
 
 /// Something about the files a configuration names that is allowed but likely a mistake.
 #[derive(Debug, thiserror::Error)]
-pub enum Warning {
+pub enum ReadFilesWarning {
     /// A credential's key file couldn't be loaded.
     #[error("upstream_credentials.{name}[{index}]: key file {}: {error}", path.display())]
     KeyFile {
@@ -41,7 +41,7 @@ pub enum Warning {
         path: std::path::PathBuf,
 
         /// What failed.
-        error: KeyFileError,
+        error: ReadKeyFileError,
     },
 
     /// The `known_hosts` file doesn't exist.
@@ -61,7 +61,7 @@ pub enum Warning {
 
 /// Why a key file couldn't be loaded.
 #[derive(Debug, thiserror::Error)]
-pub enum KeyFileError {
+pub enum ReadKeyFileError {
     /// The file couldn't be read.
     #[error("{0}")]
     Read(std::io::Error),
@@ -75,8 +75,24 @@ pub enum KeyFileError {
     Decode(russh::keys::Error),
 }
 
+/// The paths of the files [`read_files`] reads for `config`: its key files, and its
+/// `known_hosts` file if it names one.
+pub fn file_paths(config: &gr_config::Config) -> std::collections::HashSet<std::path::PathBuf> {
+    let key_files = config
+        .credentials
+        .values()
+        .flat_map(|chain| chain.credentials.iter())
+        .filter_map(|credential| match credential {
+            gr_ssh_client_core::Credential::KeyFile(key_file) => Some(key_file.path.clone()),
+            gr_ssh_client_core::Credential::Agent(_) => None,
+        });
+    key_files.chain(config.known_hosts.clone()).collect()
+}
+
 /// Reads the key files and the `known_hosts` file `config` names.
-pub fn read_files(config: &gr_config::Config) -> Result<(Files, Vec<Warning>), ReadFilesError> {
+pub fn read_files(
+    config: &gr_config::Config,
+) -> Result<(Files, Vec<ReadFilesWarning>), ReadFilesError> {
     let mut warnings = Vec::new();
 
     let mut key_files = gr_ssh_client::KeyFiles::new();
@@ -95,7 +111,7 @@ pub fn read_files(config: &gr_config::Config) -> Result<(Files, Vec<Warning>), R
                 }
                 Err(error) => {
                     failed.insert(key_file.path.clone());
-                    warnings.push(Warning::KeyFile {
+                    warnings.push(ReadFilesWarning::KeyFile {
                         name: name.clone(),
                         index,
                         path: key_file.path.clone(),
@@ -111,14 +127,16 @@ pub fn read_files(config: &gr_config::Config) -> Result<(Files, Vec<Warning>), R
         Some(path) => match std::fs::read_to_string(path) {
             Ok(text) => {
                 let (known_hosts, skipped) = gr_ssh_client::KnownHosts::parse(&text);
-                warnings.extend(skipped.into_iter().map(|skipped| Warning::KnownHostsLine {
-                    path: path.clone(),
-                    skipped,
+                warnings.extend(skipped.into_iter().map(|skipped| {
+                    ReadFilesWarning::KnownHostsLine {
+                        path: path.clone(),
+                        skipped,
+                    }
                 }));
                 Some(std::sync::Arc::new(known_hosts))
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                warnings.push(Warning::NoKnownHosts(path.clone()));
+                warnings.push(ReadFilesWarning::NoKnownHosts(path.clone()));
                 None
             }
             Err(error) => {
@@ -140,13 +158,13 @@ pub fn read_files(config: &gr_config::Config) -> Result<(Files, Vec<Warning>), R
 /// Reads and decrypts the key in `key_file`.
 fn read_key_file(
     key_file: &gr_ssh_client_core::KeyFile,
-) -> Result<ssh_key::PrivateKey, KeyFileError> {
-    let text = std::fs::read_to_string(&key_file.path).map_err(KeyFileError::Read)?;
+) -> Result<ssh_key::PrivateKey, ReadKeyFileError> {
+    let text = std::fs::read_to_string(&key_file.path).map_err(ReadKeyFileError::Read)?;
     let passphrase = match &key_file.passphrase_env {
         Some(name) => envfury::maybe::<String>(name.as_str().to_owned())?,
         None => None,
     };
-    russh::keys::decode_secret_key(&text, passphrase.as_deref()).map_err(KeyFileError::Decode)
+    russh::keys::decode_secret_key(&text, passphrase.as_deref()).map_err(ReadKeyFileError::Decode)
 }
 
 #[cfg(test)]
@@ -215,7 +233,10 @@ mod tests {
         let config = gr_config_loader::load(&dir.join("config.toml")).unwrap();
         let (files, warnings) = super::read_files(&config).unwrap();
         assert!(files.known_hosts.is_none());
-        assert!(matches!(warnings[..], [super::Warning::NoKnownHosts(_)]));
+        assert!(matches!(
+            warnings[..],
+            [super::ReadFilesWarning::NoKnownHosts(_)]
+        ));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

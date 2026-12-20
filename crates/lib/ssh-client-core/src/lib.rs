@@ -56,7 +56,7 @@ impl std::str::FromStr for EnvVarName {
 }
 
 impl EnvVarName {
-    /// The name as the configuration spells it.
+    /// The name.
     pub fn as_str(&self) -> &str {
         &self.0
     }

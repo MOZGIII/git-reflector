@@ -1,5 +1,5 @@
-//! Bringup for the audit log, in whichever form the configuration asks for. So far that is a
-//! file: the log to append to, and its writer's task.
+//! Bringup for the audit log. So far that is a file: the log to append to, and its writer's
+//! task.
 
 /// An audit log that is being written.
 #[derive(Debug)]

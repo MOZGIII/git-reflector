@@ -94,7 +94,8 @@ fn load_or_create_one(path: &std::path::Path) -> Result<ssh_key::PrivateKey, Err
         std::fs::create_dir_all(dir).map_err(io(dir))?;
     }
     let private = key.to_openssh(ssh_key::LineEnding::LF).map_err(key_error)?;
-    write_private(path, private.as_bytes()).map_err(io(path))?;
+    gr_atomic_file::create_new(path, private.as_bytes(), gr_atomic_file::Readers::OwnerOnly)
+        .map_err(io(path))?;
     let public = key.public_key().to_openssh().map_err(key_error)?;
     // The key's own name with `.pub` after it, as OpenSSH names it, so no two keys share one.
     let mut public_path = path.as_os_str().to_owned();
@@ -103,23 +104,6 @@ fn load_or_create_one(path: &std::path::Path) -> Result<ssh_key::PrivateKey, Err
     std::fs::write(&public_path, format!("{public}\n")).map_err(io(&public_path))?;
     tracing::info!("generated host key {}", path.display());
     Ok(key)
-}
-
-/// Writes a new file that only the owner can read.
-#[cfg(unix)]
-fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true).mode(0o600);
-    gr_atomic_file::create_new(path, data, &options)
-}
-
-/// Writes a new file. The directory's permissions decide who can read it.
-#[cfg(not(unix))]
-fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    gr_atomic_file::create_new(path, data, &options)
 }
 
 #[cfg(test)]
@@ -184,7 +168,14 @@ mod tests {
         // A key that is there is read, never replaced.
         let again = super::load_or_create_one(&dir.join("host.ed25519")).unwrap();
         assert_eq!(again.public_key().key_data(), a.public_key().key_data());
-        assert!(super::write_private(&dir.join("host.ed25519"), b"other").is_err());
+        assert!(
+            gr_atomic_file::create_new(
+                &dir.join("host.ed25519"),
+                b"other",
+                gr_atomic_file::Readers::OwnerOnly
+            )
+            .is_err()
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
