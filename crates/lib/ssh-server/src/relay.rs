@@ -561,20 +561,24 @@ async fn relay<Log: gr_audit_log::Log>(
     let relayed = gr_audit_log::Relayed::new(upstream.credential_index, &refs);
     let entry = authorized.relayed(relayed, ending);
     let status = entry.exit_status();
-    // The client may have gone; the record below is what matters then.
+    // The outcome is settled, so it is recorded now: what follows only winds the request down,
+    // and may take the whole grace period for a client that keeps its connection.
+    record(audit, entry).await;
+    // The client may have gone already.
     within_grace(async {
         let _ = client_tx.exit_status(status).await;
         let _ = client_tx.eof().await;
         let _ = client_tx.close().await;
     })
     .await;
-    // The client answers the close once it has everything sent before it. Until then the
-    // session must stay up: a disconnect can overtake what is still on its way.
+    // The session must stay up until the client has everything sent before the close: a
+    // disconnect can overtake what is still on its way. The SSH library doesn't pass on the
+    // client's answer to a close the reflector sent first, so this lasts the grace period
+    // unless the client's connection ends before.
     if !up_done {
         within_grace(&mut up).await;
     }
     within_grace(upstream.disconnect()).await;
-    record(audit, entry).await;
 }
 
 /// Waits for `future`, but no longer than [`CLOSE_GRACE`]: for a last message to a peer that

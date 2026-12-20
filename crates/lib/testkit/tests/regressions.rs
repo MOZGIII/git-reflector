@@ -31,6 +31,29 @@ async fn pushing(rules: &str) -> gr_testkit::Scenario {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_request_is_recorded_before_its_connection_is_wound_down() {
+    let scenario = pushing("").await;
+    let alice = scenario.alice().await;
+    let started = std::time::Instant::now();
+    let output = alice
+        .run("git-receive-pack '/up/repo'", gr_testkit::pkt::FLUSH)
+        .await;
+    assert_eq!(output.exit_status, Some(0), "{output:?}");
+    // The client keeps its connection, as one that sends more requests does. Winding the
+    // request down then takes the relay its whole grace period, of two seconds.
+    let entry = scenario.reflector.audit.wait_for(0).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit_log::Outcome::Allow { .. }),
+        "{entry:?}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_empty_git_protocol_is_refused() {
     let scenario = pushing("").await;
     let alice = scenario.alice().await;
