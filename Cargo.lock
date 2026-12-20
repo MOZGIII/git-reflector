@@ -843,12 +843,12 @@ name = "git-reflector"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "gr-bringup",
  "gr-client-git-config",
  "gr-config-bringup",
  "gr-config-loader",
  "gr-nonzero-duration",
  "gr-policy",
- "gr-reflector-bringup",
  "gr-repo-url",
  "gr-service-bringup",
  "gr-ssh-client",
@@ -889,6 +889,28 @@ name = "gr-audit-log-file"
 version = "0.1.0"
 dependencies = [
  "gr-audit-log",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "gr-bringup"
+version = "0.1.0"
+dependencies = [
+ "gr-audit-log-bringup",
+ "gr-config",
+ "gr-config-bringup",
+ "gr-config-loader",
+ "gr-config-reload",
+ "gr-config-reload-bringup",
+ "gr-nonzero-duration",
+ "gr-shutdown-signals",
+ "gr-ssh-client-bringup",
+ "gr-ssh-server",
+ "gr-ssh-server-bringup",
+ "gr-testkit",
+ "ssh-key",
+ "thiserror",
  "tokio",
  "tracing",
 ]
@@ -993,28 +1015,6 @@ dependencies = [
  "proptest",
  "ssh-key",
  "thiserror",
-]
-
-[[package]]
-name = "gr-reflector-bringup"
-version = "0.1.0"
-dependencies = [
- "gr-audit-log-bringup",
- "gr-config",
- "gr-config-bringup",
- "gr-config-loader",
- "gr-config-reload",
- "gr-config-reload-bringup",
- "gr-nonzero-duration",
- "gr-shutdown-signals",
- "gr-ssh-client-bringup",
- "gr-ssh-server",
- "gr-ssh-server-bringup",
- "gr-testkit",
- "ssh-key",
- "thiserror",
- "tokio",
- "tracing",
 ]
 
 [[package]]

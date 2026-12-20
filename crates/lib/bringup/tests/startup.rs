@@ -12,10 +12,7 @@ async fn upload_pack(mut running: gr_testkit::fake_upstream::RunningCommand) {
 
 /// An empty directory of its own for a test.
 fn temp_dir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "gr-reflector-bringup-{}-{name}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("gr-bringup-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -67,14 +64,13 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
     let config_path = dir.join("config.toml");
     std::fs::write(&config_path, config("audit.jsonl")).unwrap();
 
-    let (loaded, warnings) = gr_reflector_bringup::load(&config_path).unwrap();
+    let (loaded, warnings) = gr_bringup::load(&config_path).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
     let shutdown = gr_ssh_server::ShutdownTokens::default();
     let listen = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
-    let started =
-        gr_reflector_bringup::start(config_path.clone(), loaded, listen, shutdown.clone())
-            .await
-            .unwrap();
+    let started = gr_bringup::start(config_path.clone(), loaded, listen, shutdown.clone())
+        .await
+        .unwrap();
     assert_ne!(started.addr.port(), 0);
     // The host key the configuration names didn't exist, and was generated.
     assert!(dir.join("host_ed25519_key").is_file());

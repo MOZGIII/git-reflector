@@ -5,12 +5,12 @@ edition = "2024"
 publish = false
 
 [dependencies]
+gr-bringup = { workspace = true }
 gr-client-git-config = { workspace = true }
 gr-config-bringup = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
-gr-reflector-bringup = { workspace = true }
 gr-repo-url = { workspace = true }
 gr-service-bringup = { workspace = true }
 gr-ssh-client = { workspace = true }

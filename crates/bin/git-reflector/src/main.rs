@@ -188,7 +188,7 @@ enum CliError {
 
     /// `validate` found the configuration, or a file it names, invalid.
     #[error(transparent)]
-    Validate(#[from] gr_reflector_bringup::LoadError),
+    Validate(#[from] gr_bringup::LoadError),
 
     /// `check` failed.
     #[error(transparent)]
@@ -224,7 +224,7 @@ enum ServeCommandError {
 
     /// The configuration, or a file it names, couldn't be loaded.
     #[error(transparent)]
-    Load(#[from] gr_reflector_bringup::LoadError),
+    Load(#[from] gr_bringup::LoadError),
 
     /// The async runtime didn't start.
     #[error("starting the async runtime: {0}")]
@@ -232,7 +232,7 @@ enum ServeCommandError {
 
     /// The reflector couldn't start, or didn't end well.
     #[error(transparent)]
-    Run(#[from] gr_reflector_bringup::RunError),
+    Run(#[from] gr_bringup::RunError),
 }
 
 /// Why `init` failed.
@@ -441,18 +441,13 @@ fn serve(
 ) -> Result<std::process::ExitCode, ServeCommandError> {
     // Absolute, so the paths resolved from it are too, as change notifications name them.
     let config_path = std::path::absolute(&config_path).map_err(ServeCommandError::ConfigPath)?;
-    let (loaded, warnings) = gr_reflector_bringup::load(&config_path)?;
+    let (loaded, warnings) = gr_bringup::load(&config_path)?;
     for warning in warnings {
         tracing::warn!("{warning}");
     }
     let listen = listen.unwrap_or(loaded.config.listen);
     let runtime = tokio::runtime::Runtime::new().map_err(ServeCommandError::Runtime)?;
-    runtime.block_on(gr_reflector_bringup::run(
-        config_path,
-        loaded,
-        listen,
-        SHUTDOWN_GRACE,
-    ))?;
+    runtime.block_on(gr_bringup::run(config_path, loaded, listen, SHUTDOWN_GRACE))?;
     Ok(std::process::ExitCode::SUCCESS)
 }
 
@@ -487,9 +482,8 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
 /// and prints what it holds and its warnings.
 fn validate(
     config_path: &std::path::Path,
-) -> Result<std::process::ExitCode, gr_reflector_bringup::LoadError> {
-    let (gr_reflector_bringup::Loaded { config, .. }, warnings) =
-        gr_reflector_bringup::load(config_path)?;
+) -> Result<std::process::ExitCode, gr_bringup::LoadError> {
+    let (gr_bringup::Loaded { config, .. }, warnings) = gr_bringup::load(config_path)?;
     println!(
         "ok: {} identities, {} upstream credentials, {} hosts, {} rewrites, {} repository rules",
         config.identities.len(),

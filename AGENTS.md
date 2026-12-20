@@ -21,7 +21,7 @@ On top of the guide:
   clock, the environment or the network; the code that uses them does, and passes in what they
   need.
 - Setup lives in bringup crates. A `-bringup` crate takes configuration types, makes the runtime
-  values and spawns the tasks; `gr-reflector-bringup` chains the others in startup order. The
+  values and spawns the tasks; `gr-bringup` chains the others in startup order. The
   crates that do the work, such as `gr-ssh-server` and `gr-ssh-client`, hold no setup and don't
   depend on `gr-config`, and the binary holds the command line and what each subcommand prints.
 - A crate's prelude is imported whole, as preludes are meant to be, an exception to R-USE-1:
@@ -51,7 +51,7 @@ cargo deny check
 A bug in the server, the relay or the upstream client gets a regression test in
 `crates/lib/testkit/tests`, which runs the real server against a fake upstream and a client that
 can send anything (`gr_testkit::Scenario`). A bug in how the reflector starts, reloads or stops
-gets one in `crates/lib/reflector-bringup/tests`, which brings a whole reflector up from files.
+gets one in `crates/lib/bringup/tests`, which brings a whole reflector up from files.
 
 Changes to the server, the upstream client, the configuration or the command line also need the
 end-to-end test, which runs stock `git` and `ssh` against an OpenSSH upstream in a throwaway
