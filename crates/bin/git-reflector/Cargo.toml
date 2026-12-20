@@ -14,7 +14,7 @@ gr-repo-url = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-client-core = { workspace = true }
 gr-ssh-server = { workspace = true }
-gr-ssh-server-config = { workspace = true }
+gr-ssh-server-bringup = { workspace = true }
 
 clap = { workspace = true, features = ["derive", "env"] }
 dirs = { workspace = true }
@@ -23,7 +23,6 @@ indoc = { workspace = true }
 mitsein = { workspace = true }
 notify = { workspace = true }
 rand = { workspace = true, features = ["thread_rng"] }
-russh = { workspace = true }
 ssh-key = { workspace = true, features = ["ed25519", "mldsa", "p256", "rand_core", "rsa", "sha2"] }
 strum = { workspace = true }
 thiserror = { workspace = true }

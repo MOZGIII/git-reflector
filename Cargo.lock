@@ -854,12 +854,11 @@ dependencies = [
  "gr-ssh-client",
  "gr-ssh-client-core",
  "gr-ssh-server",
- "gr-ssh-server-config",
+ "gr-ssh-server-bringup",
  "indoc",
  "mitsein",
  "notify",
  "rand",
- "russh",
  "ssh-key",
  "strum",
  "thiserror",
@@ -1018,12 +1017,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "gr-ssh-server-config"
+name = "gr-ssh-server-bringup"
 version = "0.1.0"
 dependencies = [
+ "envfury",
+ "gr-audit-log",
  "gr-config",
+ "gr-config-loader",
  "gr-ssh-client",
+ "gr-ssh-client-core",
  "gr-ssh-server",
+ "indoc",
+ "mitsein",
+ "rand",
+ "russh",
+ "ssh-key",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1036,7 +1047,7 @@ dependencies = [
  "gr-nonzero-duration",
  "gr-ssh-client",
  "gr-ssh-server",
- "gr-ssh-server-config",
+ "gr-ssh-server-bringup",
  "indoc",
  "mitsein",
  "rand",

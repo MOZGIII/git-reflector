@@ -297,6 +297,10 @@ enum ServeCommandError {
     #[error("starting the async runtime: {0}")]
     Runtime(std::io::Error),
 
+    /// The server couldn't start.
+    #[error(transparent)]
+    Start(#[from] gr_ssh_server_bringup::StartError),
+
     /// The server stopped with an error.
     #[error("serving on {listen}: {error}")]
     Server {
@@ -306,6 +310,10 @@ enum ServeCommandError {
         /// What failed.
         error: std::io::Error,
     },
+
+    /// The server's task was cut off, or panicked.
+    #[error("the server's task ended early: {0}")]
+    ServerTask(tokio::task::JoinError),
 }
 
 /// Why `init` failed.
@@ -666,7 +674,7 @@ fn serve(
     }
     let keys = load_or_create_host_keys(&config.host_keys)?;
     let listen = listen.unwrap_or(config.listen);
-    let limits = gr_ssh_server_config::limits(&config.limits);
+    let limits = gr_ssh_server_bringup::limits(&config.limits);
     let runtime = tokio::runtime::Runtime::new().map_err(ServeCommandError::Runtime)?;
     runtime.block_on(async {
         let shutdown = gr_ssh_server::ShutdownTokens::default();
@@ -674,19 +682,26 @@ fn serve(
         let (audit_path, audit_path_receiver) =
             tokio::sync::watch::channel(config.audit_log.clone());
         let (audit, audit_writer) = gr_audit_log_file::Appender::start(audit_path_receiver);
-        let (setup, setup_receiver) = tokio::sync::watch::channel(std::sync::Arc::new(setup));
+        let started =
+            gr_ssh_server_bringup::start(setup, limits, keys, listen, audit, shutdown).await;
+        let started = match started {
+            Ok(started) => started,
+            Err(error) => {
+                signals.abort();
+                return Err(ServeCommandError::Start(error));
+            }
+        };
         let (config, _) = tokio::sync::watch::channel(std::sync::Arc::new(config));
         let targets = std::sync::Arc::new(reload::Targets {
             config_path,
             config,
-            setup,
+            setup: started.setup,
             audit_path,
             reloading: tokio::sync::Mutex::default(),
         });
         let hangups = tokio::spawn(reload::on_hangup(std::sync::Arc::clone(&targets)));
         let changes = tokio::spawn(reload::on_changes(targets));
-        let result =
-            gr_ssh_server::run(setup_receiver, keys, listen, limits, audit, shutdown).await;
+        let result = started.task.await;
         signals.abort();
         hangups.abort();
         changes.abort();
@@ -695,7 +710,9 @@ fn serve(
         if let Err(error) = audit_writer.await {
             tracing::warn!("the audit log writer failed: {error}");
         }
-        result.map_err(|error| ServeCommandError::Server { listen, error })
+        result
+            .map_err(ServeCommandError::ServerTask)?
+            .map_err(|error| ServeCommandError::Server { listen, error })
     })?;
     Ok(std::process::ExitCode::SUCCESS)
 }

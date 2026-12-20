@@ -120,25 +120,11 @@ impl ShutdownTokens {
     }
 }
 
-/// Serves clients on `listen` until `shutdown` says to stop, then waits for every connection
+/// Serves clients on `listener` until `shutdown` says to stop, then waits for every connection
 /// to end. Each request goes in `audit`.
 ///
 /// Each connection works from the setup `setup` holds when it is accepted, so a new setup
 /// applies to the connections after it.
-pub async fn run<L: gr_audit_log::Log>(
-    setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
-    host_keys: Vec1<ssh_key::PrivateKey>,
-    listen: std::net::SocketAddr,
-    limits: Limits,
-    audit: L,
-    shutdown: ShutdownTokens,
-) -> std::io::Result<()> {
-    let listener = tokio::net::TcpListener::bind(listen).await?;
-    tracing::info!("listening on {listen}");
-    serve_on(listener, setup, host_keys, limits, audit, shutdown).await
-}
-
-/// As [`run`], on a listener bound already.
 pub async fn serve_on<L: gr_audit_log::Log>(
     listener: tokio::net::TcpListener,
     setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,

@@ -36,8 +36,12 @@ fn setup_and_limits(
     let path = std::path::Path::new(CONFIG_DIR).join("config.toml");
     let config = gr_config_loader::load_text(&path, config)
         .unwrap_or_else(|error| panic!("the test configuration is invalid: {error}\n{config}"));
-    let setup = gr_ssh_server_config::setup(&config, key_files, None);
-    (setup, gr_ssh_server_config::limits(&config.limits))
+    let files = gr_ssh_server_bringup::Files {
+        key_files,
+        known_hosts: None,
+    };
+    let setup = gr_ssh_server_bringup::setup(&config, files);
+    (setup, gr_ssh_server_bringup::limits(&config.limits))
 }
 
 /// A running reflector.
@@ -75,28 +79,25 @@ impl Reflector {
         let (setup, limits) = setup_and_limits(config, key_files);
         let host_key = crate::keys::generate();
         let public = host_key.public_key().clone();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("binding the reflector");
-        let addr = listener.local_addr().expect("the reflector's address");
         let audit = crate::MemoryAuditLog::default();
         let shutdown = gr_ssh_server::ShutdownTokens::default();
-        let (sender, receiver) = tokio::sync::watch::channel(std::sync::Arc::new(setup));
-        let task = tokio::spawn(gr_ssh_server::serve_on(
-            listener,
-            receiver,
-            Vec1::from_one(host_key),
+        let started = gr_ssh_server_bringup::start(
+            setup,
             limits,
+            Vec1::from_one(host_key),
+            std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
             audit.clone(),
             shutdown.clone(),
-        ));
+        )
+        .await
+        .expect("starting the reflector");
         Self {
-            addr,
+            addr: started.addr,
             host_key: public,
             audit,
             shutdown,
-            setup: sender,
-            task: Some(task),
+            setup: started.setup,
+            task: Some(started.task),
         }
     }
 
