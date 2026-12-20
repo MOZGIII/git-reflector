@@ -463,40 +463,9 @@ enum IdentitiesAddCommandError {
         error: ssh_key::Error,
     },
 
-    /// The key belongs to another identity already.
-    #[error("the key is listed for identity {0} already")]
-    KeyTaken(gr_policy::IdentityName),
-
-    /// The configuration file couldn't be read or replaced.
-    #[error("{}: {error}", path.display())]
-    Io {
-        /// The file.
-        path: std::path::PathBuf,
-
-        /// What failed.
-        error: std::io::Error,
-    },
-
-    /// The configuration file can't be edited in its format.
-    #[error("{error}; add the key by hand, under identities:\n  {identity}:\n    - \"{key}\"")]
-    Edit {
-        /// Why it can't.
-        error: gr_config_loader::edit::Error,
-
-        /// The identity.
-        identity: gr_policy::IdentityName,
-
-        /// The key line.
-        key: String,
-    },
-
-    /// The configuration file is invalid as it is.
+    /// The key couldn't be added to the configuration file.
     #[error(transparent)]
-    Config(gr_config_loader::TextError),
-
-    /// The configuration would be invalid with the key added.
-    #[error("adding the key would leave the configuration invalid: {0}")]
-    Invalid(gr_config_loader::TextError),
+    File(#[from] gr_config_loader::edit::AddToFileError),
 }
 
 /// Why `client-git-config` failed.
@@ -1054,29 +1023,13 @@ fn user_id() -> Result<u32, UserIdError> {
     id.parse().map_err(|_| UserIdError::Output(id))
 }
 
-/// The `identities add` command.
+/// The `identities add` command: reads a public key, and adds it to an identity in the
+/// configuration file.
 fn identities_add(
     config_path: &std::path::Path,
     identity: &gr_policy::IdentityName,
     key_source: &KeySource,
 ) -> Result<std::process::ExitCode, IdentitiesAddCommandError> {
-    let io = |error| IdentitiesAddCommandError::Io {
-        path: config_path.to_owned(),
-        error,
-    };
-    // The file a symlink leads to is the one edited, so the link stays a link.
-    let target = std::fs::canonicalize(config_path).map_err(io)?;
-    // Held until the edit is in place, so two edits don't overwrite each other.
-    let _lock = lock_file(&target).map_err(io)?;
-    let old = std::fs::read_to_string(&target).map_err(io)?;
-    let format = gr_config_loader::Format::from_path(config_path).ok_or_else(|| {
-        IdentitiesAddCommandError::Config(gr_config_loader::TextError::UnknownFormat {
-            path: config_path.to_owned(),
-        })
-    })?;
-    let config = gr_config_loader::load_text(config_path, &old)
-        .map_err(IdentitiesAddCommandError::Config)?;
-
     let read = match key_source {
         KeySource::Stdin => {
             let mut text = String::new();
@@ -1102,57 +1055,16 @@ fn identities_add(
         }
     })?;
     let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
-
-    match config.policy.identify(key.key_data()) {
-        Some(owner) if owner == identity => {
+    match gr_config_loader::edit::add_identity_key_to_file(config_path, identity, &key)? {
+        gr_config_loader::edit::KeyAddition::AlreadyThere => {
             println!("{identity} has key {fingerprint} already");
-            return Ok(std::process::ExitCode::SUCCESS);
         }
-        Some(owner) => return Err(IdentitiesAddCommandError::KeyTaken(owner.clone())),
-        None => {}
+        gr_config_loader::edit::KeyAddition::Added => println!(
+            "added key {fingerprint} to identity {identity} in {}",
+            config_path.display()
+        ),
     }
-
-    let new = gr_config_loader::edit::add_identity_key(format, &old, identity, line).map_err(
-        |error| IdentitiesAddCommandError::Edit {
-            error,
-            identity: identity.clone(),
-            key: line.to_owned(),
-        },
-    )?;
-    // Nothing is written unless the result is a valid configuration.
-    gr_config_loader::load_text(config_path, &new).map_err(IdentitiesAddCommandError::Invalid)?;
-    gr_atomic_file::replace(&target, new.as_bytes()).map_err(io)?;
-    println!(
-        "added key {fingerprint} to identity {identity} in {}",
-        config_path.display()
-    );
     Ok(std::process::ExitCode::SUCCESS)
-}
-
-/// An exclusive lock on the file at `path`, taken once it is the file at `path`: one that was
-/// replaced while waiting for the lock is locked again.
-fn lock_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    loop {
-        let file = std::fs::File::open(path)?;
-        file.lock()?;
-        if same_file(&file.metadata()?, &std::fs::metadata(path)?) {
-            return Ok(file);
-        }
-    }
-}
-
-/// Whether two files' metadata are of one file.
-fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        a.dev() == b.dev() && a.ino() == b.ino()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (a, b);
-        true
-    }
 }
 
 /// The `agent-keys` command: prints the SSH agent's public keys with their fingerprints.
@@ -1178,50 +1090,4 @@ fn print_agent_keys(
         );
     }
     Ok(std::process::ExitCode::SUCCESS)
-}
-
-#[cfg(test)]
-mod tests {
-    /// An empty directory of its own for a test.
-    fn temp_dir(name: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("git-reflector-main-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn identities_add_edits_the_file_a_symlink_leads_to() {
-        let dir = temp_dir("identities");
-        std::fs::write(dir.join("real.toml"), "[identities]\nalice = []\n").unwrap();
-        std::os::unix::fs::symlink("real.toml", dir.join("config.toml")).unwrap();
-        let key =
-            ssh_key::PrivateKey::random(&mut rand::rng(), ssh_key::Algorithm::Ed25519).unwrap();
-        let line = key.public_key().to_openssh().unwrap();
-        std::fs::write(dir.join("alice.pub"), format!("{line}\n")).unwrap();
-
-        let alice = "alice".parse().unwrap();
-        let added = super::identities_add(
-            &dir.join("config.toml"),
-            &alice,
-            &super::KeySource::File(dir.join("alice.pub")),
-        );
-        assert_eq!(added.unwrap(), std::process::ExitCode::SUCCESS);
-        assert!(
-            std::fs::symlink_metadata(dir.join("config.toml"))
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        assert!(
-            std::fs::read_to_string(dir.join("real.toml"))
-                .unwrap()
-                .contains(&line)
-        );
-        // No temporary file is left behind.
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
 }

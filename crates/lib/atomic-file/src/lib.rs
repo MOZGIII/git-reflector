@@ -1,5 +1,6 @@
 //! Files that are written whole: a new file, or a new content for one that is there, appears
-//! in one step or not at all, even across a crash.
+//! in one step or not at all, even across a crash. A lock on a file keeps two such replacements
+//! from undoing each other.
 
 /// Who can read a file that is created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,4 +91,30 @@ pub fn replace(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     }
     replaced?;
     sync_dir(path)
+}
+
+/// An exclusive lock on the file at `path`, taken once it is the file at `path`: one that was
+/// replaced while waiting for the lock is locked again.
+pub fn lock(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    loop {
+        let file = std::fs::File::open(path)?;
+        file.lock()?;
+        if same_file(&file.metadata()?, &std::fs::metadata(path)?) {
+            return Ok(file);
+        }
+    }
+}
+
+/// Whether two files' metadata are of one file.
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        a.dev() == b.dev() && a.ino() == b.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (a, b);
+        true
+    }
 }
