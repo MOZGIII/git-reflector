@@ -1,0 +1,21 @@
+[package]
+name = "gr-config-reload-bringup"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-config = { workspace = true }
+gr-config-reload = { workspace = true }
+gr-ssh-client-core = { workspace = true }
+gr-ssh-server = { workspace = true }
+gr-ssh-server-bringup = { workspace = true }
+
+tokio = { workspace = true, features = ["rt", "sync"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+[lints]
+workspace = true

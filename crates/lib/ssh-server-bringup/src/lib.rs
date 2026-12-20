@@ -1,10 +1,60 @@
 //! Bringup for the SSH server: from a checked configuration to a server that runs.
 //!
-//! The steps are apart, so that a caller can take the first ones alone or supply its own: the
-//! files the configuration names are read with [`read_files`], [`params`] and [`limits`] make
-//! what the server works from, and [`start`] binds the listener and spawns the server.
+//! The steps are apart, so that a caller can take the first ones alone or supply its own:
+//! [`load`] reads a configuration file and what it names, which is [`read_files`] and
+//! [`params`] one after the other; [`limits`] makes the server's limits; and [`start`] binds
+//! the listener and spawns the server.
 
 use mitsein::prelude::*;
+
+/// A configuration, and the server's parameters under it.
+#[derive(Debug)]
+pub struct Loaded {
+    /// The checked configuration.
+    pub config: gr_config::Config,
+
+    /// What the server works from under it, with the files it names read in.
+    pub params: gr_ssh_server::Params,
+}
+
+/// Why a configuration and the server's parameters under it couldn't be loaded.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    /// The configuration couldn't be loaded.
+    #[error(transparent)]
+    Config(#[from] gr_config_loader::LoadError),
+
+    /// A file the configuration names couldn't be read.
+    #[error(transparent)]
+    Files(#[from] ReadFilesError),
+}
+
+/// Something in what was loaded that is allowed but likely a mistake.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadWarning {
+    /// The configuration itself shows it.
+    #[error(transparent)]
+    Config(#[from] gr_config::Warning),
+
+    /// A file the configuration names shows it.
+    #[error(transparent)]
+    File(#[from] FileWarning),
+}
+
+/// Reads the configuration at `config_path` and the key files and `known_hosts` file it names,
+/// and makes the server's parameters from them.
+pub fn load(config_path: &std::path::Path) -> Result<(Loaded, Vec<LoadWarning>), LoadError> {
+    let config = gr_config_loader::load(config_path)?;
+    let (files, file_warnings) = read_files(&config)?;
+    let warnings = config
+        .warnings()
+        .into_iter()
+        .map(LoadWarning::from)
+        .chain(file_warnings.into_iter().map(LoadWarning::from))
+        .collect();
+    let params = params(&config, files);
+    Ok((Loaded { config, params }, warnings))
+}
 
 /// The files a configuration names, read in advance.
 #[derive(Debug, Default)]
@@ -33,7 +83,7 @@ pub enum ReadFilesError {
 
 /// Something about the files a configuration names that is allowed but likely a mistake.
 #[derive(Debug, thiserror::Error)]
-pub enum Warning {
+pub enum FileWarning {
     /// A credential's key file couldn't be loaded.
     #[error("upstream_credentials.{name}[{index}]: key file {}: {error}", path.display())]
     KeyFile {
@@ -82,7 +132,7 @@ pub enum KeyFileError {
 }
 
 /// Reads the key files and the `known_hosts` file `config` names.
-pub fn read_files(config: &gr_config::Config) -> Result<(Files, Vec<Warning>), ReadFilesError> {
+pub fn read_files(config: &gr_config::Config) -> Result<(Files, Vec<FileWarning>), ReadFilesError> {
     let mut warnings = Vec::new();
 
     let mut key_files = gr_ssh_client::KeyFiles::new();
@@ -101,7 +151,7 @@ pub fn read_files(config: &gr_config::Config) -> Result<(Files, Vec<Warning>), R
                 }
                 Err(error) => {
                     failed.insert(key_file.path.clone());
-                    warnings.push(Warning::KeyFile {
+                    warnings.push(FileWarning::KeyFile {
                         name: name.clone(),
                         index,
                         path: key_file.path.clone(),
@@ -112,29 +162,32 @@ pub fn read_files(config: &gr_config::Config) -> Result<(Files, Vec<Warning>), R
         }
     }
 
-    let known_hosts = match &config.known_hosts {
-        None => None,
-        Some(path) => match std::fs::read_to_string(path) {
-            Ok(text) => {
-                let (known_hosts, skipped) = gr_ssh_client::KnownHosts::parse(&text);
-                warnings.extend(skipped.into_iter().map(|skipped| Warning::KnownHostsLine {
-                    path: path.clone(),
-                    skipped,
-                }));
-                Some(std::sync::Arc::new(known_hosts))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                warnings.push(Warning::NoKnownHosts(path.clone()));
-                None
-            }
-            Err(error) => {
-                return Err(ReadFilesError::KnownHosts {
-                    path: path.clone(),
-                    error,
-                });
-            }
-        },
-    };
+    let known_hosts =
+        match &config.known_hosts {
+            None => None,
+            Some(path) => match std::fs::read_to_string(path) {
+                Ok(text) => {
+                    let (known_hosts, skipped) = gr_ssh_client::KnownHosts::parse(&text);
+                    warnings.extend(skipped.into_iter().map(|skipped| {
+                        FileWarning::KnownHostsLine {
+                            path: path.clone(),
+                            skipped,
+                        }
+                    }));
+                    Some(std::sync::Arc::new(known_hosts))
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    warnings.push(FileWarning::NoKnownHosts(path.clone()));
+                    None
+                }
+                Err(error) => {
+                    return Err(ReadFilesError::KnownHosts {
+                        path: path.clone(),
+                        error,
+                    });
+                }
+            },
+        };
 
     let files = Files {
         key_files,
@@ -317,7 +370,10 @@ mod tests {
         let config = gr_config_loader::load(&dir.join("config.toml")).unwrap();
         let (files, warnings) = super::read_files(&config).unwrap();
         assert!(files.known_hosts.is_none());
-        assert!(matches!(warnings[..], [super::Warning::NoKnownHosts(_)]));
+        assert!(matches!(
+            warnings[..],
+            [super::FileWarning::NoKnownHosts(_)]
+        ));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

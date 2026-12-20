@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 gr-audit-log = { workspace = true }
 gr-config = { workspace = true }
+gr-config-loader = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-client-core = { workspace = true }
 gr-ssh-server = { workspace = true }
@@ -20,8 +21,6 @@ tokio = { workspace = true, features = ["net", "rt", "sync"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
-gr-config-loader = { workspace = true }
-
 indoc = { workspace = true }
 rand = { workspace = true, features = ["thread_rng"] }
 ssh-key = { workspace = true, features = ["ed25519", "rand_core"] }

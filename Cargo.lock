@@ -845,19 +845,17 @@ dependencies = [
  "clap",
  "dirs",
  "envfury",
- "gr-audit-log-file",
- "gr-config",
+ "gr-audit-log-bringup",
  "gr-config-loader",
+ "gr-config-reload-bringup",
  "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
  "gr-ssh-client",
- "gr-ssh-client-core",
  "gr-ssh-server",
  "gr-ssh-server-bringup",
  "indoc",
  "mitsein",
- "notify",
  "rand",
  "ssh-key",
  "strum",
@@ -873,6 +871,14 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "gr-audit-log-bringup"
+version = "0.1.0"
+dependencies = [
+ "gr-audit-log-file",
+ "tokio",
 ]
 
 [[package]]
@@ -916,6 +922,29 @@ dependencies = [
  "thiserror",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "gr-config-reload"
+version = "0.1.0"
+dependencies = [
+ "gr-nonzero-duration",
+ "notify",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "gr-config-reload-bringup"
+version = "0.1.0"
+dependencies = [
+ "gr-config",
+ "gr-config-reload",
+ "gr-ssh-client-core",
+ "gr-ssh-server",
+ "gr-ssh-server-bringup",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

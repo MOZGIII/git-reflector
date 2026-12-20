@@ -3,10 +3,10 @@
 /// How many entries may wait for the writer before requests wait for it in turn.
 const QUEUE_LEN: usize = 4096;
 
-/// An audit log kept in the file at the path its `start` gets, as that path is when each entry
-/// is appended; while there is no path, entries are dropped. Entries are written off the
-/// caller's task. Log rotation is followed: once the file is renamed away, entries go to a new
-/// file at the path.
+/// An audit log kept in the file at the path it is given, as that path is when each entry is
+/// appended; while there is no path, entries are dropped. Entries are written by the
+/// [`Writer`] the appender is made with, off the caller's task. Log rotation is followed: once
+/// the file is renamed away, entries go to a new file at the path.
 #[derive(Debug, Clone)]
 pub struct Appender {
     /// The log file's path, if there is one.
@@ -16,17 +16,26 @@ pub struct Appender {
     sender: tokio::sync::mpsc::Sender<(std::path::PathBuf, gr_audit_log::Entry)>,
 }
 
-/// The writer task; awaiting it waits until every entry sent is written.
-pub type WriterTask = tokio::task::JoinHandle<()>;
+/// What writes an [`Appender`]'s entries to the file.
+#[derive(Debug)]
+pub struct Writer {
+    /// Where the entries come from, with the file each belongs in.
+    receiver: tokio::sync::mpsc::Receiver<(std::path::PathBuf, gr_audit_log::Entry)>,
+}
 
-impl Appender {
-    /// Starts the writer.
-    pub fn start(
-        path: tokio::sync::watch::Receiver<Option<std::path::PathBuf>>,
-    ) -> (Self, WriterTask) {
-        let (sender, receiver) = tokio::sync::mpsc::channel(QUEUE_LEN);
-        let writer = tokio::task::spawn_blocking(move || write_all(receiver));
-        (Self { path, sender }, writer)
+/// An appender that logs to the file `path` names, and the writer to run for it.
+pub fn channel(
+    path: tokio::sync::watch::Receiver<Option<std::path::PathBuf>>,
+) -> (Appender, Writer) {
+    let (sender, receiver) = tokio::sync::mpsc::channel(QUEUE_LEN);
+    (Appender { path, sender }, Writer { receiver })
+}
+
+impl Writer {
+    /// Writes entries until every appender is gone, in batches of whatever has queued up. It
+    /// blocks on the file, so it runs on a thread that may block.
+    pub fn run(self) {
+        write_all(self.receiver);
     }
 }
 
@@ -170,7 +179,8 @@ mod tests {
         let dir = temp_dir("all");
         let path = dir.join("audit.jsonl");
         let (_path, path_receiver) = tokio::sync::watch::channel(Some(path.clone()));
-        let (log, writer) = super::Appender::start(path_receiver);
+        let (log, writer) = super::channel(path_receiver);
+        let writer = tokio::task::spawn_blocking(move || writer.run());
         for i in 0..100 {
             log.append(entry(&i.to_string())).await;
         }
@@ -190,7 +200,8 @@ mod tests {
         let path = dir.join("audit.jsonl");
         let rotated = dir.join("audit.jsonl.1");
         let (_path, path_receiver) = tokio::sync::watch::channel(Some(path.clone()));
-        let (log, writer) = super::Appender::start(path_receiver);
+        let (log, writer) = super::channel(path_receiver);
+        let writer = tokio::task::spawn_blocking(move || writer.run());
         log.append(entry("before")).await;
         // Waits until the writer has written and flushed the first entry.
         while !std::fs::read_to_string(&path).is_ok_and(|text| text.ends_with('\n')) {
@@ -215,7 +226,8 @@ mod tests {
     async fn follows_a_new_path() {
         let dir = temp_dir("paths");
         let (path, path_receiver) = tokio::sync::watch::channel(Some(dir.join("a.jsonl")));
-        let (log, writer) = super::Appender::start(path_receiver);
+        let (log, writer) = super::channel(path_receiver);
+        let writer = tokio::task::spawn_blocking(move || writer.run());
         log.append(entry("a")).await;
         path.send_replace(Some(dir.join("b.jsonl")));
         log.append(entry("b")).await;
@@ -244,7 +256,8 @@ mod tests {
         let dir = temp_dir("mode");
         let path = dir.join("audit.jsonl");
         let (_path, path_receiver) = tokio::sync::watch::channel(Some(path.clone()));
-        let (log, writer) = super::Appender::start(path_receiver);
+        let (log, writer) = super::channel(path_receiver);
+        let writer = tokio::task::spawn_blocking(move || writer.run());
         log.append(entry("x")).await;
         drop(log);
         writer.await.unwrap();

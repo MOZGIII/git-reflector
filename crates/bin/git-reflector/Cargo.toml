@@ -5,14 +5,13 @@ edition = "2024"
 publish = false
 
 [dependencies]
-gr-audit-log-file = { workspace = true }
-gr-config = { workspace = true }
+gr-audit-log-bringup = { workspace = true }
 gr-config-loader = { workspace = true }
+gr-config-reload-bringup = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
 gr-repo-url = { workspace = true }
 gr-ssh-client = { workspace = true }
-gr-ssh-client-core = { workspace = true }
 gr-ssh-server = { workspace = true }
 gr-ssh-server-bringup = { workspace = true }
 
@@ -21,7 +20,6 @@ dirs = { workspace = true }
 envfury = { workspace = true }
 indoc = { workspace = true }
 mitsein = { workspace = true }
-notify = { workspace = true }
 rand = { workspace = true, features = ["thread_rng"] }
 ssh-key = { workspace = true, features = ["ed25519", "mldsa", "p256", "rand_core", "rsa", "sha2"] }
 strum = { workspace = true }

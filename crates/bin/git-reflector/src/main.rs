@@ -2,9 +2,7 @@
 //! policy-controlled access to upstream repositories, using credentials only the host holds.
 
 mod client_git_config;
-mod reload;
 mod service;
-mod setup;
 
 use mitsein::prelude::*;
 
@@ -197,7 +195,7 @@ enum CliError {
 
     /// `validate` found the configuration, or a file it names, invalid.
     #[error(transparent)]
-    Validate(#[from] setup::LoadError),
+    Validate(#[from] gr_ssh_server_bringup::LoadError),
 
     /// `check` failed.
     #[error(transparent)]
@@ -287,7 +285,7 @@ enum ServeCommandError {
 
     /// The configuration, or a file it names, couldn't be loaded.
     #[error(transparent)]
-    Setup(#[from] setup::LoadError),
+    Setup(#[from] gr_ssh_server_bringup::LoadError),
 
     /// The host key couldn't be loaded or generated.
     #[error(transparent)]
@@ -668,7 +666,8 @@ fn serve(
 ) -> Result<std::process::ExitCode, ServeCommandError> {
     // Absolute, so the paths resolved from it are too, as change notifications name them.
     let config_path = std::path::absolute(&config_path).map_err(ServeCommandError::ConfigPath)?;
-    let (setup::Loaded { config, params }, warnings) = setup::load(&config_path)?;
+    let (gr_ssh_server_bringup::Loaded { config, params }, warnings) =
+        gr_ssh_server_bringup::load(&config_path)?;
     for warning in warnings {
         tracing::warn!("{warning}");
     }
@@ -679,35 +678,32 @@ fn serve(
     runtime.block_on(async {
         let shutdown = gr_ssh_server::ShutdownTokens::default();
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
-        let (audit_path, audit_path_receiver) =
-            tokio::sync::watch::channel(config.audit_log.clone());
-        let (audit, audit_writer) = gr_audit_log_file::Appender::start(audit_path_receiver);
-        let started =
-            gr_ssh_server_bringup::start(params, limits, keys, listen, audit, shutdown).await;
-        let started = match started {
-            Ok(started) => started,
+        // The bringups, in startup order.
+        let audit = gr_audit_log_bringup::start(config.audit_log.clone());
+        let server =
+            gr_ssh_server_bringup::start(params, limits, keys, listen, audit.log, shutdown).await;
+        let server = match server {
+            Ok(server) => server,
             Err(error) => {
                 signals.abort();
                 return Err(ServeCommandError::Start(error));
             }
         };
         let (config, _) = tokio::sync::watch::channel(std::sync::Arc::new(config));
-        let targets = std::sync::Arc::new(reload::Targets {
+        let reload = gr_config_reload_bringup::start(gr_config_reload_bringup::Targets {
             config_path,
             config,
-            params: started.params,
-            audit_path,
+            params: server.params,
+            audit_path: audit.path,
             reloading: tokio::sync::Mutex::default(),
         });
-        let hangups = tokio::spawn(reload::on_hangup(std::sync::Arc::clone(&targets)));
-        let changes = tokio::spawn(reload::on_changes(targets));
-        let result = started.task.await;
+        let result = server.task.await;
         signals.abort();
-        hangups.abort();
-        changes.abort();
-        // The writer stops once the server has let go of every copy of `audit`, with every entry
-        // written.
-        if let Err(error) = audit_writer.await {
+        reload.hangups.abort();
+        reload.changes.abort();
+        // The writer stops once the server has let go of every copy of the log, with every
+        // entry written.
+        if let Err(error) = audit.writer.await {
             tracing::warn!("the audit log writer failed: {error}");
         }
         result
@@ -808,8 +804,11 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
 
 /// The `validate` command: loads the setup as `serve` would, and prints what it holds and its
 /// warnings.
-fn validate(config_path: &std::path::Path) -> Result<std::process::ExitCode, setup::LoadError> {
-    let (setup::Loaded { config, .. }, warnings) = setup::load(config_path)?;
+fn validate(
+    config_path: &std::path::Path,
+) -> Result<std::process::ExitCode, gr_ssh_server_bringup::LoadError> {
+    let (gr_ssh_server_bringup::Loaded { config, .. }, warnings) =
+        gr_ssh_server_bringup::load(config_path)?;
     println!(
         "ok: {} identities, {} upstream credentials, {} hosts, {} rewrites, {} repository rules",
         config.identities.len(),
