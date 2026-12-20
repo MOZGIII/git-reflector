@@ -276,17 +276,9 @@ enum RefusalError {
     #[error(transparent)]
     Command(#[from] crate::command::ParseError),
 
-    /// The request path names no repository.
+    /// The policy refuses the request.
     #[error(transparent)]
-    Resolve(#[from] gr_policy::rewrite::ResolveError),
-
-    /// No rule lets the identity fetch from the repository.
-    #[error(transparent)]
-    Read(#[from] gr_policy::NoRuleError),
-
-    /// No rule lets the identity push to the repository.
-    #[error(transparent)]
-    Write(#[from] gr_policy::AuthorizeWriteError),
+    Policy(#[from] gr_policy::DenyError),
 }
 
 /// A refused request: how far it had got, and why it went no further.
@@ -315,38 +307,38 @@ fn decide(
             ));
         }
     };
-    let service = command.service;
-    let repo = match policy.resolve(command.path.as_str()) {
-        Ok(repo) => repo,
-        Err(error) => {
-            return Err(refused(
-                gr_audit_log::Reached::service(service),
-                error.into(),
-            ));
-        }
-    };
-    let asked = gr_audit_log::Asked::new(service, repo.exact_spelling());
-    let read = |service| {
-        let grant = policy.authorize_read(identity, &repo)?;
-        Ok::<_, RefusalError>((grant.index, &grant.rule.upstream_credential, service))
-    };
-    let authorized = match command.service {
-        crate::command::GitService::UploadPack => read(AllowedService::UploadPack),
-        crate::command::GitService::UploadArchive => read(AllowedService::UploadArchive),
-        crate::command::GitService::ReceivePack => policy
-            .authorize_write(identity, &repo)
-            .map(|grant| {
+    let path = command.path.as_str();
+    let decided = match command.service {
+        crate::command::GitService::UploadPack => policy
+            .decide_read(identity, path)
+            .map(|(repo, grant)| (repo, grant.index, grant.rule, AllowedService::UploadPack)),
+        crate::command::GitService::UploadArchive => policy
+            .decide_read(identity, path)
+            .map(|(repo, grant)| (repo, grant.index, grant.rule, AllowedService::UploadArchive)),
+        crate::command::GitService::ReceivePack => {
+            policy.decide_write(identity, path).map(|(repo, grant)| {
                 let service = AllowedService::ReceivePack {
                     push_rules: grant.push.clone(),
                 };
-                (grant.index, &grant.rule.upstream_credential, service)
+                (repo, grant.index, grant.rule, service)
             })
-            .map_err(RefusalError::from),
+        }
     };
-    let (index, credential, service) = match authorized {
-        Ok(authorized) => authorized,
-        Err(error) => return Err(refused(gr_audit_log::Reached::Repository(asked), error)),
+    let asked =
+        |repo: &gr_repo_url::Url| gr_audit_log::Asked::new(command.service, repo.exact_spelling());
+    let (repo, index, access_rule, service) = match decided {
+        Ok(decided) => decided,
+        Err(denied) => {
+            let gr_policy::Denied { repo, error } = *denied;
+            let reached = match &repo {
+                Some(repo) => gr_audit_log::Reached::Repository(asked(repo)),
+                None => gr_audit_log::Reached::service(command.service),
+            };
+            return Err(refused(reached, error.into()));
+        }
     };
+    let asked = asked(&repo);
+    let credential = &access_rule.upstream_credential;
     let rule = gr_audit_log::AppliedRule::new(index, &credential.name);
     let plan = Plan {
         service,

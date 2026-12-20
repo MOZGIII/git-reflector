@@ -581,17 +581,9 @@ fn validate(
 /// Why the policy refuses what `check` asks about.
 #[derive(Debug, thiserror::Error)]
 enum DenialError {
-    /// The request path names no repository.
+    /// The policy refuses the request.
     #[error(transparent)]
-    Resolve(#[from] gr_policy::rewrite::ResolveError),
-
-    /// No rule lets the identity fetch from the repository.
-    #[error(transparent)]
-    Read(#[from] gr_policy::NoRuleError),
-
-    /// No rule lets the identity push to the repository.
-    #[error(transparent)]
-    Write(#[from] gr_policy::AuthorizeWriteError),
+    Policy(#[from] gr_policy::DenyError),
 
     /// The rule doesn't let the push change the ref.
     #[error(transparent)]
@@ -623,24 +615,24 @@ fn check(
         return Err(CheckCommandError::UnknownIdentity(identity.clone()));
     }
     let policy = &config.policy;
-    let decision = (|| {
-        let repo = policy.resolve(path)?;
-        let (index, rule) = match operation {
-            Operation::Read => {
-                let grant = policy.authorize_read(identity, &repo)?;
-                (grant.index, grant.rule)
+    let decision = (|| match operation {
+        Operation::Read => {
+            let (repo, grant) = policy
+                .decide_read(identity, path)
+                .map_err(|denied| denied.error)?;
+            Ok::<_, DenialError>((repo, grant.index, grant.rule))
+        }
+        Operation::Write => {
+            let (repo, grant) = policy
+                .decide_write(identity, path)
+                .map_err(|denied| denied.error)?;
+            if let Some(refname) = refname {
+                grant
+                    .push
+                    .check(refname, gr_policy::access::RefChange::Set)?;
             }
-            Operation::Write => {
-                let grant = policy.authorize_write(identity, &repo)?;
-                if let Some(refname) = refname {
-                    grant
-                        .push
-                        .check(refname, gr_policy::access::RefChange::Set)?;
-                }
-                (grant.index, grant.rule)
-            }
-        };
-        Ok::<_, DenialError>((repo, index, rule))
+            Ok((repo, grant.index, grant.rule))
+        }
     })();
     match decision {
         Ok((repo, index, rule)) => {
