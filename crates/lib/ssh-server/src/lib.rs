@@ -219,7 +219,7 @@ impl SessionConfigs {
                 keepalive_interval: Some(gr_ssh_core::KEEPALIVE_INTERVAL.get()),
                 keepalive_max: gr_ssh_core::KEEPALIVE_MAX,
                 nodelay: true,
-                preferred: gr_ssh_core::preferred_algorithms(key_exchange),
+                preferred: gr_ssh_algorithms::preferred(key_exchange),
                 ..Default::default()
             })
         };

@@ -7,7 +7,6 @@ publish = false
 [dependencies]
 gr-nonzero-duration = { workspace = true }
 
-russh = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 
 [lints]

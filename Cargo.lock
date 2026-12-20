@@ -1017,6 +1017,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-ssh-algorithms"
+version = "0.1.0"
+dependencies = [
+ "gr-ssh-core",
+ "russh",
+]
+
+[[package]]
 name = "gr-ssh-client"
 version = "0.1.0"
 dependencies = [
@@ -1024,6 +1032,7 @@ dependencies = [
  "envfury",
  "gr-nonzero-duration",
  "gr-repo-url",
+ "gr-ssh-algorithms",
  "gr-ssh-client-core",
  "gr-ssh-core",
  "hmac",
@@ -1065,7 +1074,6 @@ name = "gr-ssh-core"
 version = "0.1.0"
 dependencies = [
  "gr-nonzero-duration",
- "russh",
  "serde",
 ]
 
@@ -1078,6 +1086,7 @@ dependencies = [
  "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
+ "gr-ssh-algorithms",
  "gr-ssh-client",
  "gr-ssh-client-core",
  "gr-ssh-core",

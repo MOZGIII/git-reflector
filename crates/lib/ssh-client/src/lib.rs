@@ -183,7 +183,7 @@ pub async fn connect(
         inactivity_timeout: Some(INACTIVITY_TIMEOUT.get()),
         keepalive_interval: Some(gr_ssh_core::KEEPALIVE_INTERVAL.get()),
         keepalive_max: gr_ssh_core::KEEPALIVE_MAX,
-        preferred: gr_ssh_core::preferred_algorithms(target.key_exchange),
+        preferred: gr_ssh_algorithms::preferred(target.key_exchange),
         ..Default::default()
     });
     let (check, rejection) = HostKeyChecker::new(&target);
