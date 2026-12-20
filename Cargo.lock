@@ -1000,6 +1000,8 @@ dependencies = [
  "gr-ssh-client-core",
  "gr-ssh-server",
  "gr-ssh-server-bringup",
+ "gr-testkit",
+ "ssh-key",
  "thiserror",
  "tokio",
  "tracing",

@@ -20,5 +20,11 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync"] }
 tracing = { workspace = true }
 
+[dev-dependencies]
+gr-testkit = { workspace = true }
+
+ssh-key = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+
 [lints]
 workspace = true

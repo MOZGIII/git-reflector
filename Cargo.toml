@@ -23,6 +23,7 @@ gr-ssh-client-core = { path = "crates/lib/ssh-client-core" }
 gr-ssh-core = { path = "crates/lib/ssh-core" }
 gr-ssh-server = { path = "crates/lib/ssh-server" }
 gr-ssh-server-bringup = { path = "crates/lib/ssh-server-bringup" }
+gr-testkit = { path = "crates/lib/testkit" }
 
 base64ct = "1"
 clap = "4"
