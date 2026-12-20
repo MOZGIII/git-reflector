@@ -4,10 +4,10 @@
 pub mod edit;
 
 /// A configuration to start from, in TOML.
-pub const STARTER_TEXT: &str = include_str!("starter.toml");
+pub const STARTER_CONFIG_TEMPLATE: &str = include_str!("starter_config_template.toml");
 
-/// The name [`STARTER_TEXT`] goes under in a configuration directory.
-pub const STARTER_FILE_NAME: &str = "config.toml";
+/// The name [`STARTER_CONFIG_TEMPLATE`] goes under in a configuration directory.
+pub const STARTER_CONFIG_FILE_NAME: &str = "config.toml";
 
 /// The file names looked for in a configuration directory, in the order they are tried.
 pub const FILE_NAMES: [&str; 5] = [

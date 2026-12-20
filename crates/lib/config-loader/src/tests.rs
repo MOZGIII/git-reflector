@@ -286,14 +286,16 @@ fn loads_by_extension() {
 
 #[test]
 fn starter_config() {
-    let file = super::Format::Toml.parse(super::STARTER_TEXT).unwrap();
+    let file = super::Format::Toml
+        .parse(super::STARTER_CONFIG_TEMPLATE)
+        .unwrap();
     let config = gr_config::Config::check(file, bases()).unwrap();
     assert_eq!(config.warnings(), []);
     assert_eq!(config.upstream_host_keys.len(), 3);
     assert_eq!(config.policy.hosts.len(), 3);
     assert_eq!(config.policy.rewrites.len(), 2);
     assert_eq!(
-        super::Format::from_path(std::path::Path::new(super::STARTER_FILE_NAME)),
+        super::Format::from_path(std::path::Path::new(super::STARTER_CONFIG_FILE_NAME)),
         Some(super::Format::Toml)
     );
 }
