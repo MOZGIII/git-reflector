@@ -11,6 +11,8 @@ gr-config-bringup = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-config-reload = { workspace = true }
 gr-config-reload-bringup = { workspace = true }
+gr-nonzero-duration = { workspace = true }
+gr-shutdown-signals = { workspace = true }
 gr-ssh-client-bringup = { workspace = true }
 gr-ssh-server = { workspace = true }
 gr-ssh-server-bringup = { workspace = true }

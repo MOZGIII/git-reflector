@@ -8,5 +8,7 @@ publish = false
 gr-config = { workspace = true }
 gr-config-loader = { workspace = true }
 
+thiserror = { workspace = true }
+
 [lints]
 workspace = true

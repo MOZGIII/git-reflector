@@ -176,7 +176,7 @@ enum Operation {
 enum CliError {
     /// There is no configuration file to use.
     #[error(transparent)]
-    FindConfig(#[from] FindConfigError),
+    FindConfig(#[from] gr_config_bringup::FindError),
 
     /// `serve` failed.
     #[error(transparent)]
@@ -215,25 +215,6 @@ enum CliError {
     ClientGitConfig(#[from] ClientGitConfigCommandError),
 }
 
-/// Why there is no configuration file to use.
-#[derive(Debug, thiserror::Error)]
-enum FindConfigError {
-    /// No configuration file was named, and the platform has no configuration directory.
-    #[error("no configuration directory on this platform; pass --config")]
-    NoConfigDir,
-
-    /// No configuration file was named, and the configuration directory has none.
-    #[error(
-        "no configuration in {} (looked for {}); run `git-reflector init`, or pass --config",
-        dir.display(),
-        gr_config_loader::FILE_NAMES.join(", ")
-    )]
-    NoConfig {
-        /// The configuration directory.
-        dir: std::path::PathBuf,
-    },
-}
-
 /// Why `serve` failed.
 #[derive(Debug, thiserror::Error)]
 enum ServeCommandError {
@@ -249,41 +230,21 @@ enum ServeCommandError {
     #[error("starting the async runtime: {0}")]
     Runtime(std::io::Error),
 
-    /// The reflector couldn't start.
+    /// The reflector couldn't start, or didn't end well.
     #[error(transparent)]
-    Start(#[from] gr_reflector_bringup::StartError),
-
-    /// The reflector ran, and didn't end well.
-    #[error(transparent)]
-    End(#[from] gr_reflector_bringup::EndError),
+    Run(#[from] gr_reflector_bringup::RunError),
 }
 
 /// Why `init` failed.
 #[derive(Debug, thiserror::Error)]
 enum InitCommandError {
     /// No configuration file was named, and the platform has no configuration directory.
-    #[error("no configuration directory on this platform; pass --config")]
-    NoConfigDir,
-
-    /// The starter configuration, which is TOML, was to go under another format's extension.
-    #[error(
-        "the starter configuration is TOML; name the file *.toml, or write {} by hand",
-        path.display()
-    )]
-    StarterNotToml {
-        /// The file `init` was asked to write.
-        path: std::path::PathBuf,
-    },
+    #[error(transparent)]
+    NoConfigDir(#[from] gr_config_bringup::NoConfigDirError),
 
     /// The starter configuration couldn't be written.
-    #[error("{}: {error}", path.display())]
-    Write {
-        /// The file.
-        path: std::path::PathBuf,
-
-        /// What failed.
-        error: std::io::Error,
-    },
+    #[error(transparent)]
+    Starter(#[from] gr_config_bringup::WriteStarterError),
 
     /// The configuration couldn't be loaded.
     #[error(transparent)]
@@ -461,20 +422,16 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
 /// directory.
 fn find_config(
     explicit: Option<std::path::PathBuf>,
-) -> Result<std::path::PathBuf, FindConfigError> {
-    if let Some(path) = explicit {
-        return Ok(path);
-    }
-    let dir = gr_config_loader::default_dir().ok_or(FindConfigError::NoConfigDir)?;
-    let located = gr_config_loader::locate(&dir).ok_or(FindConfigError::NoConfig { dir })?;
-    for shadowed in &located.shadowed {
+) -> Result<std::path::PathBuf, gr_config_bringup::FindError> {
+    let found = gr_config_bringup::find(explicit)?;
+    for shadowed in &found.shadowed {
         tracing::warn!(
             "ignoring {}: {} comes first",
             shadowed.display(),
-            located.path.display()
+            found.path.display()
         );
     }
-    Ok(located.path)
+    Ok(found.path)
 }
 
 /// The `serve` command: runs the reflector until it is told to stop.
@@ -490,21 +447,12 @@ fn serve(
     }
     let listen = listen.unwrap_or(loaded.config.listen);
     let runtime = tokio::runtime::Runtime::new().map_err(ServeCommandError::Runtime)?;
-    runtime.block_on(async {
-        let shutdown = gr_ssh_server::ShutdownTokens::default();
-        let signals = tokio::spawn(gr_shutdown_signals::watch(
-            shutdown.drain.clone(),
-            shutdown.abort.clone(),
-            SHUTDOWN_GRACE,
-        ));
-        let started = gr_reflector_bringup::start(config_path, loaded, listen, shutdown).await;
-        let ended = match started {
-            Ok(started) => started.ended().await.map_err(ServeCommandError::from),
-            Err(error) => Err(ServeCommandError::Start(error)),
-        };
-        signals.abort();
-        ended
-    })?;
+    runtime.block_on(gr_reflector_bringup::run(
+        config_path,
+        loaded,
+        listen,
+        SHUTDOWN_GRACE,
+    ))?;
     Ok(std::process::ExitCode::SUCCESS)
 }
 
@@ -515,34 +463,12 @@ const SHUTDOWN_GRACE: gr_nonzero_duration::NonZeroDuration =
 /// The `init` command: writes the starter configuration to `explicit`, or into the default
 /// directory unless it has a configuration already.
 fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, InitCommandError> {
-    let config_path = match explicit {
-        Some(path) => path,
-        None => {
-            let dir = gr_config_loader::default_dir().ok_or(InitCommandError::NoConfigDir)?;
-            gr_config_loader::locate(&dir).map_or_else(
-                || dir.join(gr_config_loader::STARTER_FILE_NAME),
-                |located| located.path,
-            )
-        }
-    };
+    let config_path = gr_config_bringup::starter_path(explicit)?;
     let config_path = config_path.as_path();
     if config_path.exists() {
         println!("config already exists: {}", config_path.display());
     } else {
-        let format = gr_config_loader::Format::from_path(config_path);
-        if format != Some(gr_config_loader::Format::Toml) {
-            return Err(InitCommandError::StarterNotToml {
-                path: config_path.to_owned(),
-            });
-        }
-        let io = |error| InitCommandError::Write {
-            path: config_path.to_owned(),
-            error,
-        };
-        if let Some(dir) = config_path.parent() {
-            std::fs::create_dir_all(dir).map_err(io)?;
-        }
-        std::fs::write(config_path, gr_config_loader::STARTER_TEXT).map_err(io)?;
+        gr_config_bringup::write_starter(config_path)?;
         println!("wrote a starter config: {}", config_path.display());
     }
     let config = gr_config_loader::load(config_path)?;

@@ -6,15 +6,14 @@ publish = false
 
 [dependencies]
 gr-client-git-config = { workspace = true }
+gr-config-bringup = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
 gr-reflector-bringup = { workspace = true }
 gr-repo-url = { workspace = true }
 gr-service-bringup = { workspace = true }
-gr-shutdown-signals = { workspace = true }
 gr-ssh-client = { workspace = true }
-gr-ssh-server = { workspace = true }
 gr-ssh-server-bringup = { workspace = true }
 
 clap = { workspace = true, features = ["derive", "env"] }

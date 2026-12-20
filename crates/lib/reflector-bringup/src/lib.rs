@@ -1,5 +1,6 @@
 //! Bringup for the whole reflector: a configuration file loaded with what it names, then the
-//! audit log, the SSH server and the reloading of the configuration, in that order.
+//! audit log, the SSH server and the reloading of the configuration, in that order, and the
+//! stop signals that end it.
 
 /// A configuration, and the server's parameters under it.
 #[derive(Debug)]
@@ -230,4 +231,39 @@ pub async fn start(
         reload,
         audit_log_writer: audit_log.writer,
     })
+}
+
+/// Why a reflector that was to run from start to end didn't.
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    /// It couldn't start.
+    #[error(transparent)]
+    Start(#[from] StartError),
+
+    /// It ran, and didn't end well.
+    #[error(transparent)]
+    End(#[from] EndError),
+}
+
+/// Runs a reflector from [`start`] to its end. Stop signals stop it: the first one gracefully,
+/// and a second one, or `grace` later, at once.
+pub async fn run(
+    config_path: std::path::PathBuf,
+    loaded: Loaded,
+    listen: std::net::SocketAddr,
+    grace: gr_nonzero_duration::NonZeroDuration,
+) -> Result<(), RunError> {
+    let shutdown = gr_ssh_server::ShutdownTokens::default();
+    let signals = tokio::spawn(gr_shutdown_signals::watch(
+        shutdown.drain.clone(),
+        shutdown.abort.clone(),
+        grace,
+    ));
+    let started = start(config_path, loaded, listen, shutdown).await;
+    let ended = match started {
+        Ok(started) => started.ended().await.map_err(RunError::from),
+        Err(error) => Err(RunError::Start(error)),
+    };
+    signals.abort();
+    ended
 }

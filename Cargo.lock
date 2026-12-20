@@ -844,15 +844,14 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "gr-client-git-config",
+ "gr-config-bringup",
  "gr-config-loader",
  "gr-nonzero-duration",
  "gr-policy",
  "gr-reflector-bringup",
  "gr-repo-url",
  "gr-service-bringup",
- "gr-shutdown-signals",
  "gr-ssh-client",
- "gr-ssh-server",
  "gr-ssh-server-bringup",
  "ssh-key",
  "strum",
@@ -926,6 +925,7 @@ version = "0.1.0"
 dependencies = [
  "gr-config",
  "gr-config-loader",
+ "thiserror",
 ]
 
 [[package]]
@@ -1005,6 +1005,8 @@ dependencies = [
  "gr-config-loader",
  "gr-config-reload",
  "gr-config-reload-bringup",
+ "gr-nonzero-duration",
+ "gr-shutdown-signals",
  "gr-ssh-client-bringup",
  "gr-ssh-server",
  "gr-ssh-server-bringup",
