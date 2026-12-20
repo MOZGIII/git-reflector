@@ -186,57 +186,12 @@ mod tests {
     }
 
     #[test]
-    fn address_spellings() {
-        let address = |s: &str| url(s).address;
-        let strict = crate::pattern::LeadingSlash::Significant;
-        assert_eq!(
-            address("git@h.example:x").spellings(strict),
-            ["git@h.example:", "ssh://git@h.example/~/"]
-        );
-        assert_eq!(
-            address("ssh://git@h.example/srv/x").spellings(strict),
-            ["git@h.example:/", "ssh://git@h.example/"]
-        );
-        assert_eq!(
-            address("ssh://git@h.example:2222/x").spellings(strict),
-            ["ssh://git@h.example:2222/"]
-        );
-        assert_eq!(
-            address("git@github.com:x").spellings(crate::pattern::LeadingSlash::Ignored),
-            [
-                "git@github.com:",
-                "ssh://git@github.com/~/",
-                "git@github.com:/",
-                "ssh://git@github.com/",
-            ]
-        );
-        // Each spelling, with a path after it, parses back to the same address.
-        for spelling in address("ssh://git@[::1]:2222/~/x").spellings(strict) {
-            assert_eq!(
-                address(&format!("{spelling}x")),
-                address("ssh://git@[::1]:2222/~/x")
-            );
-        }
-    }
-
-    #[test]
     fn ipv6_hosts() {
         let u = url("ssh://git@[2001:DB8::1]:2222/x");
         assert_eq!(u.address.host.as_str(), "[2001:db8::1]");
         assert_eq!(u.address.host.connect_name(), "2001:db8::1");
         assert_eq!(u.address.port.get(), 2222);
         assert_eq!(url("git@[::1]:x").address.host.as_str(), "[::1]");
-        assert_eq!(
-            "GitHub.com"
-                .parse::<crate::address::Host>()
-                .unwrap()
-                .as_str(),
-            "github.com"
-        );
-        assert!("[::1]".parse::<crate::address::Host>().is_ok());
-        for bad in ["", "a..b", "-a", "a/b", "[nope]", "a:22"] {
-            assert!(bad.parse::<crate::address::Host>().is_err(), "{bad}");
-        }
     }
 
     #[test]
@@ -269,8 +224,8 @@ mod tests {
 
     #[test]
     fn the_exact_spelling_keeps_the_git_suffix() {
-        let with: super::Url = "git@git.example:team/x.git".parse().unwrap();
-        let without: super::Url = "git@git.example:team/x".parse().unwrap();
+        let with: crate::Url = "git@git.example:team/x.git".parse().unwrap();
+        let without: crate::Url = "git@git.example:team/x".parse().unwrap();
         assert_eq!(with.to_string(), without.to_string());
         assert_eq!(with.exact_spelling(), "git@git.example:team/x.git");
         assert_eq!(without.exact_spelling(), "git@git.example:team/x");

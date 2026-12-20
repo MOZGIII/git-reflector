@@ -193,7 +193,7 @@ impl Address {
 
 /// Splits a URL in either git remote form into its address and the rest, with the `/` or `~/`
 /// that gave the root taken off.
-pub fn split(s: &str) -> Result<(Address, &str), ParseError> {
+pub(crate) fn split(s: &str) -> Result<(Address, &str), ParseError> {
     let (user, host, port, root, path) = if let Some(rest) = s.strip_prefix("ssh://") {
         let (authority, path) = rest.split_once('/').ok_or(ParseError::Syntax)?;
         let (user, host_port) = authority.split_once('@').ok_or(ParseError::Syntax)?;
@@ -245,10 +245,63 @@ fn split_host(s: &str) -> (&str, &str) {
 /// letters, digits, `.`, `_` and `-`.
 ///
 /// That rules out `.`, `..`, hidden names, and anything an upstream could read as an option.
-pub fn valid_segment(seg: &str) -> bool {
+pub(crate) fn valid_segment(seg: &str) -> bool {
     let mut chars = seg.chars();
     chars
         .next()
         .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The address of the URL `s`, which the test expects to be valid.
+    fn address(s: &str) -> crate::Address {
+        s.parse::<crate::Url>().unwrap().address
+    }
+
+    #[test]
+    fn address_spellings() {
+        let strict = crate::pattern::LeadingSlash::Significant;
+        assert_eq!(
+            address("git@h.example:x").spellings(strict),
+            ["git@h.example:", "ssh://git@h.example/~/"]
+        );
+        assert_eq!(
+            address("ssh://git@h.example/srv/x").spellings(strict),
+            ["git@h.example:/", "ssh://git@h.example/"]
+        );
+        assert_eq!(
+            address("ssh://git@h.example:2222/x").spellings(strict),
+            ["ssh://git@h.example:2222/"]
+        );
+        assert_eq!(
+            address("git@github.com:x").spellings(crate::pattern::LeadingSlash::Ignored),
+            [
+                "git@github.com:",
+                "ssh://git@github.com/~/",
+                "git@github.com:/",
+                "ssh://git@github.com/",
+            ]
+        );
+        // Each spelling, with a path after it, parses back to the same address.
+        for spelling in address("ssh://git@[::1]:2222/~/x").spellings(strict) {
+            assert_eq!(
+                address(&format!("{spelling}x")),
+                address("ssh://git@[::1]:2222/~/x")
+            );
+        }
+    }
+
+    #[test]
+    fn hosts() {
+        assert_eq!(
+            "GitHub.com".parse::<super::Host>().unwrap().as_str(),
+            "github.com"
+        );
+        assert!("[::1]".parse::<super::Host>().is_ok());
+        for bad in ["", "a..b", "-a", "a/b", "[nope]", "a:22"] {
+            assert!(bad.parse::<super::Host>().is_err(), "{bad}");
+        }
+    }
 }

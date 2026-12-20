@@ -47,7 +47,10 @@ pub enum ResolveError {
 /// One that starts with `~/` is refused: the reflector's paths have no home directory, so it
 /// can only be a home-relative upstream URL that an `insteadOf` rule caught, and taking it as
 /// the same path from the root would name another repository.
-pub fn resolve(rewrites: &[Rewrite], request: &str) -> Result<gr_repo_url::Url, ResolveError> {
+pub(crate) fn resolve(
+    rewrites: &[Rewrite],
+    request: &str,
+) -> Result<gr_repo_url::Url, ResolveError> {
     let trimmed = request.strip_prefix('/').unwrap_or(request);
     let (path, git_suffix) =
         gr_repo_url::url::Path::parse_with_git_suffix(trimmed).map_err(|source| {
