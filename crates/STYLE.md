@@ -96,6 +96,38 @@ acme_game::cannon::Logic
 acme_net::tcp::Connect
 ```
 
+### R-NAME-4: Generic parameters have full names
+
+Don't name a type or const parameter with a single letter or an
+abbreviation. Give it a full name, which usually is the name of the trait it
+is bound by. Where the parameter and the trait then share a name, write the
+trait with its path in the bound: `Log: self::Log`, or
+`Log: other::path::Log`.
+
+**Why:** A parameter's name is all the reader has wherever the bounds aren't
+in sight: in a field's type, further down a long signature, in an `impl`
+block's methods. `L` sends them back to the bounds to learn what it stands
+for, while `Log` says it in place, and with several parameters single letters
+are easy to mix up.
+
+**Example:**
+
+```rust
+// yes
+pub async fn serve<Log: self::Log>(log: Log)
+
+pub struct Policy<Credential> {
+    pub access: Vec<Rule<Credential>>,
+}
+
+// no
+pub async fn serve<L: Log>(log: L)
+
+pub struct Policy<C> {
+    pub access: Vec<Rule<C>>,
+}
+```
+
 ## Imports
 
 ### R-USE-1: `use` only for crate-local paths
