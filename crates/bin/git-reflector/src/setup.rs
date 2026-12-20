@@ -72,10 +72,18 @@ pub enum KeyFileError {
     Decode(russh::keys::Error),
 }
 
+/// A configuration, and the server's setup under it.
+#[derive(Debug)]
+pub struct Loaded {
+    /// The checked configuration.
+    pub config: gr_config::Config,
+
+    /// What the server works from under it, with the files it names read in.
+    pub setup: gr_ssh_server::Setup,
+}
+
 /// Reads the configuration at `config_path`, and the key files and `known_hosts` file it names.
-pub fn load(
-    config_path: &std::path::Path,
-) -> Result<(gr_ssh_server::Setup, Vec<Warning>), LoadError> {
+pub fn load(config_path: &std::path::Path) -> Result<(Loaded, Vec<Warning>), LoadError> {
     let config = gr_config_loader::load(config_path)?;
     let mut warnings: Vec<Warning> = config.warnings().into_iter().map(Into::into).collect();
 
@@ -130,12 +138,8 @@ pub fn load(
         },
     };
 
-    let setup = gr_ssh_server::Setup {
-        config,
-        key_files,
-        known_hosts,
-    };
-    Ok((setup, warnings))
+    let setup = gr_ssh_server_config::setup(&config, key_files, known_hosts);
+    Ok((Loaded { config, setup }, warnings))
 }
 
 /// Reads and decrypts the key in `key_file`.
@@ -185,7 +189,8 @@ mod tests {
         )
         .unwrap();
 
-        let (setup, warnings) = super::load(&dir.join("config.toml")).unwrap();
+        let (super::Loaded { setup, .. }, warnings) =
+            super::load(&dir.join("config.toml")).unwrap();
         assert_eq!(
             setup.key_files.keys().collect::<Vec<_>>(),
             [&dir.join("key")]
@@ -215,7 +220,8 @@ mod tests {
     fn a_missing_known_hosts_is_a_warning() {
         let dir = temp_dir("known-hosts");
         std::fs::write(dir.join("config.toml"), "known_hosts = \"known_hosts\"\n").unwrap();
-        let (setup, warnings) = super::load(&dir.join("config.toml")).unwrap();
+        let (super::Loaded { setup, .. }, warnings) =
+            super::load(&dir.join("config.toml")).unwrap();
         assert!(setup.known_hosts.is_none());
         assert!(matches!(warnings[..], [super::Warning::NoKnownHosts(_)]));
         std::fs::remove_dir_all(&dir).unwrap();

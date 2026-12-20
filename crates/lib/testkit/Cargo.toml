@@ -10,6 +10,7 @@ gr-config-loader = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-server = { workspace = true }
+gr-ssh-server-config = { workspace = true }
 
 futures = { workspace = true }
 indoc = { workspace = true }

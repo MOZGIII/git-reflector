@@ -92,7 +92,7 @@ impl<L: gr_audit_log::Log> OpenSession<L> {
         } = self;
         let setup = std::sync::Arc::clone(&setup.borrow());
         let command = String::from_utf8_lossy(command).into_owned();
-        if setup.config.policy.identify(&key) != Some(&identity) {
+        if setup.policy.identify(&key) != Some(&identity) {
             tracing::info!(%peer, %identity, "refused: the key no longer logs in as the identity");
             tokio::spawn(async move {
                 let message = format!("the key no longer logs in as {identity}");

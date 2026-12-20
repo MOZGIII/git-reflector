@@ -1,0 +1,13 @@
+[package]
+name = "gr-ssh-server-config"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-config = { workspace = true }
+gr-ssh-client = { workspace = true }
+gr-ssh-server = { workspace = true }
+
+[lints]
+workspace = true

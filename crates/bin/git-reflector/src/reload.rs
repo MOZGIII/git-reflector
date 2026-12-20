@@ -19,6 +19,9 @@ pub struct Targets {
     /// The configuration file, as an absolute path.
     pub config_path: std::path::PathBuf,
 
+    /// The configuration in use.
+    pub config: tokio::sync::watch::Sender<std::sync::Arc<gr_config::Config>>,
+
     /// Where the server gets its setup.
     pub setup: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Setup>>,
 
@@ -58,7 +61,7 @@ pub async fn run_once(targets: &Targets) {
     let _reloading = targets.reloading.lock().await;
     let config_path = targets.config_path.clone();
     let loaded = tokio::task::spawn_blocking(move || crate::setup::load(&config_path)).await;
-    let (setup, warnings) = match loaded {
+    let (crate::setup::Loaded { config: new, setup }, warnings) = match loaded {
         Ok(Ok(loaded)) => loaded,
         Ok(Err(error)) => {
             tracing::error!("reloading the configuration: {error}; keeping the one in use");
@@ -72,9 +75,8 @@ pub async fn run_once(targets: &Targets) {
     for warning in warnings {
         tracing::warn!("{warning}");
     }
-    let new = &setup.config;
     {
-        let old = &targets.setup.borrow().config;
+        let old = targets.config.borrow();
         for (field, changed) in [
             ("listen", old.listen != new.listen),
             ("host_keys", old.host_keys != new.host_keys),
@@ -94,6 +96,7 @@ pub async fn run_once(targets: &Targets) {
     }
     targets.audit_path.send_replace(new.audit_log.clone());
     targets.setup.send_replace(std::sync::Arc::new(setup));
+    targets.config.send_replace(std::sync::Arc::new(new));
     tracing::info!("reloaded the configuration");
 }
 
@@ -120,7 +123,7 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
     let mut watched_dirs: std::collections::HashSet<std::path::PathBuf> =
         std::collections::HashSet::new();
     loop {
-        let files = WatchedFiles::of(&targets.config_path, &targets.setup.borrow());
+        let files = WatchedFiles::of(&targets.config_path, &targets.config.borrow());
         // Every directory is watched afresh: one deleted and made again, or renamed, is another
         // directory than the one a watch was set on.
         for dir in watched_dirs.drain() {
@@ -177,9 +180,9 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
         tracing::info!("the configuration changed: reloading it");
         // Where the files led when the load began: if a swap lands while it reads them, what it
         // read may already be old, so the files are read again.
-        let before = WatchedFiles::of(&targets.config_path, &targets.setup.borrow()).resolved;
+        let before = WatchedFiles::of(&targets.config_path, &targets.config.borrow()).resolved;
         run_once(&targets).await;
-        let after = WatchedFiles::of(&targets.config_path, &targets.setup.borrow()).resolved;
+        let after = WatchedFiles::of(&targets.config_path, &targets.config.borrow()).resolved;
         if before
             .iter()
             .any(|(path, target)| after.get(path).is_some_and(|now| now != target))
@@ -190,12 +193,12 @@ pub async fn on_changes(targets: std::sync::Arc<Targets>) {
     }
 }
 
-/// The files `setup` was read from: the configuration at `config_path`, and the files it names.
+/// The files a setup under `config` is read from: the configuration at `config_path`, and the
+/// files it names.
 fn watched_files(
     config_path: &std::path::Path,
-    setup: &gr_ssh_server::Setup,
+    config: &gr_config::Config,
 ) -> std::collections::HashSet<std::path::PathBuf> {
-    let config = &setup.config;
     let key_files = config
         .credentials
         .values()
@@ -218,9 +221,10 @@ struct WatchedFiles {
 }
 
 impl WatchedFiles {
-    /// The files `setup` was read from, `config_path` among them, as they resolve now.
-    fn of(config_path: &std::path::Path, setup: &gr_ssh_server::Setup) -> Self {
-        let resolved = watched_files(config_path, setup)
+    /// The files a setup under `config` is read from, `config_path` among them, as they resolve
+    /// now.
+    fn of(config_path: &std::path::Path, config: &gr_config::Config) -> Self {
+        let resolved = watched_files(config_path, config)
             .into_iter()
             .map(|path| {
                 let target = std::fs::canonicalize(&path).ok();
@@ -329,12 +333,14 @@ mod tests {
     /// Watches the configuration at `config_path`, and returns what sees each reload.
     async fn watch(
         config_path: &std::path::Path,
-    ) -> tokio::sync::watch::Receiver<std::sync::Arc<gr_ssh_server::Setup>> {
-        let (setup, _) = crate::setup::load(config_path).unwrap();
+    ) -> tokio::sync::watch::Receiver<std::sync::Arc<gr_config::Config>> {
+        let (crate::setup::Loaded { config, setup }, _) = crate::setup::load(config_path).unwrap();
         let (audit_path, _) = tokio::sync::watch::channel(None);
-        let (setup, reloads) = tokio::sync::watch::channel(std::sync::Arc::new(setup));
+        let (setup, _) = tokio::sync::watch::channel(std::sync::Arc::new(setup));
+        let (config, reloads) = tokio::sync::watch::channel(std::sync::Arc::new(config));
         let targets = std::sync::Arc::new(super::Targets {
             config_path: config_path.to_owned(),
+            config,
             setup,
             audit_path,
             reloading: tokio::sync::Mutex::default(),
@@ -347,14 +353,14 @@ mod tests {
 
     /// The port the next reload listens on, or `None` if there is none within `wait`.
     async fn next_reload(
-        reloads: &mut tokio::sync::watch::Receiver<std::sync::Arc<gr_ssh_server::Setup>>,
+        reloads: &mut tokio::sync::watch::Receiver<std::sync::Arc<gr_config::Config>>,
         wait: std::time::Duration,
     ) -> Option<u16> {
         tokio::time::timeout(wait, reloads.changed())
             .await
             .ok()?
             .ok()?;
-        Some(reloads.borrow_and_update().config.listen.port())
+        Some(reloads.borrow_and_update().listen.port())
     }
 
     #[tokio::test]

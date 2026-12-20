@@ -60,6 +60,25 @@ pub enum AuthorizeWriteError {
 }
 
 impl<C> Policy<C> {
+    /// This policy with each access rule's credential replaced by what `map` makes of it.
+    pub fn map_credentials<D>(&self, mut map: impl FnMut(&C) -> D) -> Policy<D> {
+        Policy {
+            identities: self.identities.clone(),
+            hosts: self.hosts.clone(),
+            rewrites: self.rewrites.clone(),
+            access: self
+                .access
+                .iter()
+                .map(|rule| access::Rule {
+                    identities: rule.identities.clone(),
+                    url: rule.url.clone(),
+                    permission: rule.permission.clone(),
+                    upstream_credential: map(&rule.upstream_credential),
+                })
+                .collect(),
+        }
+    }
+
     /// The identity `key` belongs to.
     pub fn identify(&self, key: &ssh_key::public::KeyData) -> Option<&IdentityName> {
         self.identities.get(key)

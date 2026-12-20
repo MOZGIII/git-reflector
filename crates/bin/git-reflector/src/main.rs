@@ -660,23 +660,25 @@ fn serve(
 ) -> Result<std::process::ExitCode, ServeCommandError> {
     // Absolute, so the paths resolved from it are too, as change notifications name them.
     let config_path = std::path::absolute(&config_path).map_err(ServeCommandError::ConfigPath)?;
-    let (setup, warnings) = setup::load(&config_path)?;
+    let (setup::Loaded { config, setup }, warnings) = setup::load(&config_path)?;
     for warning in warnings {
         tracing::warn!("{warning}");
     }
-    let keys = load_or_create_host_keys(&setup.config.host_keys)?;
-    let listen = listen.unwrap_or(setup.config.listen);
-    let limits = setup.config.limits;
+    let keys = load_or_create_host_keys(&config.host_keys)?;
+    let listen = listen.unwrap_or(config.listen);
+    let limits = gr_ssh_server_config::limits(&config.limits);
     let runtime = tokio::runtime::Runtime::new().map_err(ServeCommandError::Runtime)?;
     runtime.block_on(async {
         let shutdown = gr_ssh_server::ShutdownTokens::default();
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
         let (audit_path, audit_path_receiver) =
-            tokio::sync::watch::channel(setup.config.audit_log.clone());
+            tokio::sync::watch::channel(config.audit_log.clone());
         let (audit, audit_writer) = gr_audit_log_file::Appender::start(audit_path_receiver);
         let (setup, setup_receiver) = tokio::sync::watch::channel(std::sync::Arc::new(setup));
+        let (config, _) = tokio::sync::watch::channel(std::sync::Arc::new(config));
         let targets = std::sync::Arc::new(reload::Targets {
             config_path,
+            config,
             setup,
             audit_path,
             reloading: tokio::sync::Mutex::default(),
@@ -790,8 +792,7 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
 /// The `validate` command: loads the setup as `serve` would, and prints what it holds and its
 /// warnings.
 fn validate(config_path: &std::path::Path) -> Result<std::process::ExitCode, setup::LoadError> {
-    let (setup, warnings) = setup::load(config_path)?;
-    let config = &setup.config;
+    let (setup::Loaded { config, .. }, warnings) = setup::load(config_path)?;
     println!(
         "ok: {} identities, {} upstream credentials, {} hosts, {} rewrites, {} repository rules",
         config.identities.len(),

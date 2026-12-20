@@ -30,17 +30,66 @@ const INACTIVITY_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
 const ACCEPT_RETRY_DELAY: gr_nonzero_duration::NonZeroDuration =
     gr_nonzero_duration::NonZeroDuration::from_millis(100).unwrap();
 
-/// What the server works from: the configuration, and the files it names, read in advance.
+/// What the server decides and relays requests under. A new setup applies to the connections
+/// accepted after it.
 #[derive(Debug)]
 pub struct Setup {
-    /// The checked configuration every request is decided under.
-    pub config: gr_config::Config,
+    /// Who may reach what, and with which credentials.
+    pub policy: gr_policy::Policy<std::sync::Arc<CredentialChain>>,
 
-    /// The keys of the configuration's key-file credentials.
+    /// Which key exchanges to take, from clients and from upstreams.
+    pub key_exchange: gr_ssh_core::KeyExchangePolicy,
+
+    /// The SSH host keys pinned for each upstream host, or port of one.
+    pub pinned_host_keys:
+        std::collections::HashMap<gr_repo_url::HostSelector, Vec1<ssh_key::public::KeyData>>,
+
+    /// The entries of a `known_hosts` file, for the upstream hosts without pinned keys.
+    pub known_hosts: Option<std::sync::Arc<gr_ssh_client::KnownHosts>>,
+
+    /// The SSH agent, if not the platform's default.
+    pub agent: Option<gr_ssh_client_core::AgentLocation>,
+
+    /// The keys of the key-file credentials, read in advance.
     pub key_files: gr_ssh_client::KeyFiles,
 
-    /// The entries of the configuration's `known_hosts` file, if it names one.
-    pub known_hosts: Option<std::sync::Arc<gr_ssh_client::KnownHosts>>,
+    /// How long an upstream has for each of connecting, logging the reflector in and starting
+    /// a command.
+    pub upstream_timeout: gr_nonzero_duration::NonZeroDuration,
+}
+
+impl Setup {
+    /// The keys pinned for the host of `address`: those for its port if there are any, or else
+    /// those for the whole host.
+    pub fn pinned_keys(
+        &self,
+        address: &gr_repo_url::Address,
+    ) -> Option<&Slice1<ssh_key::public::KeyData>> {
+        gr_repo_url::HostSelector::lookup(&self.pinned_host_keys, address).map(Vec1::as_slice1)
+    }
+}
+
+/// The credentials an access rule names, to log in upstream with in order until one works.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialChain {
+    /// The name the chain goes by, as the audit log records it.
+    pub name: String,
+
+    /// The credentials, in the order to try them.
+    pub credentials: Vec1<gr_ssh_client_core::Credential>,
+}
+
+/// Limits on clients. They hold for as long as the server runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// How many client connections may be open at once.
+    pub connections: std::num::NonZeroUsize,
+
+    /// How many connections one identity may have open at once.
+    pub connections_per_identity: std::num::NonZeroUsize,
+
+    /// How long a client has from connecting to logging in, SSH handshake included.
+    pub login_timeout: gr_nonzero_duration::NonZeroDuration,
 }
 
 /// How the server is told to stop.
@@ -80,7 +129,7 @@ pub async fn run<L: gr_audit_log::Log>(
     setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
     host_keys: Vec1<ssh_key::PrivateKey>,
     listen: std::net::SocketAddr,
-    limits: gr_config::Limits,
+    limits: Limits,
     audit: L,
     shutdown: ShutdownTokens,
 ) -> std::io::Result<()> {
@@ -94,7 +143,7 @@ pub async fn serve_on<L: gr_audit_log::Log>(
     listener: tokio::net::TcpListener,
     setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
     host_keys: Vec1<ssh_key::PrivateKey>,
-    limits: gr_config::Limits,
+    limits: Limits,
     audit: L,
     shutdown: ShutdownTokens,
 ) -> std::io::Result<()> {
@@ -124,7 +173,7 @@ pub async fn serve_on<L: gr_audit_log::Log>(
         };
         // The setup the connection works from, from login to its last request.
         let current = std::sync::Arc::clone(&setup.borrow());
-        let config = configs.for_key_exchange(current.config.key_exchange);
+        let config = configs.for_key_exchange(current.key_exchange);
         let (logged_in, login) = tokio::sync::oneshot::channel();
         let connection = Connection {
             setup: current,
@@ -343,7 +392,7 @@ enum LoginState {
 impl<L> Connection<L> {
     /// The identity `key` belongs to under this connection's configuration.
     fn identify(&self, key: &ssh_key::PublicKey) -> Option<gr_policy::IdentityName> {
-        self.setup.config.policy.identify(key.key_data()).cloned()
+        self.setup.policy.identify(key.key_data()).cloned()
     }
 }
 

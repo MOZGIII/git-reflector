@@ -25,14 +25,19 @@ pub fn key_files<'a>(
 ///
 /// If the configuration isn't valid.
 pub fn setup(config: &str, key_files: gr_ssh_client::KeyFiles) -> gr_ssh_server::Setup {
+    setup_and_limits(config, key_files).0
+}
+
+/// As [`setup`], with the limits the configuration sets.
+fn setup_and_limits(
+    config: &str,
+    key_files: gr_ssh_client::KeyFiles,
+) -> (gr_ssh_server::Setup, gr_ssh_server::Limits) {
     let path = std::path::Path::new(CONFIG_DIR).join("config.toml");
     let config = gr_config_loader::load_text(&path, config)
         .unwrap_or_else(|error| panic!("the test configuration is invalid: {error}\n{config}"));
-    gr_ssh_server::Setup {
-        config,
-        key_files,
-        known_hosts: None,
-    }
+    let setup = gr_ssh_server_config::setup(&config, key_files, None);
+    (setup, gr_ssh_server_config::limits(&config.limits))
 }
 
 /// A running reflector.
@@ -67,8 +72,7 @@ impl Drop for Reflector {
 impl Reflector {
     /// Starts a reflector with the configuration `config`, in TOML, and `key_files`.
     pub async fn start(config: &str, key_files: gr_ssh_client::KeyFiles) -> Self {
-        let setup = setup(config, key_files);
-        let limits = setup.config.limits;
+        let (setup, limits) = setup_and_limits(config, key_files);
         let host_key = crate::keys::generate();
         let public = host_key.public_key().clone();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

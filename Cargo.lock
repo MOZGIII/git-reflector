@@ -854,6 +854,7 @@ dependencies = [
  "gr-ssh-client",
  "gr-ssh-client-core",
  "gr-ssh-server",
+ "gr-ssh-server-config",
  "indoc",
  "mitsein",
  "notify",
@@ -998,12 +999,12 @@ name = "gr-ssh-server"
 version = "0.1.0"
 dependencies = [
  "gr-audit-log",
- "gr-config",
  "gr-git-push-inspection",
  "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
  "gr-ssh-client",
+ "gr-ssh-client-core",
  "gr-ssh-core",
  "mitsein",
  "proptest",
@@ -1017,6 +1018,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-ssh-server-config"
+version = "0.1.0"
+dependencies = [
+ "gr-config",
+ "gr-ssh-client",
+ "gr-ssh-server",
+]
+
+[[package]]
 name = "gr-testkit"
 version = "0.1.0"
 dependencies = [
@@ -1026,6 +1036,7 @@ dependencies = [
  "gr-nonzero-duration",
  "gr-ssh-client",
  "gr-ssh-server",
+ "gr-ssh-server-config",
  "indoc",
  "mitsein",
  "rand",

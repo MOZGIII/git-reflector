@@ -81,7 +81,7 @@ struct Plan {
     repo: gr_repo_url::Url,
 
     /// The credentials to log in to the upstream with, in order.
-    credentials: std::sync::Arc<gr_config::credential::Chain>,
+    credentials: std::sync::Arc<crate::CredentialChain>,
 }
 
 /// A git service the policy lets a request run, with what the policy holds it to.
@@ -236,7 +236,7 @@ pub async fn handle<L: gr_audit_log::Log>(request: Request<L>) {
         crate::refuse(&client, reason).await;
         return;
     }
-    match decide(&setup.config, &identity, &command) {
+    match decide(&setup.policy, &identity, &command) {
         Ok((plan, asked, rule)) => {
             let authorized = AuthorizedRequest {
                 received,
@@ -294,7 +294,7 @@ struct Refusal {
 /// Checks `command` from `identity` against the policy. An allowed request comes with what it
 /// asks for and the rule that allowed it.
 fn decide(
-    config: &gr_config::Config,
+    policy: &gr_policy::Policy<std::sync::Arc<crate::CredentialChain>>,
     identity: &gr_policy::IdentityName,
     command: &str,
 ) -> Result<(Plan, gr_audit_log::Asked, gr_audit_log::AppliedRule), Box<Refusal>> {
@@ -309,7 +309,7 @@ fn decide(
         }
     };
     let service = command.service;
-    let repo = match config.policy.resolve(command.path.as_str()) {
+    let repo = match policy.resolve(command.path.as_str()) {
         Ok(repo) => repo,
         Err(error) => {
             return Err(refused(
@@ -320,14 +320,13 @@ fn decide(
     };
     let asked = gr_audit_log::Asked::new(service, repo.exact_spelling());
     let read = |service| {
-        let grant = config.policy.authorize_read(identity, &repo)?;
+        let grant = policy.authorize_read(identity, &repo)?;
         Ok::<_, RefusalError>((grant.index, &grant.rule.upstream_credential, service))
     };
     let authorized = match command.service {
         crate::command::GitService::UploadPack => read(AllowedService::UploadPack),
         crate::command::GitService::UploadArchive => read(AllowedService::UploadArchive),
-        crate::command::GitService::ReceivePack => config
-            .policy
+        crate::command::GitService::ReceivePack => policy
             .authorize_write(identity, &repo)
             .map(|grant| {
                 let service = AllowedService::ReceivePack {
@@ -370,12 +369,12 @@ async fn relay<L: gr_audit_log::Log>(
     let target = gr_ssh_client::Target {
         address: &plan.repo.address,
         host_key_trust: gr_ssh_client::host_key::Trust::choose(
-            setup.config.pinned_keys(&plan.repo.address),
+            setup.pinned_keys(&plan.repo.address),
             setup.known_hosts.as_ref(),
         ),
-        agent: setup.config.agent.as_ref(),
-        key_exchange: setup.config.key_exchange,
-        timeout: setup.config.limits.upstream_timeout,
+        agent: setup.agent.as_ref(),
+        key_exchange: setup.key_exchange,
+        timeout: setup.upstream_timeout,
     };
     let connecting =
         gr_ssh_client::connect(target, &plan.credentials.credentials, &setup.key_files);
@@ -398,7 +397,7 @@ async fn relay<L: gr_audit_log::Log>(
     };
     let command = format!("{} '{}'", plan.service.service(), plan.repo.upstream_path());
     let executing = tokio::time::timeout(
-        setup.config.limits.upstream_timeout.get(),
+        setup.upstream_timeout.get(),
         upstream.exec(
             &command,
             git_protocol

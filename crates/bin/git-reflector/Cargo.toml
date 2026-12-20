@@ -14,6 +14,7 @@ gr-repo-url = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-client-core = { workspace = true }
 gr-ssh-server = { workspace = true }
+gr-ssh-server-config = { workspace = true }
 
 clap = { workspace = true, features = ["derive", "env"] }
 dirs = { workspace = true }
