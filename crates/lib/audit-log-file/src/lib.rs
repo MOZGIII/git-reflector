@@ -144,16 +144,16 @@ mod tests {
 
     /// An entry for `command`, refused.
     fn entry(command: &str) -> gr_audit_log::Entry {
-        gr_audit_log::Entry {
-            ts: 0,
-            peer: "127.0.0.1:5000".parse().unwrap(),
-            identity: "alice".to_owned(),
-            command: command.to_owned(),
-            outcome: gr_audit_log::Outcome::Deny {
+        gr_audit_log::Entry::new(
+            std::time::UNIX_EPOCH,
+            "127.0.0.1:5000".parse().unwrap(),
+            "alice",
+            command,
+            gr_audit_log::Outcome::Deny {
                 reached: gr_audit_log::Reached::Command,
                 reason: "refused".to_owned(),
             },
-        }
+        )
     }
 
     /// An empty directory of its own for a test.

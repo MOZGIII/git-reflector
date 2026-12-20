@@ -11,7 +11,7 @@ pub trait Log: Clone + Send + Sync + 'static {
 /// What happened to one request, once it is over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
-    /// When the request came in, in seconds since the Unix epoch: see [`unix_seconds`].
+    /// When the request came in, in seconds since the Unix epoch, or 0 for a time before it.
     pub ts: u64,
 
     /// The client's address.
@@ -126,8 +126,53 @@ pub enum Reached {
     },
 }
 
+impl Asked {
+    /// What a request for `service` on the repository at `url` asks for.
+    pub fn new(service: impl AsRef<str>, url: impl Into<String>) -> Self {
+        Self {
+            service: service.as_ref().to_owned(),
+            url: url.into(),
+        }
+    }
+}
+
+impl AppliedRule {
+    /// The rule at `repository_rule` among the configuration's `repositories`, which names the
+    /// credential chain `upstream_credential`.
+    pub fn new(repository_rule: usize, upstream_credential: impl AsRef<str>) -> Self {
+        Self {
+            repository_rule,
+            upstream_credential: upstream_credential.as_ref().to_owned(),
+        }
+    }
+}
+
+impl Relayed {
+    /// A relay with the credential at `upstream_credential_index` of the rule's chain, which
+    /// updated or tried to update `refs`.
+    pub fn new(
+        upstream_credential_index: usize,
+        refs: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Self {
+        Self {
+            upstream_credential_index,
+            refs: refs
+                .into_iter()
+                .map(|name| name.as_ref().to_owned())
+                .collect(),
+        }
+    }
+}
+
+impl Reached {
+    /// As far as `service`, with a path that maps to no repository.
+    pub fn service(service: impl AsRef<str>) -> Self {
+        Self::Service(service.as_ref().to_owned())
+    }
+}
+
 /// `at` in seconds since the Unix epoch, or 0 for a time before it.
-pub fn unix_seconds(at: std::time::SystemTime) -> u64 {
+fn unix_seconds(at: std::time::SystemTime) -> u64 {
     at.duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
 }
@@ -183,6 +228,24 @@ struct Line<'a> {
 }
 
 impl Entry {
+    /// The entry for a request that came in at `at` from `peer`, logged in as `identity`, asked
+    /// to run `command` and ended with `outcome`.
+    pub fn new(
+        at: std::time::SystemTime,
+        peer: std::net::SocketAddr,
+        identity: impl AsRef<str>,
+        command: impl Into<String>,
+        outcome: Outcome,
+    ) -> Self {
+        Self {
+            ts: unix_seconds(at),
+            peer,
+            identity: identity.as_ref().to_owned(),
+            command: command.into(),
+            outcome,
+        }
+    }
+
     /// What the request asked for, if it got as far as a repository.
     pub fn asked(&self) -> Option<&Asked> {
         match &self.outcome {
@@ -266,37 +329,28 @@ impl Entry {
 mod tests {
     /// An entry from alice, with `command` and `outcome`.
     fn entry(command: &str, outcome: super::Outcome) -> super::Entry {
-        super::Entry {
-            ts: 1,
-            peer: "127.0.0.1:5000".parse().unwrap(),
-            identity: "alice".to_owned(),
-            command: command.to_owned(),
+        super::Entry::new(
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1),
+            "127.0.0.1:5000".parse().unwrap(),
+            "alice",
+            command,
             outcome,
-        }
+        )
     }
 
     /// A push to `a/b`.
     fn asked() -> super::Asked {
-        super::Asked {
-            service: "git-receive-pack".to_owned(),
-            url: "git@github.com:a/b".to_owned(),
-        }
+        super::Asked::new("git-receive-pack", "git@github.com:a/b")
     }
 
     /// The first rule, with the credential chain `me`.
     fn rule() -> super::AppliedRule {
-        super::AppliedRule {
-            repository_rule: 0,
-            upstream_credential: "me".to_owned(),
-        }
+        super::AppliedRule::new(0, "me")
     }
 
     /// A relay with the chain's second credential, which updated `refs/heads/main`.
     fn relayed() -> super::Relayed {
-        super::Relayed {
-            upstream_credential_index: 1,
-            refs: vec!["refs/heads/main".to_owned()],
-        }
+        super::Relayed::new(1, ["refs/heads/main"])
     }
 
     #[test]
@@ -352,7 +406,7 @@ mod tests {
         let at_service = entry(
             "git-upload-pack 'nowhere'",
             super::Outcome::Deny {
-                reached: super::Reached::Service("git-upload-pack".to_owned()),
+                reached: super::Reached::service("git-upload-pack"),
                 reason: reason(),
             },
         );

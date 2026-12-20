@@ -3,7 +3,7 @@
 use mitsein::prelude::*;
 
 /// A git service a client may run over SSH, named as the program git runs on the server side.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::Display, strum::AsRefStr)]
 pub enum GitService {
     /// `git-upload-pack`: fetch and clone.
     #[strum(serialize = "git-upload-pack")]

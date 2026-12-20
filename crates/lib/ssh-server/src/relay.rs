@@ -119,7 +119,7 @@ struct ReceivedRequest {
     peer: std::net::SocketAddr,
 
     /// The identity the client logged in as.
-    identity: String,
+    identity: gr_policy::IdentityName,
 
     /// The command, as the client sent it.
     command: String,
@@ -128,13 +128,7 @@ struct ReceivedRequest {
 impl ReceivedRequest {
     /// The entry for the request, ended with `outcome`.
     fn ended(self, outcome: gr_audit_log::Outcome) -> gr_audit_log::Entry {
-        gr_audit_log::Entry {
-            ts: gr_audit_log::unix_seconds(self.at),
-            peer: self.peer,
-            identity: self.identity,
-            command: self.command,
-            outcome,
-        }
+        gr_audit_log::Entry::new(self.at, self.peer, &self.identity, self.command, outcome)
     }
 
     /// The entry for the request, refused for `reason` when it had got as far as `reached`.
@@ -232,7 +226,7 @@ pub async fn handle<L: gr_audit_log::Log>(request: Request<L>) {
     let received = ReceivedRequest {
         at: received_at,
         peer,
-        identity: identity.to_string(),
+        identity: identity.clone(),
         command: command.clone(),
     };
     if shutdown.is_stopping() {
@@ -314,20 +308,17 @@ fn decide(
             ));
         }
     };
-    let service = command.service.to_string();
+    let service = command.service;
     let repo = match config.policy.resolve(command.path.as_str()) {
         Ok(repo) => repo,
         Err(error) => {
             return Err(refused(
-                gr_audit_log::Reached::Service(service),
+                gr_audit_log::Reached::service(service),
                 error.into(),
             ));
         }
     };
-    let asked = gr_audit_log::Asked {
-        service,
-        url: repo.exact_spelling(),
-    };
+    let asked = gr_audit_log::Asked::new(service, repo.exact_spelling());
     let read = |service| {
         let grant = config.policy.authorize_read(identity, &repo)?;
         Ok::<_, RefusalError>((grant.index, &grant.rule.upstream_credential, service))
@@ -350,10 +341,7 @@ fn decide(
         Ok(authorized) => authorized,
         Err(error) => return Err(refused(gr_audit_log::Reached::Repository(asked), error)),
     };
-    let rule = gr_audit_log::AppliedRule {
-        repository_rule: index,
-        upstream_credential: credential.name.to_string(),
-    };
+    let rule = gr_audit_log::AppliedRule::new(index, &credential.name);
     let plan = Plan {
         service,
         repo,
@@ -570,14 +558,8 @@ async fn relay<L: gr_audit_log::Log>(
         }
     };
 
-    let refs = refs
-        .lock()
-        .map(|refs| refs.iter().map(ToString::to_string).collect())
-        .unwrap_or_default();
-    let relayed = gr_audit_log::Relayed {
-        upstream_credential_index: upstream.credential_index,
-        refs,
-    };
+    let refs = refs.lock().map(|refs| refs.clone()).unwrap_or_default();
+    let relayed = gr_audit_log::Relayed::new(upstream.credential_index, &refs);
     let entry = authorized.relayed(relayed, ending);
     let status = entry.exit_status();
     // The client may have gone; the record below is what matters then.
