@@ -6,11 +6,14 @@ publish = false
 
 [dependencies]
 gr-atomic-file = { workspace = true }
+gr-client-git-config = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
 gr-reflector-bringup = { workspace = true }
 gr-repo-url = { workspace = true }
+gr-service-definition = { workspace = true }
+gr-shutdown-signals = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-server = { workspace = true }
 gr-ssh-server-bringup = { workspace = true }
@@ -18,8 +21,6 @@ gr-ssh-server-bringup = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
 dirs = { workspace = true }
 envfury = { workspace = true }
-indoc = { workspace = true }
-mitsein = { workspace = true }
 rand = { workspace = true, features = ["thread_rng"] }
 ssh-key = { workspace = true, features = ["ed25519", "mldsa", "p256", "rand_core", "rsa", "sha2"] }
 strum = { workspace = true }

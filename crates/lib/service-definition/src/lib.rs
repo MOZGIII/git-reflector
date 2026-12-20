@@ -4,16 +4,6 @@
 /// The service's name: the systemd unit's, and the launchd agent's label.
 pub const NAME: &str = "git-reflector";
 
-/// How long the service manager waits for the reflector to stop before it kills it:
-/// [`SHUTDOWN_GRACE`](crate::SHUTDOWN_GRACE), and some time to spare.
-const STOP_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::new(
-        crate::SHUTDOWN_GRACE
-            .get()
-            .saturating_add(std::time::Duration::from_secs(15)),
-    )
-    .unwrap();
-
 /// The service manager of this platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Manager {
@@ -39,7 +29,7 @@ impl Manager {
 
 /// What the service runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Service {
+pub struct Definition {
     /// The reflector's binary, as an absolute path.
     pub exe: std::path::PathBuf,
 
@@ -48,9 +38,12 @@ pub struct Service {
 
     /// The SSH agent socket to hand the reflector, if the service manager wouldn't.
     pub agent_socket: Option<std::path::PathBuf>,
+
+    /// How long the service manager waits for the reflector to stop before it kills it.
+    pub stop_timeout: gr_nonzero_duration::NonZeroDuration,
 }
 
-impl Service {
+impl Definition {
     /// The service's command line.
     fn args(&self) -> [String; 4] {
         [
@@ -72,14 +65,14 @@ impl Service {
                 format!("Environment={}\n", systemd_quote_value(&assignment))
             })
             .unwrap_or_default();
-        let stop_timeout = STOP_TIMEOUT.get().as_secs();
+        let stop_timeout = self.stop_timeout.get().as_secs();
         indoc::formatdoc!(
             "
             [Unit]
             Description=git-reflector: a git proxy for git over SSH
             After=network.target
 
-            [Service]
+            [Definition]
             ExecStart={exec}
             {environment}Restart=on-failure
             TimeoutStopSec={stop_timeout}
@@ -100,7 +93,7 @@ impl Service {
             .collect::<Vec<_>>()
             .join("\n        ");
         let log = xml_escape(&log.display().to_string());
-        let stop_timeout = STOP_TIMEOUT.get().as_secs();
+        let stop_timeout = self.stop_timeout.get().as_secs();
         indoc::formatdoc!(
             r#"
             <?xml version="1.0" encoding="UTF-8"?>
@@ -174,11 +167,12 @@ fn xml_escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     /// A service with an odd config path.
-    fn service(agent_socket: Option<&str>) -> super::Service {
-        super::Service {
+    fn service(agent_socket: Option<&str>) -> super::Definition {
+        super::Definition {
             exe: "/usr/local/bin/git-reflector".into(),
             config: "/home/a b/.config/git-reflector/100%\"$x\\.toml".into(),
             agent_socket: agent_socket.map(Into::into),
+            stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
         }
     }
 

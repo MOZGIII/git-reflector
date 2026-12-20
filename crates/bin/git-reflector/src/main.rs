@@ -1,11 +1,6 @@
 //! A git proxy for git over SSH: gives identities (other hosts, containers, CI jobs, …)
 //! policy-controlled access to upstream repositories, using credentials only the host holds.
 
-mod client_git_config;
-mod service;
-
-use self::service::Service;
-
 /// The command line: the options every subcommand takes, and the subcommand.
 #[derive(Debug, clap::Parser)]
 #[command(
@@ -623,7 +618,11 @@ fn serve(
     let runtime = tokio::runtime::Runtime::new().map_err(ServeCommandError::Runtime)?;
     runtime.block_on(async {
         let shutdown = gr_ssh_server::ShutdownTokens::default();
-        let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
+        let signals = tokio::spawn(gr_shutdown_signals::watch(
+            shutdown.drain.clone(),
+            shutdown.abort.clone(),
+            SHUTDOWN_GRACE,
+        ));
         let started = gr_reflector_bringup::start(config_path, loaded, listen, shutdown).await;
         let ended = match started {
             Ok(started) => started.ended().await.map_err(ServeCommandError::from),
@@ -638,46 +637,6 @@ fn serve(
 /// How long transfers in progress get to finish after the first stop signal.
 const SHUTDOWN_GRACE: gr_nonzero_duration::NonZeroDuration =
     gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap();
-
-/// Turns stop signals into `shutdown`: the first one drains the server, and a second one, or
-/// [`SHUTDOWN_GRACE`] later, aborts what is still running.
-async fn stop_on_signals(shutdown: gr_ssh_server::ShutdownTokens) {
-    if let Err(error) = stop_signal().await {
-        tracing::warn!("listening for stop signals: {error}");
-        return;
-    }
-    tracing::info!(
-        "stopping: taking no new requests; transfers in progress get {}s to finish, or stop \
-         again to cut them off",
-        SHUTDOWN_GRACE.get().as_secs()
-    );
-    shutdown.drain.cancel();
-    tokio::select! {
-        _ = stop_signal() => tracing::info!("stopping now"),
-        () = tokio::time::sleep(SHUTDOWN_GRACE.get()) => {
-            tracing::info!("the grace period is over: cutting off transfers in progress");
-        }
-    }
-    shutdown.abort.cancel();
-}
-
-/// Resolves on the next stop signal: Ctrl-C, or on Unix also SIGTERM, which service managers
-/// send.
-async fn stop_signal() -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        tokio::select! {
-            result = tokio::signal::ctrl_c() => result,
-            _ = terminate.recv() => Ok(()),
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        tokio::signal::ctrl_c().await
-    }
-}
 
 /// The `init` command: writes the starter configuration to `explicit`, or into the default
 /// directory unless it has a configuration already.
@@ -891,7 +850,7 @@ fn print_client_git_config(
     println!(
         "# The client must also trust the reflector's host keys: see `git-reflector host-key`."
     );
-    let rules = client_git_config::instead_of_rules(&config.policy, &base, https);
+    let rules = gr_client_git_config::instead_of_rules(&config.policy, &base, https);
     for left_out in &rules.left_out {
         println!("# {left_out}");
     }
@@ -907,15 +866,16 @@ fn service(
     config_path: &std::path::Path,
     command: ServiceCommand,
 ) -> Result<std::process::ExitCode, ServiceCommandError> {
-    let manager = service::Manager::current().ok_or(ServiceCommandError::Unsupported)?;
+    let manager =
+        gr_service_definition::Manager::current().ok_or(ServiceCommandError::Unsupported)?;
     let home = dirs::home_dir().ok_or(ServiceCommandError::NoServiceDir)?;
     match manager {
-        service::Manager::Systemd => {
+        gr_service_definition::Manager::Systemd => {
             let dir = dirs::config_dir()
                 .ok_or(ServiceCommandError::NoServiceDir)?
                 .join("systemd/user");
-            let unit = dir.join(format!("{}.service", service::NAME));
-            let unit_name = format!("{}.service", service::NAME);
+            let unit = dir.join(format!("{}.service", gr_service_definition::NAME));
+            let unit_name = format!("{}.service", gr_service_definition::NAME);
             match command {
                 ServiceCommand::Install => {
                     let service = service_for(config_path, true)?;
@@ -942,15 +902,16 @@ fn service(
                 }
             }
         }
-        service::Manager::Launchd => {
+        gr_service_definition::Manager::Launchd => {
             let dir = home.join("Library/LaunchAgents");
-            let plist = dir.join(format!("{}.plist", service::NAME));
+            let plist = dir.join(format!("{}.plist", gr_service_definition::NAME));
             let domain = format!("gui/{}", user_id()?);
-            let target = format!("{domain}/{}", service::NAME);
+            let target = format!("{domain}/{}", gr_service_definition::NAME);
             match command {
                 ServiceCommand::Install => {
                     let service = service_for(config_path, false)?;
-                    let log = home.join(format!("Library/Logs/{}.log", service::NAME));
+                    let log =
+                        home.join(format!("Library/Logs/{}.log", gr_service_definition::NAME));
                     // An agent loaded already has to go before the new one can come in.
                     let _ = run_command("launchctl", &["bootout", &target]);
                     write_service_file(&dir, &plist, &service.launchd_plist(&log))?;
@@ -981,7 +942,7 @@ fn service(
 fn service_for(
     config_path: &std::path::Path,
     pass_agent: bool,
-) -> Result<Service, ServiceDefinitionError> {
+) -> Result<gr_service_definition::Definition, ServiceDefinitionError> {
     let config = gr_config_loader::load(config_path)?;
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
@@ -1018,10 +979,12 @@ fn service_for(
             return Err(ServiceDefinitionError::ControlCharacter(path.clone()));
         }
     }
-    Ok(Service {
+    Ok(gr_service_definition::Definition {
         exe,
         config: config_path,
         agent_socket,
+        // The reflector's own grace period, and some time to spare.
+        stop_timeout: SHUTDOWN_GRACE + std::time::Duration::from_secs(15),
     })
 }
 

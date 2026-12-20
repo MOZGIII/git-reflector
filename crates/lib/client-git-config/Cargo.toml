@@ -1,0 +1,14 @@
+[package]
+name = "gr-client-git-config"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-policy = { workspace = true }
+gr-repo-url = { workspace = true }
+
+mitsein = { workspace = true }
+
+[lints]
+workspace = true

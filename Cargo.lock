@@ -846,16 +846,17 @@ dependencies = [
  "dirs",
  "envfury",
  "gr-atomic-file",
+ "gr-client-git-config",
  "gr-config-loader",
  "gr-nonzero-duration",
  "gr-policy",
  "gr-reflector-bringup",
  "gr-repo-url",
+ "gr-service-definition",
+ "gr-shutdown-signals",
  "gr-ssh-client",
  "gr-ssh-server",
  "gr-ssh-server-bringup",
- "indoc",
- "mitsein",
  "rand",
  "ssh-key",
  "strum",
@@ -895,6 +896,15 @@ dependencies = [
  "gr-audit-log",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "gr-client-git-config"
+version = "0.1.0"
+dependencies = [
+ "gr-policy",
+ "gr-repo-url",
+ "mitsein",
 ]
 
 [[package]]
@@ -1014,6 +1024,24 @@ dependencies = [
  "mitsein",
  "proptest",
  "thiserror",
+]
+
+[[package]]
+name = "gr-service-definition"
+version = "0.1.0"
+dependencies = [
+ "gr-nonzero-duration",
+ "indoc",
+]
+
+[[package]]
+name = "gr-shutdown-signals"
+version = "0.1.0"
+dependencies = [
+ "gr-nonzero-duration",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
