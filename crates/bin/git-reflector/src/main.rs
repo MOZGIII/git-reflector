@@ -4,8 +4,6 @@
 mod client_git_config;
 mod service;
 
-use mitsein::prelude::*;
-
 use self::service::Service;
 
 /// The command line: the options every subcommand takes, and the subcommand.
@@ -241,41 +239,6 @@ enum FindConfigError {
     },
 }
 
-/// Why the reflector's host key couldn't be loaded or generated.
-#[derive(Debug, thiserror::Error)]
-enum HostKeyFileError {
-    /// The key couldn't be read, generated or encoded.
-    #[error("host key {}: {error}", path.display())]
-    Key {
-        /// The key file.
-        path: std::path::PathBuf,
-
-        /// What failed.
-        error: ssh_key::Error,
-    },
-
-    /// A missing key's file name doesn't say what type of key to generate.
-    #[error(
-        "host key {} doesn't exist, and its name doesn't say what type of key to generate: \
-         put mldsa44, mldsa87, ed25519, ecdsa or rsa in it, as in ssh_host_ed25519_key",
-        path.display()
-    )]
-    UnknownType {
-        /// The key file.
-        path: std::path::PathBuf,
-    },
-
-    /// A new key's file couldn't be written.
-    #[error("{}: {error}", path.display())]
-    Write {
-        /// The file.
-        path: std::path::PathBuf,
-
-        /// What failed.
-        error: std::io::Error,
-    },
-}
-
 /// Why `serve` failed.
 #[derive(Debug, thiserror::Error)]
 enum ServeCommandError {
@@ -287,17 +250,13 @@ enum ServeCommandError {
     #[error(transparent)]
     Setup(#[from] gr_reflector_bringup::LoadError),
 
-    /// The host key couldn't be loaded or generated.
-    #[error(transparent)]
-    HostKey(#[from] HostKeyFileError),
-
     /// The async runtime didn't start.
     #[error("starting the async runtime: {0}")]
     Runtime(std::io::Error),
 
-    /// The server couldn't start.
+    /// The reflector couldn't start.
     #[error(transparent)]
-    Start(#[from] gr_ssh_server_bringup::StartError),
+    Start(#[from] gr_reflector_bringup::StartError),
 
     /// The reflector ran, and didn't end well.
     #[error(transparent)]
@@ -337,7 +296,7 @@ enum InitCommandError {
 
     /// The host key couldn't be loaded or generated.
     #[error(transparent)]
-    HostKey(#[from] HostKeyFileError),
+    HostKey(#[from] gr_ssh_server_bringup::host_keys::Error),
 }
 
 /// Why `check` failed.
@@ -361,7 +320,7 @@ enum HostKeyCommandError {
 
     /// The host key couldn't be loaded or generated.
     #[error(transparent)]
-    HostKey(#[from] HostKeyFileError),
+    HostKey(#[from] gr_ssh_server_bringup::host_keys::Error),
 
     /// The public key couldn't be encoded.
     #[error("encoding the host key: {0}")]
@@ -660,14 +619,12 @@ fn serve(
     for warning in warnings {
         tracing::warn!("{warning}");
     }
-    let keys = load_or_create_host_keys(&loaded.config.host_keys)?;
     let listen = listen.unwrap_or(loaded.config.listen);
     let runtime = tokio::runtime::Runtime::new().map_err(ServeCommandError::Runtime)?;
     runtime.block_on(async {
         let shutdown = gr_ssh_server::ShutdownTokens::default();
         let signals = tokio::spawn(stop_on_signals(shutdown.clone()));
-        let started =
-            gr_reflector_bringup::start(config_path, loaded, keys, listen, shutdown).await;
+        let started = gr_reflector_bringup::start(config_path, loaded, listen, shutdown).await;
         let ended = match started {
             Ok(started) => started.ended().await.map_err(ServeCommandError::from),
             Err(error) => Err(ServeCommandError::Start(error)),
@@ -756,7 +713,7 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
         println!("wrote a starter config: {}", config_path.display());
     }
     let config = gr_config_loader::load(config_path)?;
-    let keys = load_or_create_host_keys(&config.host_keys)?;
+    let keys = gr_ssh_server_bringup::host_keys::load_or_create(&config.host_keys)?;
     for (path, key) in config.host_keys.iter().zip(keys.iter()) {
         println!(
             "host key: {} ({})",
@@ -890,7 +847,7 @@ fn print_host_keys(
     name: &str,
 ) -> Result<std::process::ExitCode, HostKeyCommandError> {
     let config = gr_config_loader::load(config_path)?;
-    for key in load_or_create_host_keys(&config.host_keys)? {
+    for key in gr_ssh_server_bringup::host_keys::load_or_create(&config.host_keys)? {
         let public = key
             .public_key()
             .to_openssh()
@@ -1201,7 +1158,7 @@ fn identities_add(
     )?;
     // Nothing is written unless the result is a valid configuration.
     gr_config_loader::load_text(config_path, &new).map_err(IdentitiesAddCommandError::Invalid)?;
-    replace_file(&target, &new).map_err(io)?;
+    gr_atomic_file::replace(&target, &new).map_err(io)?;
     println!(
         "added key {fingerprint} to identity {identity} in {}",
         config_path.display()
@@ -1235,39 +1192,6 @@ fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
     }
 }
 
-/// Replaces the file at `path` with `text` in one step, keeping its permissions and, where
-/// this process may, its owner.
-fn replace_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    let metadata = std::fs::metadata(path)?;
-    let temp = temp_path(path);
-    let written = (|| {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        let mut file = options.open(&temp)?;
-        std::io::Write::write_all(&mut file, text.as_bytes())?;
-        file.set_permissions(metadata.permissions())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt as _;
-            if let Err(error) =
-                std::os::unix::fs::chown(&temp, Some(metadata.uid()), Some(metadata.gid()))
-            {
-                tracing::warn!(
-                    "{} gets this user as its owner: keeping the old one failed: {error}",
-                    path.display()
-                );
-            }
-        }
-        file.sync_all()
-    })();
-    let replaced = written.and_then(|()| std::fs::rename(&temp, path));
-    if replaced.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    replaced?;
-    sync_dir(path)
-}
-
 /// The `agent-keys` command: prints the SSH agent's public keys with their fingerprints.
 fn print_agent_keys(
     config_path: Option<&std::path::Path>,
@@ -1293,167 +1217,8 @@ fn print_agent_keys(
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// Loads the host keys at `paths`, generating any that are missing.
-fn load_or_create_host_keys(
-    paths: &Slice1<std::path::PathBuf>,
-) -> Result<Vec1<ssh_key::PrivateKey>, HostKeyFileError> {
-    let (first, rest) = paths.split_first();
-    let mut keys = Vec1::from_one(load_or_create_host_key(first)?);
-    for path in rest {
-        keys.push(load_or_create_host_key(path)?);
-    }
-    Ok(keys)
-}
-
-/// The type of key a host key file's name says, as OpenSSH names them: `ssh_host_ed25519_key`,
-/// `ssh_host_ecdsa_key`, `ssh_host_rsa_key`, and for ML-DSA `ssh_host_mldsa44-ed25519_key` and
-/// `ssh_host_mldsa87_key`.
-fn host_key_algorithm(path: &std::path::Path) -> Option<ssh_key::Algorithm> {
-    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-    // The ML-DSA composites first: their names hold the classical half's name too.
-    if name.contains("mldsa44") {
-        Some(ssh_key::Algorithm::MlDsa44Ed25519)
-    } else if name.contains("mldsa87") {
-        Some(ssh_key::Algorithm::MlDsa87P384)
-    } else if name.contains("ed25519") {
-        Some(ssh_key::Algorithm::Ed25519)
-    } else if name.contains("ecdsa") {
-        Some(ssh_key::Algorithm::Ecdsa {
-            curve: ssh_key::EcdsaCurve::NistP256,
-        })
-    } else if name.contains("rsa") {
-        Some(ssh_key::Algorithm::Rsa { hash: None })
-    } else {
-        None
-    }
-}
-
-/// Loads the host key at `path`, or generates one there, of the type its name says, if there is
-/// none.
-fn load_or_create_host_key(
-    path: &std::path::Path,
-) -> Result<ssh_key::PrivateKey, HostKeyFileError> {
-    let key_error = |error| HostKeyFileError::Key {
-        path: path.to_owned(),
-        error,
-    };
-    if path.exists() {
-        return ssh_key::PrivateKey::read_openssh_file(path).map_err(key_error);
-    }
-    let algorithm = host_key_algorithm(path).ok_or_else(|| HostKeyFileError::UnknownType {
-        path: path.to_owned(),
-    })?;
-    let key = ssh_key::PrivateKey::random(&mut rand::rng(), algorithm).map_err(key_error)?;
-    let io = |path: &std::path::Path| {
-        let path = path.to_owned();
-        move |error| HostKeyFileError::Write { path, error }
-    };
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(io(dir))?;
-    }
-    let private = key.to_openssh(ssh_key::LineEnding::LF).map_err(key_error)?;
-    write_private(path, private.as_bytes()).map_err(io(path))?;
-    let public = key.public_key().to_openssh().map_err(key_error)?;
-    // The key's own name with `.pub` after it, as OpenSSH names it, so no two keys share one.
-    let mut public_path = path.as_os_str().to_owned();
-    public_path.push(".pub");
-    let public_path = std::path::PathBuf::from(public_path);
-    std::fs::write(&public_path, format!("{public}\n")).map_err(io(&public_path))?;
-    tracing::info!("generated host key {}", path.display());
-    Ok(key)
-}
-
-/// Writes a new file that only the owner can read.
-#[cfg(unix)]
-fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true).mode(0o600);
-    write_whole(path, data, &options)
-}
-
-/// Writes a new file. The directory's permissions decide who can read it.
-#[cfg(not(unix))]
-fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    write_whole(path, data, &options)
-}
-
-/// Writes `data` to a new file at `path`, opened with `options`, so that the file appears whole
-/// or not at all, even across a crash. An existing file at `path` is an error, and stays as it
-/// is.
-fn write_whole(
-    path: &std::path::Path,
-    data: &[u8],
-    options: &std::fs::OpenOptions,
-) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let temp = temp_path(path);
-    let written = options.open(&temp).and_then(|mut file| {
-        file.write_all(data)?;
-        file.sync_all()
-    });
-    let linked = written.and_then(|()| std::fs::hard_link(&temp, path));
-    // The temporary name goes either way; the key is at `path` if linking worked.
-    let _ = std::fs::remove_file(&temp);
-    linked?;
-    sync_dir(path)
-}
-
-/// A name next to `path` for a temporary file that no other process picks.
-fn temp_path(path: &std::path::Path) -> std::path::PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.subsec_nanos());
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(format!(".{}.{nanos}.tmp", std::process::id()));
-    std::path::PathBuf::from(temp)
-}
-
-/// Syncs the directory `path` is in, so that a file just linked or renamed there stays after a
-/// crash.
-fn sync_dir(path: &std::path::Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        std::fs::File::open(dir)?.sync_all()?;
-    }
-    #[cfg(not(unix))]
-    let _ = path;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn host_key_types_from_names() {
-        let algorithm = |name: &str| super::host_key_algorithm(std::path::Path::new(name));
-        assert_eq!(
-            algorithm("/etc/ssh_host_ed25519_key"),
-            Some(ssh_key::Algorithm::Ed25519)
-        );
-        assert_eq!(
-            algorithm("keys/ssh_host_ECDSA_key"),
-            Some(ssh_key::Algorithm::Ecdsa {
-                curve: ssh_key::EcdsaCurve::NistP256,
-            })
-        );
-        assert_eq!(
-            algorithm("host_rsa_key"),
-            Some(ssh_key::Algorithm::Rsa { hash: None })
-        );
-        assert_eq!(
-            algorithm("ssh_host_mldsa44-ed25519_key"),
-            Some(ssh_key::Algorithm::MlDsa44Ed25519)
-        );
-        assert_eq!(
-            algorithm("ssh_host_mldsa87_key"),
-            Some(ssh_key::Algorithm::MlDsa87P384)
-        );
-        assert_eq!(algorithm("rsa/host_key"), None, "only the file name counts");
-        assert_eq!(algorithm("host_key"), None);
-    }
-
     /// An empty directory of its own for a test.
     fn temp_dir(name: &str) -> std::path::PathBuf {
         let dir =
@@ -1461,30 +1226,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    #[test]
-    fn each_host_key_gets_its_own_public_key_file() {
-        let dir = temp_dir("pub");
-        let a = super::load_or_create_host_key(&dir.join("host.ed25519")).unwrap();
-        let b = super::load_or_create_host_key(&dir.join("host.ecdsa")).unwrap();
-        let public = |name: &str| {
-            let text = std::fs::read_to_string(dir.join(name)).unwrap();
-            ssh_key::PublicKey::from_openssh(text.trim()).unwrap()
-        };
-        assert_eq!(
-            public("host.ed25519.pub").key_data(),
-            a.public_key().key_data()
-        );
-        assert_eq!(
-            public("host.ecdsa.pub").key_data(),
-            b.public_key().key_data()
-        );
-        // A key that is there is read, never replaced.
-        let again = super::load_or_create_host_key(&dir.join("host.ed25519")).unwrap();
-        assert_eq!(again.public_key().key_data(), a.public_key().key_data());
-        assert!(super::write_private(&dir.join("host.ed25519"), b"other").is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]

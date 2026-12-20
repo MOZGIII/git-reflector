@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+gr-atomic-file = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }

@@ -1,8 +1,6 @@
 //! Bringup for the whole reflector: a configuration file loaded with what it names, then the
 //! audit log, the SSH server and the reloading of the configuration, in that order.
 
-use mitsein::prelude::*;
-
 /// A configuration, and the server's parameters under it.
 #[derive(Debug)]
 pub struct Loaded {
@@ -209,17 +207,31 @@ impl Started {
     }
 }
 
+/// Why a reflector couldn't start.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    /// A host key couldn't be loaded or generated.
+    #[error(transparent)]
+    HostKeys(#[from] gr_ssh_server_bringup::host_keys::Error),
+
+    /// The server couldn't listen on its address.
+    #[error(transparent)]
+    Server(#[from] gr_ssh_server_bringup::StartError),
+}
+
 /// Starts a reflector from `loaded`, which was read from the configuration at `config_path`,
-/// an absolute path: the audit log, the server on `listen` with `host_keys`, and the reloading
-/// of the configuration. The server runs until `shutdown` says to stop.
+/// an absolute path: the host keys, generated where they are missing, the audit log, the
+/// server on `listen`, and the reloading of the configuration. The server runs until
+/// `shutdown` says to stop.
 pub async fn start(
     config_path: std::path::PathBuf,
     loaded: Loaded,
-    host_keys: Vec1<ssh_key::PrivateKey>,
     listen: std::net::SocketAddr,
     shutdown: gr_ssh_server::ShutdownTokens,
-) -> Result<Started, gr_ssh_server_bringup::StartError> {
+) -> Result<Started, StartError> {
     let Loaded { config, params } = loaded;
+    // Nothing runs yet, so generating a key here holds nothing up.
+    let host_keys = gr_ssh_server_bringup::host_keys::load_or_create(&config.host_keys)?;
     let limits = gr_ssh_server_bringup::limits(&config.limits);
     let audit_log = gr_audit_log_bringup::start(config.audit_log.clone());
     let server =

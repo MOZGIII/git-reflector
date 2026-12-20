@@ -845,6 +845,7 @@ dependencies = [
  "clap",
  "dirs",
  "envfury",
+ "gr-atomic-file",
  "gr-config-loader",
  "gr-nonzero-duration",
  "gr-policy",
@@ -862,6 +863,13 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "gr-atomic-file"
+version = "0.1.0"
+dependencies = [
+ "tracing",
 ]
 
 [[package]]
@@ -992,8 +1000,6 @@ dependencies = [
  "gr-ssh-client-core",
  "gr-ssh-server",
  "gr-ssh-server-bringup",
- "mitsein",
- "ssh-key",
  "thiserror",
  "tokio",
  "tracing",
@@ -1088,11 +1094,13 @@ dependencies = [
 name = "gr-ssh-server-bringup"
 version = "0.1.0"
 dependencies = [
+ "gr-atomic-file",
  "gr-audit-log",
  "gr-config",
  "gr-ssh-client",
  "gr-ssh-server",
  "mitsein",
+ "rand",
  "ssh-key",
  "thiserror",
  "tokio",

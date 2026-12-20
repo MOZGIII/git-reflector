@@ -5,13 +5,15 @@ edition = "2024"
 publish = false
 
 [dependencies]
+gr-atomic-file = { workspace = true }
 gr-audit-log = { workspace = true }
 gr-config = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-server = { workspace = true }
 
 mitsein = { workspace = true }
-ssh-key = { workspace = true }
+rand = { workspace = true, features = ["thread_rng"] }
+ssh-key = { workspace = true, features = ["ed25519", "mldsa", "p256", "rand_core", "rsa", "sha2"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt", "sync"] }
 tracing = { workspace = true }

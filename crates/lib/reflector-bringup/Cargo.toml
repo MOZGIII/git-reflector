@@ -16,8 +16,6 @@ gr-ssh-client-core = { workspace = true }
 gr-ssh-server = { workspace = true }
 gr-ssh-server-bringup = { workspace = true }
 
-mitsein = { workspace = true }
-ssh-key = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync"] }
 tracing = { workspace = true }
