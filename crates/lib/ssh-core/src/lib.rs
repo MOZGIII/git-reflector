@@ -17,10 +17,9 @@ const POST_QUANTUM_KEX: [russh::kex::Name; 5] = [
     russh::kex::MLKEM1024NISTP384_SHA384,
 ];
 
-/// The preferred algorithms for `key_exchange`: russh's defaults,
-/// with every post-quantum hybrid key exchange first, and the classical ones after them or not
-/// at all. The markers russh lists among the key exchanges, for extension negotiation and strict
-/// key exchange, stay either way.
+/// The preferred algorithms for `key_exchange`: russh's defaults, with every post-quantum hybrid
+/// key exchange first, and the classical ones after them or not at all. The markers russh lists
+/// among the key exchanges, for extension negotiation and strict key exchange, stay either way.
 pub fn preferred_algorithms(key_exchange: gr_config::KeyExchangePolicy) -> russh::Preferred {
     let is_marker = |name: &russh::kex::Name| {
         let name = name.as_ref();

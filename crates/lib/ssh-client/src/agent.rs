@@ -1,9 +1,9 @@
-//! The SSH agent that holds the host's keys.
+//! The SSH agent that holds the keys to log in with.
 
 use mitsein::prelude::*;
 
 /// A connection to the SSH agent.
-pub type Client = russh::keys::agent::client::AgentClient<
+pub(crate) type Client = russh::keys::agent::client::AgentClient<
     Box<dyn russh::keys::agent::client::AgentStream + Send + Unpin + 'static>,
 >;
 
@@ -51,7 +51,9 @@ pub enum KeysError {
 }
 
 /// Connects to the agent at `location`, or to the platform's default agent.
-pub async fn connect(location: Option<&gr_config::AgentLocation>) -> Result<Client, ConnectError> {
+pub(crate) async fn connect(
+    location: Option<&gr_config::AgentLocation>,
+) -> Result<Client, ConnectError> {
     #[cfg(unix)]
     {
         let path = match location {
@@ -104,7 +106,7 @@ pub async fn connect(location: Option<&gr_config::AgentLocation>) -> Result<Clie
 }
 
 /// The agent's keys that `selector` picks, in the agent's order, or `None` if it picks none.
-pub async fn keys(
+pub(crate) async fn keys(
     agent: &mut Client,
     selector: &gr_config::credential::AgentKeySelector,
 ) -> Result<Option<Vec1<ssh_key::PublicKey>>, ListError> {

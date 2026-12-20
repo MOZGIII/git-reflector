@@ -3,11 +3,14 @@
 
 pub mod agent;
 pub mod host_key;
+mod host_key_checker;
 pub mod known_hosts;
 
 use mitsein::prelude::*;
 
 pub use self::known_hosts::KnownHosts;
+
+use self::host_key_checker::HostKeyChecker;
 
 /// How long a connection may stay idle before it is dropped.
 const INACTIVITY_TIMEOUT: gr_config::NonZeroDuration =
@@ -16,7 +19,7 @@ const INACTIVITY_TIMEOUT: gr_config::NonZeroDuration =
 /// What to connect to, and how to tell it is the right host.
 #[derive(Debug, Clone, Copy)]
 pub struct Target<'a> {
-    /// Where the repository lives.
+    /// The host to connect to, and the user to log in as.
     pub address: &'a gr_repo_url::Address,
 
     /// What tells the host's key is the right one.
@@ -36,7 +39,7 @@ pub struct Target<'a> {
 /// A logged-in connection to a host.
 pub struct Connection {
     /// The SSH session with the host, logged in.
-    handle: russh::client::Handle<host_key::Checker>,
+    handle: russh::client::Handle<HostKeyChecker>,
 
     /// The index, in the chain [`connect`] got, of the credential that logged in.
     pub credential_index: usize,
@@ -145,7 +148,7 @@ pub enum LoginError {
     /// The host turned down every key offered.
     #[error("{host} rejected {offered}")]
     Rejected {
-        /// The host's name, as the repository's address has it.
+        /// The host's name, as the target's address has it.
         host: String,
 
         /// What was offered.
@@ -183,7 +186,7 @@ pub async fn connect(
         preferred: gr_ssh_core::preferred_algorithms(target.key_exchange),
         ..Default::default()
     });
-    let (check, rejection) = host_key::Checker::new(&target);
+    let (check, rejection) = HostKeyChecker::new(&target);
     let connecting = russh::client::connect(config, (host, port), check);
     let handle = match tokio::time::timeout(target.timeout.get(), connecting).await {
         Err(_) => return Err(ConnectError::Timeout(target_name)),
@@ -209,7 +212,7 @@ pub async fn connect(
 /// Logs in on `handle` with the first of `credentials` that works, or returns why each one
 /// tried didn't.
 async fn log_in_with_first(
-    mut handle: russh::client::Handle<host_key::Checker>,
+    mut handle: russh::client::Handle<HostKeyChecker>,
     target: Target<'_>,
     credentials: &Slice1<gr_config::Credential>,
     key_files: &KeyFiles,
@@ -244,7 +247,7 @@ async fn log_in_with_first(
 
 /// Logs in to the host `target` names with `credential`.
 async fn log_in_with(
-    handle: &mut russh::client::Handle<host_key::Checker>,
+    handle: &mut russh::client::Handle<HostKeyChecker>,
     target: Target<'_>,
     credential: &gr_config::Credential,
     key_files: &KeyFiles,
