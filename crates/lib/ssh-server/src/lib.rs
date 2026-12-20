@@ -3,12 +3,12 @@
 
 mod channel;
 pub mod command;
+mod identity_slots;
 mod relay;
-mod slots;
 
 use mitsein::prelude::*;
 
-use self::slots::{IdentitySlot, IdentitySlots};
+use self::identity_slots::{IdentitySlot, IdentitySlots};
 
 pub use self::command::Command;
 
@@ -150,7 +150,7 @@ pub async fn serve_on<L: gr_audit_log::Log>(
     relays.close();
     if !relays.is_empty() {
         tracing::info!(
-            "shutting down: waiting for {} transfer(s) to finish",
+            "shutting down: open_session for {} transfer(s) to finish",
             relays.len()
         );
     }
@@ -432,7 +432,7 @@ impl<L: gr_audit_log::Log> russh::server::Handler for Connection<L> {
                 .await;
             return Ok(());
         };
-        let waiting = channel::OpenSession {
+        let open_session = channel::OpenSession {
             channel,
             place,
             identity: identity.clone(),
@@ -444,7 +444,7 @@ impl<L: gr_audit_log::Log> russh::server::Handler for Connection<L> {
             audit: self.audit.clone(),
         };
         reply.accept().await;
-        tokio::spawn(waiting.run());
+        tokio::spawn(open_session.run());
         Ok(())
     }
 

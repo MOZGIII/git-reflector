@@ -343,7 +343,7 @@ fn decide(
     Ok((plan, rule))
 }
 
-/// Records `entry`, finished, in the reflector's log and in `audit`.
+/// Records `entry` in the reflector's log and in `audit`.
 async fn record<L: gr_audit_log::Log>(audit: &L, entry: gr_audit_log::Entry) {
     tracing::info!(target: "audit", "{}", entry.to_line());
     audit.append(entry).await;
