@@ -668,7 +668,7 @@ fn serve(
 ) -> Result<std::process::ExitCode, ServeCommandError> {
     // Absolute, so the paths resolved from it are too, as change notifications name them.
     let config_path = std::path::absolute(&config_path).map_err(ServeCommandError::ConfigPath)?;
-    let (setup::Loaded { config, setup }, warnings) = setup::load(&config_path)?;
+    let (setup::Loaded { config, params }, warnings) = setup::load(&config_path)?;
     for warning in warnings {
         tracing::warn!("{warning}");
     }
@@ -683,7 +683,7 @@ fn serve(
             tokio::sync::watch::channel(config.audit_log.clone());
         let (audit, audit_writer) = gr_audit_log_file::Appender::start(audit_path_receiver);
         let started =
-            gr_ssh_server_bringup::start(setup, limits, keys, listen, audit, shutdown).await;
+            gr_ssh_server_bringup::start(params, limits, keys, listen, audit, shutdown).await;
         let started = match started {
             Ok(started) => started,
             Err(error) => {
@@ -695,7 +695,7 @@ fn serve(
         let targets = std::sync::Arc::new(reload::Targets {
             config_path,
             config,
-            setup: started.setup,
+            params: started.params,
             audit_path,
             reloading: tokio::sync::Mutex::default(),
         });

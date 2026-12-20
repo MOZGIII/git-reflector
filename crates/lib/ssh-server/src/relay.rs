@@ -8,8 +8,8 @@ pub struct Request<Log> {
     /// The channel's place among its connection's open channels, held until the request ends.
     pub place: tokio::sync::OwnedSemaphorePermit,
 
-    /// The setup the command runs under.
-    pub setup: std::sync::Arc<crate::Setup>,
+    /// The parameters the command runs under.
+    pub params: std::sync::Arc<crate::Params>,
 
     /// When the command came in.
     pub received_at: std::time::SystemTime,
@@ -214,7 +214,7 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
     let Request {
         client,
         place: _place,
-        setup,
+        params,
         received_at,
         peer,
         identity,
@@ -236,7 +236,7 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
         crate::refuse(&client, reason).await;
         return;
     }
-    match decide(&setup.policy, &identity, &command) {
+    match decide(&params.policy, &identity, &command) {
         Ok((plan, asked, rule)) => {
             let authorized = AuthorizedRequest {
                 received,
@@ -245,7 +245,7 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
             };
             relay(
                 client,
-                &setup,
+                &params,
                 &audit,
                 authorized,
                 plan,
@@ -359,7 +359,7 @@ async fn record<Log: gr_audit_log::Log>(audit: &Log, entry: gr_audit_log::Entry)
 /// against its limits on the way.
 async fn relay<Log: gr_audit_log::Log>(
     client: russh::Channel<russh::server::Msg>,
-    setup: &crate::Setup,
+    params: &crate::Params,
     audit: &Log,
     authorized: AuthorizedRequest,
     plan: Plan,
@@ -369,15 +369,15 @@ async fn relay<Log: gr_audit_log::Log>(
     let target = gr_ssh_client::Target {
         address: &plan.repo.address,
         host_key_trust: gr_ssh_client::host_key::Trust::choose(
-            setup.pinned_keys(&plan.repo.address),
-            setup.known_hosts.as_ref(),
+            params.pinned_keys(&plan.repo.address),
+            params.known_hosts.as_ref(),
         ),
-        agent: setup.agent.as_ref(),
-        key_exchange: setup.key_exchange,
-        timeout: setup.upstream_timeout,
+        agent: params.agent.as_ref(),
+        key_exchange: params.key_exchange,
+        timeout: params.upstream_timeout,
     };
     let connecting =
-        gr_ssh_client::connect(target, &plan.credentials.credentials, &setup.key_files);
+        gr_ssh_client::connect(target, &plan.credentials.credentials, &params.key_files);
     let connected = tokio::select! {
         connected = connecting => connected,
         () = abort.cancelled() => {
@@ -397,7 +397,7 @@ async fn relay<Log: gr_audit_log::Log>(
     };
     let command = format!("{} '{}'", plan.service.service(), plan.repo.upstream_path());
     let executing = tokio::time::timeout(
-        setup.upstream_timeout.get(),
+        params.upstream_timeout.get(),
         upstream.exec(
             &command,
             git_protocol

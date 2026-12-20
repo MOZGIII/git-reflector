@@ -30,10 +30,10 @@ const INACTIVITY_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
 const ACCEPT_RETRY_DELAY: gr_nonzero_duration::NonZeroDuration =
     gr_nonzero_duration::NonZeroDuration::from_millis(100).unwrap();
 
-/// What the server decides and relays requests under. A new setup applies to the connections
-/// accepted after it.
+/// What the server decides and relays requests under. New parameters apply to the connections
+/// accepted after them.
 #[derive(Debug)]
-pub struct Setup {
+pub struct Params {
     /// Who may reach what, and with which credentials.
     pub policy: gr_policy::Policy<std::sync::Arc<CredentialChain>>,
 
@@ -58,7 +58,7 @@ pub struct Setup {
     pub upstream_timeout: gr_nonzero_duration::NonZeroDuration,
 }
 
-impl Setup {
+impl Params {
     /// The keys pinned for the host of `address`: those for its port if there are any, or else
     /// those for the whole host.
     pub fn pinned_keys(
@@ -123,11 +123,11 @@ impl ShutdownTokens {
 /// Serves clients on `listener` until `shutdown` says to stop, then waits for every connection
 /// to end. Each request goes in `audit`.
 ///
-/// Each connection works from the setup `setup` holds when it is accepted, so a new setup
-/// applies to the connections after it.
+/// Each connection works from the parameters `params` holds when it is accepted, so new
+/// parameters apply to the connections after them.
 pub async fn serve_on<Log: gr_audit_log::Log>(
     listener: tokio::net::TcpListener,
-    setup: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
+    params: tokio::sync::watch::Receiver<std::sync::Arc<Params>>,
     host_keys: Vec1<ssh_key::PrivateKey>,
     limits: Limits,
     audit: Log,
@@ -157,13 +157,13 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
             tracing::warn!(%peer, "refusing a connection: {} are open already", limits.connections);
             continue;
         };
-        // The setup the connection works from, from login to its last request.
-        let current = std::sync::Arc::clone(&setup.borrow());
+        // The parameters the connection works from, from login to its last request.
+        let current = std::sync::Arc::clone(&params.borrow());
         let config = configs.for_key_exchange(current.key_exchange);
         let (logged_in, login) = tokio::sync::oneshot::channel();
         let connection = Connection {
-            setup: current,
-            setup_updates: setup.clone(),
+            params: current,
+            params_updates: params.clone(),
             peer,
             open_channels: std::sync::Arc::new(tokio::sync::Semaphore::new(channel::MAX_OPEN)),
             started: std::collections::HashSet::new(),
@@ -326,10 +326,10 @@ async fn serve<Log: gr_audit_log::Log>(
 /// One client connection.
 struct Connection<Log> {
     /// What the connection's login works from.
-    setup: std::sync::Arc<Setup>,
+    params: std::sync::Arc<Params>,
 
-    /// The current setup, which each command works from.
-    setup_updates: tokio::sync::watch::Receiver<std::sync::Arc<Setup>>,
+    /// The current parameters, which each command works from.
+    params_updates: tokio::sync::watch::Receiver<std::sync::Arc<Params>>,
 
     /// The client's address.
     peer: std::net::SocketAddr,
@@ -378,7 +378,7 @@ enum LoginState {
 impl<Log> Connection<Log> {
     /// The identity `key` belongs to under this connection's configuration.
     fn identify(&self, key: &ssh_key::PublicKey) -> Option<gr_policy::IdentityName> {
-        self.setup.policy.identify(key.key_data()).cloned()
+        self.params.policy.identify(key.key_data()).cloned()
     }
 }
 
@@ -473,7 +473,7 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
             identity: identity.clone(),
             key: key.clone(),
             peer: self.peer,
-            setup: self.setup_updates.clone(),
+            params: self.params_updates.clone(),
             shutdown: self.shutdown.clone(),
             relays: self.relays.clone(),
             audit: self.audit.clone(),

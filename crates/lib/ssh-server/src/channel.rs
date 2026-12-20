@@ -24,8 +24,8 @@ pub struct OpenSession<Log> {
     /// The client's address.
     pub peer: std::net::SocketAddr,
 
-    /// The setup, as of the latest reload.
-    pub setup: tokio::sync::watch::Receiver<std::sync::Arc<crate::Setup>>,
+    /// The parameters, as of the latest reload.
+    pub params: tokio::sync::watch::Receiver<std::sync::Arc<crate::Params>>,
 
     /// How the server is told to stop.
     pub shutdown: crate::ShutdownTokens,
@@ -76,8 +76,8 @@ impl<Log: gr_audit_log::Log> OpenSession<Log> {
         }
     }
 
-    /// Starts `command` under the current setup, if it still accepts the client's key as its
-    /// identity.
+    /// Starts `command` under the current parameters, if they still take the client's key for
+    /// its identity.
     fn start(self, command: &[u8], git_protocol: Option<crate::command::GitProtocol>) {
         let Self {
             channel,
@@ -85,14 +85,14 @@ impl<Log: gr_audit_log::Log> OpenSession<Log> {
             identity,
             key,
             peer,
-            setup,
+            params,
             shutdown,
             relays,
             audit,
         } = self;
-        let setup = std::sync::Arc::clone(&setup.borrow());
+        let params = std::sync::Arc::clone(&params.borrow());
         let command = String::from_utf8_lossy(command).into_owned();
-        if setup.policy.identify(&key) != Some(&identity) {
+        if params.policy.identify(&key) != Some(&identity) {
             tracing::info!(%peer, %identity, "refused: the key no longer logs in as the identity");
             tokio::spawn(async move {
                 let message = format!("the key no longer logs in as {identity}");
@@ -104,7 +104,7 @@ impl<Log: gr_audit_log::Log> OpenSession<Log> {
         let request = crate::relay::Request {
             client: channel,
             place,
-            setup,
+            params,
             received_at: std::time::SystemTime::now(),
             peer,
             identity,

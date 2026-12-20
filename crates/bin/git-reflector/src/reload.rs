@@ -22,8 +22,8 @@ pub struct Targets {
     /// The configuration in use.
     pub config: tokio::sync::watch::Sender<std::sync::Arc<gr_config::Config>>,
 
-    /// Where the server gets its setup.
-    pub setup: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Setup>>,
+    /// Where the server gets its parameters.
+    pub params: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Params>>,
 
     /// Where the audit log gets its path.
     pub audit_path: tokio::sync::watch::Sender<Option<std::path::PathBuf>>,
@@ -61,7 +61,13 @@ pub async fn run_once(targets: &Targets) {
     let _reloading = targets.reloading.lock().await;
     let config_path = targets.config_path.clone();
     let loaded = tokio::task::spawn_blocking(move || crate::setup::load(&config_path)).await;
-    let (crate::setup::Loaded { config: new, setup }, warnings) = match loaded {
+    let (
+        crate::setup::Loaded {
+            config: new,
+            params,
+        },
+        warnings,
+    ) = match loaded {
         Ok(Ok(loaded)) => loaded,
         Ok(Err(error)) => {
             tracing::error!("reloading the configuration: {error}; keeping the one in use");
@@ -95,7 +101,7 @@ pub async fn run_once(targets: &Targets) {
         }
     }
     targets.audit_path.send_replace(new.audit_log.clone());
-    targets.setup.send_replace(std::sync::Arc::new(setup));
+    targets.params.send_replace(std::sync::Arc::new(params));
     targets.config.send_replace(std::sync::Arc::new(new));
     tracing::info!("reloaded the configuration");
 }
@@ -334,14 +340,14 @@ mod tests {
     async fn watch(
         config_path: &std::path::Path,
     ) -> tokio::sync::watch::Receiver<std::sync::Arc<gr_config::Config>> {
-        let (crate::setup::Loaded { config, setup }, _) = crate::setup::load(config_path).unwrap();
+        let (crate::setup::Loaded { config, params }, _) = crate::setup::load(config_path).unwrap();
         let (audit_path, _) = tokio::sync::watch::channel(None);
-        let (setup, _) = tokio::sync::watch::channel(std::sync::Arc::new(setup));
+        let (params, _) = tokio::sync::watch::channel(std::sync::Arc::new(params));
         let (config, reloads) = tokio::sync::watch::channel(std::sync::Arc::new(config));
         let targets = std::sync::Arc::new(super::Targets {
             config_path: config_path.to_owned(),
             config,
-            setup,
+            params,
             audit_path,
             reloading: tokio::sync::Mutex::default(),
         });

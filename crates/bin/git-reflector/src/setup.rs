@@ -24,14 +24,14 @@ pub enum Warning {
     Files(#[from] gr_ssh_server_bringup::Warning),
 }
 
-/// A configuration, and the server's setup under it.
+/// A configuration, and the server's parameters under it.
 #[derive(Debug)]
 pub struct Loaded {
     /// The checked configuration.
     pub config: gr_config::Config,
 
     /// What the server works from under it, with the files it names read in.
-    pub setup: gr_ssh_server::Setup,
+    pub params: gr_ssh_server::Params,
 }
 
 /// Reads the configuration at `config_path`, and the key files and `known_hosts` file it names.
@@ -44,6 +44,6 @@ pub fn load(config_path: &std::path::Path) -> Result<(Loaded, Vec<Warning>), Loa
         .map(Warning::from)
         .chain(file_warnings.into_iter().map(Warning::from))
         .collect();
-    let setup = gr_ssh_server_bringup::setup(&config, files);
-    Ok((Loaded { config, setup }, warnings))
+    let params = gr_ssh_server_bringup::params(&config, files);
+    Ok((Loaded { config, params }, warnings))
 }

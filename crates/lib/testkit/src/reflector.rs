@@ -6,7 +6,7 @@ use mitsein::prelude::*;
 /// from it: the key files are handed over in memory.
 pub const CONFIG_DIR: &str = "/gr-testkit";
 
-/// The key files for a setup, from `(name, key)` pairs: `name` is the path the configuration
+/// The key files for parameters, from `(name, key)` pairs: `name` is the path the configuration
 /// gives, relative to [`CONFIG_DIR`].
 pub fn key_files<'a>(
     keys: impl IntoIterator<Item = (&'a str, &'a ssh_key::PrivateKey)>,
@@ -19,20 +19,20 @@ pub fn key_files<'a>(
         .collect()
 }
 
-/// The setup a configuration in TOML gives, with `key_files` as its loaded key files.
+/// The parameters a configuration in TOML gives, with `key_files` as its loaded key files.
 ///
 /// # Panics
 ///
 /// If the configuration isn't valid.
-pub fn setup(config: &str, key_files: gr_ssh_client::KeyFiles) -> gr_ssh_server::Setup {
-    setup_and_limits(config, key_files).0
+pub fn params(config: &str, key_files: gr_ssh_client::KeyFiles) -> gr_ssh_server::Params {
+    params_and_limits(config, key_files).0
 }
 
-/// As [`setup`], with the limits the configuration sets.
-fn setup_and_limits(
+/// As [`params`], with the limits the configuration sets.
+fn params_and_limits(
     config: &str,
     key_files: gr_ssh_client::KeyFiles,
-) -> (gr_ssh_server::Setup, gr_ssh_server::Limits) {
+) -> (gr_ssh_server::Params, gr_ssh_server::Limits) {
     let path = std::path::Path::new(CONFIG_DIR).join("config.toml");
     let config = gr_config_loader::load_text(&path, config)
         .unwrap_or_else(|error| panic!("the test configuration is invalid: {error}\n{config}"));
@@ -40,8 +40,8 @@ fn setup_and_limits(
         key_files,
         known_hosts: None,
     };
-    let setup = gr_ssh_server_bringup::setup(&config, files);
-    (setup, gr_ssh_server_bringup::limits(&config.limits))
+    let params = gr_ssh_server_bringup::params(&config, files);
+    (params, gr_ssh_server_bringup::limits(&config.limits))
 }
 
 /// A running reflector.
@@ -58,8 +58,8 @@ pub struct Reflector {
     /// How it is told to stop.
     pub shutdown: gr_ssh_server::ShutdownTokens,
 
-    /// Where its setup comes from, for reloads.
-    setup: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Setup>>,
+    /// Where its parameters come from, for reloads.
+    params: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Params>>,
 
     /// The server.
     task: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
@@ -76,13 +76,13 @@ impl Drop for Reflector {
 impl Reflector {
     /// Starts a reflector with the configuration `config`, in TOML, and `key_files`.
     pub async fn start(config: &str, key_files: gr_ssh_client::KeyFiles) -> Self {
-        let (setup, limits) = setup_and_limits(config, key_files);
+        let (params, limits) = params_and_limits(config, key_files);
         let host_key = crate::keys::generate();
         let public = host_key.public_key().clone();
         let audit = crate::MemoryAuditLog::default();
         let shutdown = gr_ssh_server::ShutdownTokens::default();
         let started = gr_ssh_server_bringup::start(
-            setup,
+            params,
             limits,
             Vec1::from_one(host_key),
             std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
@@ -96,15 +96,15 @@ impl Reflector {
             host_key: public,
             audit,
             shutdown,
-            setup: started.setup,
+            params: started.params,
             task: Some(started.task),
         }
     }
 
-    /// Hands the reflector a new setup.
+    /// Hands the reflector new parameters.
     pub fn reload(&self, config: &str, key_files: gr_ssh_client::KeyFiles) {
-        self.setup
-            .send_replace(std::sync::Arc::new(setup(config, key_files)));
+        self.params
+            .send_replace(std::sync::Arc::new(params(config, key_files)));
     }
 
     /// Stops the reflector at once, cutting off transfers in progress, and waits up to `wait` for

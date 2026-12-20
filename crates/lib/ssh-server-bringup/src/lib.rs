@@ -1,7 +1,7 @@
 //! Bringup for the SSH server: from a checked configuration to a server that runs.
 //!
 //! The steps are apart, so that a caller can take the first ones alone or supply its own: the
-//! files the configuration names are read with [`read_files`], [`setup`] and [`limits`] make
+//! files the configuration names are read with [`read_files`], [`params`] and [`limits`] make
 //! what the server works from, and [`start`] binds the listener and spawns the server.
 
 use mitsein::prelude::*;
@@ -156,7 +156,7 @@ fn read_key_file(
 }
 
 /// What a server works from under `config`, with `files` as the files it names.
-pub fn setup(config: &gr_config::Config, files: Files) -> gr_ssh_server::Setup {
+pub fn params(config: &gr_config::Config, files: Files) -> gr_ssh_server::Params {
     // One chain for every rule that names it, as in the configuration.
     let chains: std::collections::BTreeMap<_, _> = config
         .credentials
@@ -168,7 +168,7 @@ pub fn setup(config: &gr_config::Config, files: Files) -> gr_ssh_server::Setup {
         // A rule's chain is one of the configuration's; a chain from elsewhere stands alone.
         shared.unwrap_or_else(|| std::sync::Arc::new(server_chain(chain)))
     });
-    gr_ssh_server::Setup {
+    gr_ssh_server::Params {
         policy,
         key_exchange: config.key_exchange,
         pinned_host_keys: config.upstream_host_keys.clone(),
@@ -203,9 +203,9 @@ pub struct Started {
     /// was 0.
     pub addr: std::net::SocketAddr,
 
-    /// Where the server gets its setup. A new one applies to the connections accepted after
-    /// it.
-    pub setup: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Setup>>,
+    /// Where the server gets its parameters. New ones apply to the connections accepted after
+    /// them.
+    pub params: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Params>>,
 
     /// The server's task. It ends once the server was told to stop and every connection has
     /// ended.
@@ -223,10 +223,10 @@ pub struct StartError {
     pub error: std::io::Error,
 }
 
-/// Starts a server on `listen` that works from `setup` within `limits`, shows clients
+/// Starts a server on `listen` that works from `params` within `limits`, shows clients
 /// `host_keys`, records each request in `audit`, and runs until `shutdown` says to stop.
 pub async fn start<Log: gr_audit_log::Log>(
-    setup: gr_ssh_server::Setup,
+    params: gr_ssh_server::Params,
     limits: gr_ssh_server::Limits,
     host_keys: Vec1<ssh_key::PrivateKey>,
     listen: std::net::SocketAddr,
@@ -239,11 +239,16 @@ pub async fn start<Log: gr_audit_log::Log>(
         .map_err(failed)?;
     let addr = listener.local_addr().map_err(failed)?;
     tracing::info!("listening on {addr}");
-    let (setup, setups) = tokio::sync::watch::channel(std::sync::Arc::new(setup));
+    let (params, params_updates) = tokio::sync::watch::channel(std::sync::Arc::new(params));
     let task = tokio::spawn(gr_ssh_server::serve_on(
-        listener, setups, host_keys, limits, audit, shutdown,
+        listener,
+        params_updates,
+        host_keys,
+        limits,
+        audit,
+        shutdown,
     ));
-    Ok(Started { addr, setup, task })
+    Ok(Started { addr, params, task })
 }
 
 #[cfg(test)]
