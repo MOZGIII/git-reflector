@@ -843,15 +843,13 @@ name = "git-reflector"
 version = "0.1.0"
 dependencies = [
  "clap",
- "dirs",
- "envfury",
  "gr-client-git-config",
  "gr-config-loader",
  "gr-nonzero-duration",
  "gr-policy",
  "gr-reflector-bringup",
  "gr-repo-url",
- "gr-service-definition",
+ "gr-service-bringup",
  "gr-shutdown-signals",
  "gr-ssh-client",
  "gr-ssh-server",
@@ -1024,6 +1022,19 @@ dependencies = [
  "mitsein",
  "proptest",
  "thiserror",
+]
+
+[[package]]
+name = "gr-service-bringup"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "envfury",
+ "gr-config-loader",
+ "gr-nonzero-duration",
+ "gr-service-definition",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]

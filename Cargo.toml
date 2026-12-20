@@ -18,6 +18,7 @@ gr-nonzero-duration = { path = "crates/lib/nonzero-duration" }
 gr-policy = { path = "crates/lib/policy" }
 gr-reflector-bringup = { path = "crates/lib/reflector-bringup" }
 gr-repo-url = { path = "crates/lib/repo-url" }
+gr-service-bringup = { path = "crates/lib/service-bringup" }
 gr-service-definition = { path = "crates/lib/service-definition" }
 gr-shutdown-signals = { path = "crates/lib/shutdown-signals" }
 gr-ssh-algorithms = { path = "crates/lib/ssh-algorithms" }

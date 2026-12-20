@@ -1,0 +1,18 @@
+[package]
+name = "gr-service-bringup"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-config-loader = { workspace = true }
+gr-nonzero-duration = { workspace = true }
+gr-service-definition = { workspace = true }
+
+dirs = { workspace = true }
+envfury = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

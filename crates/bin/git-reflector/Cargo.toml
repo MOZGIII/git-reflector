@@ -11,15 +11,13 @@ gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
 gr-reflector-bringup = { workspace = true }
 gr-repo-url = { workspace = true }
-gr-service-definition = { workspace = true }
+gr-service-bringup = { workspace = true }
 gr-shutdown-signals = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-server = { workspace = true }
 gr-ssh-server-bringup = { workspace = true }
 
 clap = { workspace = true, features = ["derive", "env"] }
-dirs = { workspace = true }
-envfury = { workspace = true }
 ssh-key = { workspace = true, features = ["sha2"] }
 strum = { workspace = true }
 thiserror = { workspace = true }

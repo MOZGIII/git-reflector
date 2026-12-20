@@ -204,7 +204,7 @@ enum CliError {
 
     /// `service` failed.
     #[error(transparent)]
-    Service(#[from] ServiceCommandError),
+    Service(#[from] gr_service_bringup::Error),
 
     /// `identities add` failed.
     #[error(transparent)]
@@ -336,101 +336,6 @@ enum AgentKeysCommandError {
     /// The agent's keys couldn't be listed.
     #[error(transparent)]
     Agent(#[from] gr_ssh_client::agent::KeysError),
-}
-
-/// Why `service` failed.
-#[derive(Debug, thiserror::Error)]
-enum ServiceCommandError {
-    /// The platform has no service manager the reflector supports.
-    #[error("running as a service isn't supported on this platform")]
-    Unsupported,
-
-    /// The home or configuration directory the service goes in is unknown.
-    #[error("no home directory to put the service in")]
-    NoServiceDir,
-
-    /// What the service is to run couldn't be worked out.
-    #[error(transparent)]
-    Definition(#[from] ServiceDefinitionError),
-
-    /// The service file couldn't be written or removed.
-    #[error(transparent)]
-    File(#[from] ServiceFileError),
-
-    /// A service manager command couldn't run or failed.
-    #[error(transparent)]
-    Command(#[from] RunCommandError),
-
-    /// The current user's ID couldn't be found.
-    #[error(transparent)]
-    UserId(#[from] UserIdError),
-}
-
-/// Why what the service is to run couldn't be worked out.
-#[derive(Debug, thiserror::Error)]
-enum ServiceDefinitionError {
-    /// The configuration couldn't be loaded.
-    #[error(transparent)]
-    Config(#[from] gr_config_loader::LoadError),
-
-    /// The running binary's path couldn't be found.
-    #[error("finding the git-reflector binary: {0}")]
-    CurrentExe(std::io::Error),
-
-    /// The configuration file has no absolute path.
-    #[error(transparent)]
-    File(#[from] ServiceFileError),
-
-    /// A path the service names has a control character, which no service file can hold.
-    #[error("{0:?} has a control character, which a service file can't hold")]
-    ControlCharacter(std::path::PathBuf),
-}
-
-/// A file the service involves couldn't be found, written or removed.
-#[derive(Debug, thiserror::Error)]
-#[error("{}: {error}", path.display())]
-struct ServiceFileError {
-    /// The file.
-    path: std::path::PathBuf,
-
-    /// What failed.
-    error: std::io::Error,
-}
-
-/// An external command couldn't run or failed.
-#[derive(Debug, thiserror::Error)]
-enum RunCommandError {
-    /// The command couldn't be started.
-    #[error("`{command}` didn't run: {error}")]
-    NotRun {
-        /// The command.
-        command: String,
-
-        /// What failed.
-        error: std::io::Error,
-    },
-
-    /// The command ran and failed.
-    #[error("`{command}` failed: {status}")]
-    Failed {
-        /// The command.
-        command: String,
-
-        /// How it ended.
-        status: std::process::ExitStatus,
-    },
-}
-
-/// Why the current user's ID couldn't be found.
-#[derive(Debug, thiserror::Error)]
-enum UserIdError {
-    /// `id -u` couldn't run or failed.
-    #[error(transparent)]
-    Command(#[from] RunCommandError),
-
-    /// `id -u` printed something other than a number.
-    #[error("`id -u` printed {0:?}, not a user ID")]
-    Output(String),
 }
 
 /// Why `identities add` failed.
@@ -834,193 +739,18 @@ fn print_client_git_config(
 fn service(
     config_path: &std::path::Path,
     command: ServiceCommand,
-) -> Result<std::process::ExitCode, ServiceCommandError> {
-    let manager =
-        gr_service_definition::ServiceManager::current().ok_or(ServiceCommandError::Unsupported)?;
-    let home = dirs::home_dir().ok_or(ServiceCommandError::NoServiceDir)?;
-    match manager {
-        gr_service_definition::ServiceManager::Systemd => {
-            let dir = dirs::config_dir()
-                .ok_or(ServiceCommandError::NoServiceDir)?
-                .join("systemd/user");
-            let unit = dir.join(format!("{}.service", gr_service_definition::NAME));
-            let unit_name = format!("{}.service", gr_service_definition::NAME);
-            match command {
-                ServiceCommand::Install => {
-                    let service = service_for(config_path, true)?;
-                    write_service_file(&dir, &unit, &service.systemd_unit())?;
-                    run_command("systemctl", &["--user", "daemon-reload"])?;
-                    run_command("systemctl", &["--user", "enable", &unit_name])?;
-                    run_command("systemctl", &["--user", "restart", &unit_name])?;
-                    println!("installed {}", unit.display());
-                    println!("logs: journalctl --user -u {unit_name}");
-                    println!(
-                        "user services stop when you log out, unless lingering is on: loginctl enable-linger"
-                    );
-                }
-                ServiceCommand::Uninstall => {
-                    // A unit that isn't running or enabled is fine to remove all the same.
-                    let _ = run_command("systemctl", &["--user", "disable", "--now", &unit_name]);
-                    remove_service_file(&unit)?;
-                    run_command("systemctl", &["--user", "daemon-reload"])?;
-                    println!("removed {}", unit.display());
-                }
-                ServiceCommand::Status => {
-                    // `status` exits non-zero for a stopped unit, which is still an answer.
-                    let _ = run_command("systemctl", &["--user", "status", &unit_name]);
-                }
-            }
-        }
-        gr_service_definition::ServiceManager::Launchd => {
-            let dir = home.join("Library/LaunchAgents");
-            let plist = dir.join(format!("{}.plist", gr_service_definition::NAME));
-            let domain = format!("gui/{}", user_id()?);
-            let target = format!("{domain}/{}", gr_service_definition::NAME);
-            match command {
-                ServiceCommand::Install => {
-                    let service = service_for(config_path, false)?;
-                    let log =
-                        home.join(format!("Library/Logs/{}.log", gr_service_definition::NAME));
-                    // An agent loaded already has to go before the new one can come in.
-                    let _ = run_command("launchctl", &["bootout", &target]);
-                    write_service_file(&dir, &plist, &service.launchd_plist(&log))?;
-                    run_command(
-                        "launchctl",
-                        &["bootstrap", &domain, &plist.display().to_string()],
-                    )?;
-                    println!("installed {}", plist.display());
-                    println!("logs: {}", log.display());
-                }
-                ServiceCommand::Uninstall => {
-                    let _ = run_command("launchctl", &["bootout", &target]);
-                    remove_service_file(&plist)?;
-                    println!("removed {}", plist.display());
-                }
-                ServiceCommand::Status => {
-                    let _ = run_command("launchctl", &["print", &target]);
-                }
-            }
-        }
-    }
-    Ok(std::process::ExitCode::SUCCESS)
-}
-
-/// What the service runs: this binary with `config_path`, both as absolute paths. With
-/// `pass_agent`, the current SSH agent socket goes along, unless the configuration names an
-/// agent of its own.
-fn service_for(
-    config_path: &std::path::Path,
-    pass_agent: bool,
-) -> Result<gr_service_definition::Definition, ServiceDefinitionError> {
-    let config = gr_config_loader::load(config_path)?;
-    let exe = std::env::current_exe()
-        .and_then(std::fs::canonicalize)
-        .map_err(ServiceDefinitionError::CurrentExe)?;
-    let config_path = std::fs::canonicalize(config_path).map_err(|error| ServiceFileError {
-        path: config_path.to_owned(),
-        error,
-    })?;
-    let agent_socket = if pass_agent && config.agent.is_none() {
-        let socket = envfury::maybe::<std::path::PathBuf>("SSH_AUTH_SOCK")
-            .ok()
-            .flatten();
-        match &socket {
-            Some(socket) if socket.starts_with("/tmp/") => tracing::warn!(
-                "the service gets SSH_AUTH_SOCK={}, which looks like it belongs to this login \
-                 and goes away with it; set `agent` in the configuration to a socket that stays",
-                socket.display()
-            ),
-            Some(_) => {}
-            None => tracing::warn!(
-                "SSH_AUTH_SOCK is not set and the configuration names no `agent`: the service \
-                 can't use agent credentials"
-            ),
-        }
-        socket
-    } else {
-        None
+) -> Result<std::process::ExitCode, gr_service_bringup::Error> {
+    let action = match command {
+        ServiceCommand::Install => gr_service_bringup::Action::Install,
+        ServiceCommand::Uninstall => gr_service_bringup::Action::Uninstall,
+        ServiceCommand::Status => gr_service_bringup::Action::Status,
     };
-    for path in [&exe, &config_path]
-        .into_iter()
-        .chain(agent_socket.as_ref())
-    {
-        if path.to_string_lossy().chars().any(char::is_control) {
-            return Err(ServiceDefinitionError::ControlCharacter(path.clone()));
-        }
-    }
-    Ok(gr_service_definition::Definition {
-        exe,
-        config: config_path,
-        agent_socket,
-        // The reflector's own grace period, and some time to spare.
-        stop_timeout: SHUTDOWN_GRACE + std::time::Duration::from_secs(15),
-    })
-}
-
-/// Writes `text` to the service file at `path`, in `dir`.
-fn write_service_file(
-    dir: &std::path::Path,
-    path: &std::path::Path,
-    text: &str,
-) -> Result<(), ServiceFileError> {
-    std::fs::create_dir_all(dir).map_err(|error| ServiceFileError {
-        path: dir.to_owned(),
-        error,
+    // The reflector's own grace period, and some time to spare.
+    let stop_timeout = SHUTDOWN_GRACE + std::time::Duration::from_secs(15);
+    gr_service_bringup::run(config_path, action, stop_timeout, &mut |line| {
+        println!("{line}");
     })?;
-    std::fs::write(path, text).map_err(|error| ServiceFileError {
-        path: path.to_owned(),
-        error,
-    })
-}
-
-/// Removes the service file at `path`, if there is one.
-fn remove_service_file(path: &std::path::Path) -> Result<(), ServiceFileError> {
-    match std::fs::remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(ServiceFileError {
-            path: path.to_owned(),
-            error,
-        }),
-        _ => Ok(()),
-    }
-}
-
-/// Runs `program` with `args`, showing the command, and fails if it does.
-fn run_command(program: &str, args: &[&str]) -> Result<(), RunCommandError> {
-    let command = format!("{program} {}", args.join(" "));
-    println!("$ {command}");
-    let status = std::process::Command::new(program)
-        .args(args)
-        .status()
-        .map_err(|error| RunCommandError::NotRun {
-            command: command.clone(),
-            error,
-        })?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(RunCommandError::Failed { command, status })
-    }
-}
-
-/// The current user's numeric ID, as `id -u` gives it.
-fn user_id() -> Result<u32, UserIdError> {
-    let command = "id -u".to_owned();
-    let output = std::process::Command::new("id")
-        .arg("-u")
-        .output()
-        .map_err(|error| RunCommandError::NotRun {
-            command: command.clone(),
-            error,
-        })?;
-    if !output.status.success() {
-        return Err(RunCommandError::Failed {
-            command,
-            status: output.status,
-        }
-        .into());
-    }
-    let id = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    id.parse().map_err(|_| UserIdError::Output(id))
+    Ok(std::process::ExitCode::SUCCESS)
 }
 
 /// The `identities add` command: reads a public key, and adds it to an identity in the
