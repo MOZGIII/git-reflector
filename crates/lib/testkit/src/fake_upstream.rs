@@ -147,7 +147,7 @@ impl FakeUpstream {
         let addr = listener.local_addr().expect("the fake upstream's address");
         let commands = std::sync::Arc::default();
         let received = std::sync::Arc::default();
-        let script: Script = std::sync::Arc::new(move |exec| Box::pin(script(exec)));
+        let script: Script = std::sync::Arc::new(move |running| Box::pin(script(running)));
         let task = tokio::spawn({
             let commands = std::sync::Arc::clone(&commands);
             let received = std::sync::Arc::clone(&received);
@@ -286,12 +286,12 @@ impl russh::server::Handler for Session {
             ExecReply::Never => std::future::pending().await,
             ExecReply::Run => {
                 session.channel_success(channel)?;
-                let exec = RunningCommand {
+                let running = RunningCommand {
                     command,
                     channel: open,
                     received: std::sync::Arc::clone(&self.received),
                 };
-                tokio::spawn((self.script)(exec));
+                tokio::spawn((self.script)(running));
                 Ok(())
             }
         }

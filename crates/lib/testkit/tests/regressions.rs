@@ -2,19 +2,21 @@
 //! client that sends what stock `ssh` won't.
 
 /// An upstream `git-receive-pack`: it advertises, reads the push to EOF, and exits 0.
-async fn receive_pack(mut exec: gr_testkit::fake_upstream::RunningCommand) {
-    exec.send(gr_testkit::pkt::receive_pack_advertisement())
+async fn receive_pack(mut running: gr_testkit::fake_upstream::RunningCommand) {
+    running
+        .send(gr_testkit::pkt::receive_pack_advertisement())
         .await;
-    exec.read_to_eof().await;
-    exec.exit(0).await;
+    running.read_to_eof().await;
+    running.exit(0).await;
 }
 
 /// An upstream `git-upload-pack` that advertises its refs and then ignores everything,
 /// EOF included.
-async fn stubborn_upload_pack(exec: gr_testkit::fake_upstream::RunningCommand) {
-    exec.send(gr_testkit::pkt::upload_pack_advertisement())
+async fn stubborn_upload_pack(running: gr_testkit::fake_upstream::RunningCommand) {
+    running
+        .send(gr_testkit::pkt::upload_pack_advertisement())
         .await;
-    exec.hang().await;
+    running.hang().await;
 }
 
 /// A scenario whose upstream runs `receive_pack` for every command.
@@ -152,10 +154,11 @@ async fn an_upstream_that_closes_without_an_exit_status_is_a_failure() {
         gr_testkit::fake_upstream::LoginReply::Accept,
         gr_testkit::fake_upstream::ExecReply::Run,
         "",
-        |exec: gr_testkit::fake_upstream::RunningCommand| async move {
-            exec.send(gr_testkit::pkt::upload_pack_advertisement())
+        |running: gr_testkit::fake_upstream::RunningCommand| async move {
+            running
+                .send(gr_testkit::pkt::upload_pack_advertisement())
                 .await;
-            exec.close_without_status().await;
+            running.close_without_status().await;
         },
     )
     .await;
@@ -432,12 +435,12 @@ async fn an_upstream_that_never_starts_the_command_times_out() {
 async fn through_agent(
     upstream: &gr_testkit::FakeUpstream,
     agent: &gr_testkit::FakeAgent,
-    alice: &ssh_key::PrivateKey,
+    alice_key: &ssh_key::PrivateKey,
 ) -> gr_testkit::Reflector {
     let config = format!(
         "agent = \"{}\"\n{}",
         agent.socket.display(),
-        gr_testkit::Scenario::config(upstream, alice, "").replace(
+        gr_testkit::Scenario::config(upstream, alice_key, "").replace(
             "up = [{ key_file = \"upstream_key\" }]",
             "up = [{ agent = \"*\" }]"
         )
@@ -457,9 +460,9 @@ async fn an_agent_key_that_wont_sign_leaves_the_others_to_try() {
     )
     .await;
     let agent = gr_testkit::FakeAgent::start(&refusing, std::slice::from_ref(&good)).await;
-    let alice = gr_testkit::keys::generate();
-    let reflector = through_agent(&upstream, &agent, &alice).await;
-    let output = gr_testkit::Client::connect(reflector.addr, &alice)
+    let alice_key = gr_testkit::keys::generate();
+    let reflector = through_agent(&upstream, &agent, &alice_key).await;
+    let output = gr_testkit::Client::connect(reflector.addr, &alice_key)
         .await
         .run(
             "git-receive-pack '/up/repo'",
@@ -485,9 +488,9 @@ async fn an_agent_that_signs_with_no_key_is_reported() {
     )
     .await;
     let agent = gr_testkit::FakeAgent::start(&refusing, &[]).await;
-    let alice = gr_testkit::keys::generate();
-    let reflector = through_agent(&upstream, &agent, &alice).await;
-    let output = gr_testkit::Client::connect(reflector.addr, &alice)
+    let alice_key = gr_testkit::keys::generate();
+    let reflector = through_agent(&upstream, &agent, &alice_key).await;
+    let output = gr_testkit::Client::connect(reflector.addr, &alice_key)
         .await
         .run("git-upload-pack '/up/repo'", b"")
         .await;
@@ -505,11 +508,11 @@ async fn a_hard_stop_ends_a_transfer_whose_client_stopped_reading() {
         gr_testkit::fake_upstream::LoginReply::Accept,
         gr_testkit::fake_upstream::ExecReply::Run,
         "",
-        |exec: gr_testkit::fake_upstream::RunningCommand| async move {
+        |running: gr_testkit::fake_upstream::RunningCommand| async move {
             // Far more than any window holds: the reflector blocks writing it to the client.
             let chunk = vec![b'x'; 32 * 1024];
             loop {
-                exec.send(&chunk).await;
+                running.send(&chunk).await;
             }
         },
     )

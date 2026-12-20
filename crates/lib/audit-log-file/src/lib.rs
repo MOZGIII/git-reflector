@@ -163,7 +163,8 @@ mod tests {
 
     /// An empty directory of its own for a test.
     fn temp_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("gr-audit-log-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("gr-audit-log-file-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

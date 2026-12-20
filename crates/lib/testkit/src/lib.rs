@@ -57,14 +57,14 @@ impl Scenario {
     {
         let upstream_key = keys::generate();
         let upstream = FakeUpstream::start(login, reply, script).await;
-        let alice = keys::generate();
-        let config = Self::config(&upstream, &alice, rules);
+        let alice_key = keys::generate();
+        let config = Self::config(&upstream, &alice_key, rules);
         let key_files = reflector::key_files([("upstream_key", &upstream_key)]);
         let reflector = Reflector::start(&config, key_files).await;
         Self {
             upstream,
             reflector,
-            alice_key: alice,
+            alice_key,
             upstream_key,
         }
     }
@@ -72,7 +72,7 @@ impl Scenario {
     /// The standard configuration: alice may fetch from and push to every repository under
     /// `/srv/` on `upstream`, as `/up/...`, with `rules` added at the end. The upstream's host
     /// key is pinned, and the reflector logs in to it with the key file `upstream_key`.
-    pub fn config(upstream: &FakeUpstream, alice: &ssh_key::PrivateKey, rules: &str) -> String {
+    pub fn config(upstream: &FakeUpstream, alice_key: &ssh_key::PrivateKey, rules: &str) -> String {
         let port = upstream.addr.port();
         indoc::formatdoc!(
             r#"
@@ -93,7 +93,7 @@ impl Scenario {
             allow = "rw"
             upstream_credential = "up"
             "#,
-            alice = keys::line(alice.public_key()),
+            alice = keys::line(alice_key.public_key()),
             host_key = keys::line(&upstream.host_key),
         )
     }
