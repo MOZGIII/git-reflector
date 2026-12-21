@@ -85,28 +85,19 @@ impl gr_control_settings::Layers for LateLayers {
         })
     }
 
-    fn add_key_to_file<'a>(
-        &'a self,
-        identity: gr_policy::IdentityName,
-        key: ssh_key::PublicKey,
-    ) -> gr_control_settings::ApplyFuture<'a> {
+    fn edit_file(
+        &self,
+        edit: gr_control_settings::FileEdit,
+    ) -> gr_control_settings::ApplyFuture<'_> {
         Box::pin(async move {
             let reload = self.reload()?;
             let _reloading = reload.reloading.lock().await;
             let config_path = reload.config_path.clone();
-            let added = tokio::task::spawn_blocking(move || {
-                gr_config_loader::edit::add_identity_key_to_file(&config_path, &identity, &key)
-            })
-            .await;
-            match added {
-                Ok(Ok(_)) => {}
-                Ok(Err(error @ gr_config_loader::edit::AddToFileError::Io { .. })) => {
-                    return Err(gr_control_http::ApplyError::Failed(error.to_string()));
-                }
-                Ok(Err(error)) => {
-                    return Err(gr_control_http::ApplyError::Invalid(error.to_string()));
-                }
-                Err(error) => return Err(gr_control_http::ApplyError::Failed(error.to_string())),
+            let edited = tokio::task::spawn_blocking(move || edit_file(&config_path, edit))
+                .await
+                .map_err(|error| gr_control_http::ApplyError::Failed(error.to_string()))??;
+            if !edited {
+                return Ok(Err(gr_control_settings::NotInLayer));
             }
             // The file's watcher would pick the change up too; this has it in use, and in
             // the state, by the time the request is answered. The file is written by now, and
@@ -118,37 +109,45 @@ impl gr_control_settings::Layers for LateLayers {
             shown(revision).map(Ok)
         })
     }
+}
 
-    fn remove_identity_from_file<'a>(
-        &'a self,
-        identity: gr_policy::IdentityName,
-    ) -> gr_control_settings::ApplyFuture<'a> {
-        Box::pin(async move {
-            let reload = self.reload()?;
-            let _reloading = reload.reloading.lock().await;
-            let config_path = reload.config_path.clone();
-            let removed = tokio::task::spawn_blocking(move || {
-                gr_config_loader::edit::remove_identity_from_file(&config_path, &identity)
-            })
-            .await;
-            match removed {
-                Ok(Ok(true)) => {}
-                Ok(Ok(false)) => return Ok(Err(gr_control_settings::NotInLayer)),
-                Ok(Err(error @ gr_config_loader::edit::RemoveFromFileError::Io { .. })) => {
-                    return Err(gr_control_http::ApplyError::Failed(error.to_string()));
+/// Makes `edit` to the configuration file at `config_path`, and says whether there was
+/// anything to change.
+fn edit_file(
+    config_path: &std::path::Path,
+    edit: gr_control_settings::FileEdit,
+) -> Result<bool, gr_control_http::ApplyError> {
+    let edited = |result: Result<bool, gr_config_loader::edit::EditFileError>| match result {
+        Ok(edited) => Ok(edited),
+        Err(error @ gr_config_loader::edit::EditFileError::Io { .. }) => {
+            Err(gr_control_http::ApplyError::Failed(error.to_string()))
+        }
+        Err(error) => Err(gr_control_http::ApplyError::Invalid(error.to_string())),
+    };
+    match edit {
+        gr_control_settings::FileEdit::AddKey { identity, key } => {
+            match gr_config_loader::edit::add_identity_key_to_file(config_path, &identity, &key) {
+                Ok(_) => Ok(true),
+                Err(error @ gr_config_loader::edit::AddToFileError::Io { .. }) => {
+                    Err(gr_control_http::ApplyError::Failed(error.to_string()))
                 }
-                Ok(Err(error)) => {
-                    return Err(gr_control_http::ApplyError::Invalid(error.to_string()));
-                }
-                Err(error) => return Err(gr_control_http::ApplyError::Failed(error.to_string())),
+                Err(error) => Err(gr_control_http::ApplyError::Invalid(error.to_string())),
             }
-            // As with a key added to the file: the file is written, and goes in use over a
-            // runtime layer that no longer fits it.
-            let revision = reload
-                .apply_file()
-                .await
-                .map_err(|error| gr_control_http::ApplyError::Failed(error.to_string()))?;
-            shown(revision).map(Ok)
-        })
+        }
+        gr_control_settings::FileEdit::RemoveIdentity(identity) => edited(
+            gr_config_loader::edit::edit_file(config_path, |format, text| {
+                gr_config_loader::edit::remove_identity(format, text, &identity)
+            }),
+        ),
+        gr_control_settings::FileEdit::AddRepository(rule) => edited(
+            gr_config_loader::edit::edit_file(config_path, |format, text| {
+                gr_config_loader::edit::add_repository(format, text, &rule).map(Some)
+            }),
+        ),
+        gr_control_settings::FileEdit::RemoveRepository(index) => edited(
+            gr_config_loader::edit::edit_file(config_path, |format, text| {
+                gr_config_loader::edit::remove_repository(format, text, index)
+            }),
+        ),
     }
 }

@@ -62,6 +62,14 @@ pub trait Settings: std::fmt::Debug + Send + Sync {
         rule: gr_control_state::RepositoryRule,
     ) -> SettingsFuture<'a, ChangeLayerError>;
 
+    /// Takes the rule at `index` among `layer`'s own rules, counted from 0 in the order they
+    /// are tried, out of `layer`.
+    fn remove_repository<'a>(
+        &'a self,
+        layer: &'a str,
+        index: usize,
+    ) -> SettingsFuture<'a, RemoveRepositoryError>;
+
     /// Adds `rewrite` to `layer`, ahead of the rewrites the layer has.
     fn add_rewrite<'a>(
         &'a self,
@@ -153,6 +161,24 @@ pub enum RemoveIdentityError {
     Change(#[from] ChangeLayerError),
 }
 
+/// Why an access rule wasn't taken out of a layer.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RemoveRepositoryError {
+    /// The layer has no rule at that place.
+    #[error("the {layer} layer has no access rule at {index}")]
+    NotInLayer {
+        /// The layer.
+        layer: String,
+
+        /// The place asked for.
+        index: usize,
+    },
+
+    /// The layer wasn't changed for a reason any change can have.
+    #[error(transparent)]
+    Change(#[from] ChangeLayerError),
+}
+
 /// Why a request wasn't done, as an answer says it.
 trait Refusal: std::fmt::Display {
     /// The answer's status, and its error code.
@@ -191,6 +217,18 @@ impl Refusal for ChangeLayerError {
 }
 
 impl Refusal for RemoveIdentityError {
+    fn status_and_code(&self) -> (axum::http::StatusCode, gr_control_http_types::ErrorCode) {
+        match self {
+            Self::NotInLayer { .. } => (
+                axum::http::StatusCode::NOT_FOUND,
+                gr_control_http_types::ErrorCode::NotInLayer,
+            ),
+            Self::Change(error) => error.status_and_code(),
+        }
+    }
+}
+
+impl Refusal for RemoveRepositoryError {
     fn status_and_code(&self) -> (axum::http::StatusCode, gr_control_http_types::ErrorCode) {
         match self {
             Self::NotInLayer { .. } => (
@@ -287,6 +325,36 @@ async fn add_repository(
         }
         Err(rejection) => invalid_body(&rejection),
     }
+}
+
+/// What the path of one of a layer's access rules names.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+struct LayerRepositoryPath {
+    /// The layer's name, as the state's settings have it.
+    layer: String,
+
+    /// The rule's place among the layer's own rules, counted from 0 in the order the state
+    /// shows them.
+    index: String,
+}
+
+/// `DELETE` [`gr_control_http_types::LAYER_REPOSITORY_PATH`]: takes a rule out of a layer.
+async fn remove_repository(
+    axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Path(path): axum::extract::Path<LayerRepositoryPath>,
+) -> axum::response::Response {
+    // A place that is no number is the place of no rule.
+    let Ok(index) = path.index.parse::<usize>() else {
+        return error(
+            axum::http::StatusCode::NOT_FOUND,
+            gr_control_http_types::ErrorCode::NotInLayer,
+            format!(
+                "the {} layer has no access rule at {}",
+                path.layer, path.index
+            ),
+        );
+    };
+    settings_answer(api.settings.remove_repository(&path.layer, index)).await
 }
 
 /// `POST` [`gr_control_http_types::LAYER_REWRITES_PATH`]: adds a rewrite to a layer.
@@ -719,9 +787,25 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                         .summary("Adds an access rule to a layer")
                         .description(
                             "Adds an access rule to a layer, ahead of the rules the layer has. \
-                             A layer's rules come before those of the layers below it.",
+                             A layer's rules come before those of the layers below it. In a \
+                             layer that is a file, this writes the file.",
                         )
                         .input::<axum::Json<gr_control_http_types::AddRepositoryRule>>(),
+                )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::LAYER_REPOSITORY_PATH,
+            aide::axum::routing::delete_with(remove_repository, |operation| {
+                settings_responses(
+                    operation
+                        .id("removeRepositoryRule")
+                        .summary("Takes an access rule out of a layer")
+                        .description(
+                            "Takes one access rule out of a layer, by its place among the \
+                             layer's own rules, counted from 0 in the order the state shows \
+                             them. In a layer that is a file, this writes the file.",
+                        ),
                 )
             }),
         )

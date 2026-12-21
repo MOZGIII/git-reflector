@@ -208,9 +208,14 @@ enum ControlCommand {
         identity: String,
     },
 
-    /// Adds an access rule to the runtime layer, ahead of its other rules and of the
-    /// configuration file's.
+    /// Adds an access rule to a layer of the settings, ahead of the layer's other rules:
+    /// `runtime`, whose rules come before the configuration file's, or `config`, which writes
+    /// the configuration file.
     AddRule {
+        /// The layer.
+        #[arg(long, default_value = gr_control_http_types::RUNTIME_LAYER)]
+        layer: String,
+
         /// An identity the rule is for; repeat for more.
         #[arg(long = "identity", required = true)]
         identities: Vec<String>,
@@ -238,6 +243,16 @@ enum ControlCommand {
         /// Has someone asked before a request the rule allows goes ahead.
         #[arg(long)]
         confirm: bool,
+    },
+
+    /// Takes an access rule out of a layer of the settings, by its place among the layer's own
+    /// rules, counted from 0 in the order `control state` shows them.
+    RemoveRule {
+        /// The layer: `runtime`, or `config`, which writes the configuration file.
+        layer: String,
+
+        /// The rule's place.
+        index: usize,
     },
 
     /// Adds a rewrite to the runtime layer, ahead of its other rewrites and of the
@@ -770,7 +785,11 @@ fn control(
             ControlCommand::RemoveIdentity { layer, identity } => {
                 applied(client.remove_identity(&layer, &identity).await?)?;
             }
+            ControlCommand::RemoveRule { layer, index } => {
+                applied(client.remove_repository_rule(&layer, index).await?)?;
+            }
             ControlCommand::AddRule {
+                layer,
                 identities,
                 url,
                 allow,
@@ -791,11 +810,7 @@ fn control(
                     allow_delete: allow_delete.then_some(true),
                     confirm: confirm.then_some(true),
                 };
-                applied(
-                    client
-                        .add_repository_rule(gr_control_http_types::RUNTIME_LAYER, &rule)
-                        .await?,
-                )?;
+                applied(client.add_repository_rule(&layer, &rule).await?)?;
             }
             ControlCommand::AddRewrite { path, url } => {
                 let layer = gr_control_http_types::RUNTIME_LAYER;

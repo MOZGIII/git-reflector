@@ -307,6 +307,20 @@ impl Client {
             .await
     }
 
+    /// Takes the rule at `index` among the layer's own rules, counted from 0 in the order the
+    /// state shows them, out of the layer `layer` of the settings.
+    pub async fn remove_repository_rule(
+        &self,
+        layer: &str,
+        index: usize,
+    ) -> Result<gr_control_state::Revision, Error> {
+        let path = gr_control_http_types::LAYER_REPOSITORY_PATH
+            .replace("{layer}", &segment(layer))
+            .replace("{index}", &index.to_string());
+        self.change_settings(hyper::Method::DELETE, &path, None)
+            .await
+    }
+
     /// Adds a rewrite from the request path `path` to the upstream URL `url` to the layer
     /// `layer` of the settings, ahead of the layer's other rewrites.
     pub async fn add_rewrite(

@@ -197,6 +197,22 @@ impl super::Settings for FakeSettings {
         )))
     }
 
+    fn remove_repository<'a>(
+        &'a self,
+        layer: &'a str,
+        index: usize,
+    ) -> super::SettingsFuture<'a, super::RemoveRepositoryError> {
+        Box::pin(std::future::ready(if index == 99 {
+            Err(super::RemoveRepositoryError::NotInLayer {
+                layer: layer.to_owned(),
+                index,
+            })
+        } else {
+            self.change(layer, format!("remove rule {index}"))
+                .map_err(Into::into)
+        }))
+    }
+
     fn add_rewrite<'a>(
         &'a self,
         layer: &'a str,
@@ -391,6 +407,7 @@ async fn the_description_names_every_path_and_the_messages() {
             "/layers/{layer}/identities/{identity}",
             "/layers/{layer}/identities/{identity}/keys",
             "/layers/{layer}/repositories",
+            "/layers/{layer}/repositories/{index}",
             "/layers/{layer}/rewrites",
             "/layers/{layer}/upstream-credentials/{name}",
             "/metrics",
@@ -684,6 +701,12 @@ async fn changes_to_the_settings_are_asked_for_and_answered_with_their_revision(
             Some("[{\"agent\":\"*\"},{\"key_file\":\"k\",\"passphrase_env\":\"P\"}]"),
             "set credentials deploy 2",
         ),
+        (
+            "DELETE",
+            "/layers/runtime/repositories/0",
+            None,
+            "remove rule 0",
+        ),
         ("DELETE", "/layers/runtime", None, "clear"),
         ("POST", "/reset", None, "reset"),
     ];
@@ -717,6 +740,20 @@ async fn a_change_that_is_not_made_says_why() {
             None,
             "409 Conflict",
             gr_control_http_types::ErrorCode::NotSupportedInLayer,
+        ),
+        (
+            "DELETE",
+            "/layers/runtime/repositories/99",
+            None,
+            "404 Not Found",
+            gr_control_http_types::ErrorCode::NotInLayer,
+        ),
+        (
+            "DELETE",
+            "/layers/runtime/repositories/first",
+            None,
+            "404 Not Found",
+            gr_control_http_types::ErrorCode::NotInLayer,
         ),
         (
             "DELETE",

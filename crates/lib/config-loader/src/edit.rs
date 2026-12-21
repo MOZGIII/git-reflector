@@ -177,9 +177,165 @@ fn remove_jsonc(text: &str, identity: &str) -> Result<Option<String>, ApplyError
     Ok(Some(root.to_string()))
 }
 
-/// Why an identity wasn't taken out of the configuration file.
+/// Adds the access rule `rule` to `repositories` in `text`, ahead of the rules that are
+/// there, creating the list if missing. Comments and layout elsewhere stay as they are.
+pub fn add_repository(
+    format: crate::Format,
+    text: &str,
+    rule: &gr_config::file::Repository,
+) -> Result<String, Error> {
+    match format {
+        crate::Format::Toml => Ok(add_repository_toml(text, rule)?),
+        crate::Format::Jsonc => Ok(add_repository_jsonc(text, rule)?),
+        crate::Format::Yaml => Err(Error::Yaml),
+    }
+}
+
+/// What an access rule allows, as a configuration file spells it.
+fn allow_text(rule: &gr_config::file::Repository) -> &'static str {
+    match rule.allow {
+        gr_config::file::Permission::Ro => "ro",
+        gr_config::file::Permission::Rw => "rw",
+    }
+}
+
+/// [`add_repository`] for TOML.
+fn add_repository_toml(
+    text: &str,
+    rule: &gr_config::file::Repository,
+) -> Result<String, ApplyError> {
+    let mut document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|error| ApplyError::Toml(Box::new(error)))?;
+    let mut table = toml_edit::Table::new();
+    let strings = |items: &[String]| toml_edit::Array::from_iter(items.iter().map(String::as_str));
+    table["identities"] = toml_edit::value(strings(&rule.identities));
+    table["url"] = toml_edit::value(rule.url.as_str());
+    table["allow"] = toml_edit::value(allow_text(rule));
+    table["upstream_credential"] = toml_edit::value(rule.upstream_credential.as_str());
+    if let Some(push_refs) = &rule.push_refs {
+        table["push_refs"] = toml_edit::value(strings(push_refs));
+    }
+    if let Some(allow_delete) = rule.allow_delete {
+        table["allow_delete"] = toml_edit::value(allow_delete);
+    }
+    if let Some(confirm) = rule.confirm {
+        table["confirm"] = toml_edit::value(confirm);
+    }
+    let rules = document
+        .entry("repositories")
+        .or_insert(toml_edit::Item::ArrayOfTables(
+            toml_edit::ArrayOfTables::new(),
+        ))
+        .as_array_of_tables_mut()
+        .ok_or_else(|| ApplyError::Shape("repositories".to_owned()))?;
+    // A table is written where its position says, and among tables of one position in the
+    // list's order: the new rule takes the first one's place, and goes into the list first.
+    let others: Vec<toml_edit::Table> = rules.iter().cloned().collect();
+    if let Some(position) = others.first().and_then(toml_edit::Table::position) {
+        table.set_position(Some(position));
+    }
+    rules.clear();
+    rules.push(table);
+    for other in others {
+        rules.push(other);
+    }
+    Ok(document.to_string())
+}
+
+/// [`add_repository`] for JSONC.
+fn add_repository_jsonc(
+    text: &str,
+    rule: &gr_config::file::Repository,
+) -> Result<String, ApplyError> {
+    let root = jsonc_parser::cst::CstRootNode::parse(text, &crate::jsonc_options())
+        .map_err(|error| ApplyError::Jsonc(Box::new(error)))?;
+    let config = root
+        .object_value_or_create()
+        .ok_or_else(|| ApplyError::Shape("the top level".to_owned()))?;
+    let rules = config
+        .array_value_or_create("repositories")
+        .ok_or_else(|| ApplyError::Shape("repositories".to_owned()))?;
+    let text_value = |text: &str| jsonc_parser::cst::CstInputValue::String(text.to_owned());
+    let strings = |items: &[String]| {
+        jsonc_parser::cst::CstInputValue::Array(items.iter().map(|item| text_value(item)).collect())
+    };
+    let mut fields = vec![
+        ("identities".to_owned(), strings(&rule.identities)),
+        ("url".to_owned(), text_value(&rule.url)),
+        ("allow".to_owned(), text_value(allow_text(rule))),
+        (
+            "upstream_credential".to_owned(),
+            text_value(&rule.upstream_credential),
+        ),
+    ];
+    if let Some(push_refs) = &rule.push_refs {
+        fields.push(("push_refs".to_owned(), strings(push_refs)));
+    }
+    if let Some(allow_delete) = rule.allow_delete {
+        let value = jsonc_parser::cst::CstInputValue::Bool(allow_delete);
+        fields.push(("allow_delete".to_owned(), value));
+    }
+    if let Some(confirm) = rule.confirm {
+        let value = jsonc_parser::cst::CstInputValue::Bool(confirm);
+        fields.push(("confirm".to_owned(), value));
+    }
+    rules.insert(0, jsonc_parser::cst::CstInputValue::Object(fields));
+    Ok(root.to_string())
+}
+
+/// Takes the access rule at `index`, counted from 0, out of `repositories` in `text`. Comments
+/// and layout elsewhere stay as they are. `None` if `text` has no rule there.
+pub fn remove_repository(
+    format: crate::Format,
+    text: &str,
+    index: usize,
+) -> Result<Option<String>, Error> {
+    match format {
+        crate::Format::Toml => Ok(remove_repository_toml(text, index)?),
+        crate::Format::Jsonc => Ok(remove_repository_jsonc(text, index)?),
+        crate::Format::Yaml => Err(Error::Yaml),
+    }
+}
+
+/// [`remove_repository`] for TOML.
+fn remove_repository_toml(text: &str, index: usize) -> Result<Option<String>, ApplyError> {
+    let mut document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|error| ApplyError::Toml(Box::new(error)))?;
+    let Some(rules) = document.get_mut("repositories") else {
+        return Ok(None);
+    };
+    let rules = rules
+        .as_array_of_tables_mut()
+        .ok_or_else(|| ApplyError::Shape("repositories".to_owned()))?;
+    if index >= rules.len() {
+        return Ok(None);
+    }
+    rules.remove(index);
+    Ok(Some(document.to_string()))
+}
+
+/// [`remove_repository`] for JSONC.
+fn remove_repository_jsonc(text: &str, index: usize) -> Result<Option<String>, ApplyError> {
+    let root = jsonc_parser::cst::CstRootNode::parse(text, &crate::jsonc_options())
+        .map_err(|error| ApplyError::Jsonc(Box::new(error)))?;
+    let Some(config) = root.object_value() else {
+        return Ok(None);
+    };
+    let Some(rules) = config.array_value("repositories") else {
+        return Ok(None);
+    };
+    let Some(rule) = rules.elements().into_iter().nth(index) else {
+        return Ok(None);
+    };
+    rule.remove();
+    Ok(Some(root.to_string()))
+}
+
+/// Why the configuration file wasn't edited.
 #[derive(Debug, thiserror::Error)]
-pub enum RemoveFromFileError {
+pub enum EditFileError {
     /// The configuration file couldn't be read or replaced.
     #[error("{}: {error}", path.display())]
     Io {
@@ -191,38 +347,28 @@ pub enum RemoveFromFileError {
     },
 
     /// The file couldn't be edited.
-    #[error("taking {identity} out of the configuration: {error}")]
-    Edit {
-        /// The identity.
-        identity: gr_policy::IdentityName,
-
-        /// What failed.
-        error: Error,
-    },
+    #[error("editing the configuration: {0}")]
+    Edit(Error),
 
     /// The configuration as it is doesn't load.
     #[error(transparent)]
     Config(crate::TextError),
 
-    /// Without the identity the configuration wouldn't be valid, as when a rule names it.
-    #[error("without {identity} the configuration isn't valid: {error}")]
-    Invalid {
-        /// The identity.
-        identity: gr_policy::IdentityName,
-
-        /// Why it isn't.
-        error: crate::TextError,
-    },
+    /// With the edit the configuration wouldn't be valid, as when an identity is taken out
+    /// that a rule names.
+    #[error("with the change the configuration isn't valid: {0}")]
+    Invalid(crate::TextError),
 }
 
-/// Takes `identity`, with its keys, out of the configuration file at `config_path`, and says
-/// whether it was there. The rest of the file stays as it is, and nothing is written unless
-/// the result is a valid configuration.
-pub fn remove_identity_from_file(
+/// Makes `edit` to the configuration file at `config_path`, and says whether there was
+/// anything to change: `edit` gets the file's format and text, and gives the new text, or
+/// `None` if what it was to take out isn't there. The rest of the file stays as it is, and
+/// nothing is written unless the result is a valid configuration.
+pub fn edit_file(
     config_path: &std::path::Path,
-    identity: &gr_policy::IdentityName,
-) -> Result<bool, RemoveFromFileError> {
-    let io = |error| RemoveFromFileError::Io {
+    edit: impl FnOnce(crate::Format, &str) -> Result<Option<String>, Error>,
+) -> Result<bool, EditFileError> {
+    let io = |error| EditFileError::Io {
         path: config_path.to_owned(),
         error,
     };
@@ -232,23 +378,15 @@ pub fn remove_identity_from_file(
     let _lock = gr_atomic_file::lock(&target).map_err(io)?;
     let old = std::fs::read_to_string(&target).map_err(io)?;
     let format = crate::Format::from_path(config_path).ok_or_else(|| {
-        RemoveFromFileError::Config(crate::TextError::UnknownFormat {
+        EditFileError::Config(crate::TextError::UnknownFormat {
             path: config_path.to_owned(),
         })
     })?;
-    crate::load_text(config_path, &old).map_err(RemoveFromFileError::Config)?;
-    let edited =
-        remove_identity(format, &old, identity).map_err(|error| RemoveFromFileError::Edit {
-            identity: identity.clone(),
-            error,
-        })?;
-    let Some(new) = edited else {
+    crate::load_text(config_path, &old).map_err(EditFileError::Config)?;
+    let Some(new) = edit(format, &old).map_err(EditFileError::Edit)? else {
         return Ok(false);
     };
-    crate::load_text(config_path, &new).map_err(|error| RemoveFromFileError::Invalid {
-        identity: identity.clone(),
-        error,
-    })?;
+    crate::load_text(config_path, &new).map_err(EditFileError::Invalid)?;
     gr_atomic_file::replace(&target, new.as_bytes()).map_err(io)?;
     Ok(true)
 }
@@ -422,6 +560,124 @@ mod tests {
         );
         assert!(matches!(
             super::remove_identity(crate::Format::Yaml, "identities: {}", &bob),
+            Err(super::Error::Yaml)
+        ));
+    }
+
+    #[test]
+    fn a_rule_goes_in_first_and_comes_out_by_its_place() {
+        let rule = gr_config::file::Repository {
+            identities: vec!["bob".to_owned(), "carol".to_owned()],
+            url: "git@github.com:org/new".to_owned(),
+            allow: gr_config::file::Permission::Rw,
+            upstream_credential: "me".to_owned(),
+            push_refs: Some(vec!["refs/heads/x/*".to_owned()]),
+            allow_delete: None,
+            confirm: Some(true),
+        };
+        let toml = indoc::indoc! {r#"
+            listen = "127.0.0.1:2222" # here
+
+            # the first rule
+            [[repositories]]
+            identities = ["alice"]
+            url = "git@github.com:org/a"
+            allow = "ro"
+            upstream_credential = "me"
+
+            # the second rule
+            [[repositories]]
+            identities = ["alice"]
+            url = "git@github.com:org/b"
+            allow = "ro"
+            upstream_credential = "me"
+
+            [limits]
+            connections = 2
+        "#};
+        let urls = |format: crate::Format, text: &str| -> Vec<String> {
+            let rules = format.parse(text).unwrap().repositories;
+            rules.into_iter().map(|rule| rule.url).collect()
+        };
+        let added = super::add_repository(crate::Format::Toml, toml, &rule).unwrap();
+        assert_eq!(
+            urls(crate::Format::Toml, &added),
+            [
+                "git@github.com:org/new",
+                "git@github.com:org/a",
+                "git@github.com:org/b"
+            ]
+        );
+        // The rule reads back as it was given, and the rest is as it was written.
+        assert_eq!(
+            crate::Format::Toml.parse(&added).unwrap().repositories[0],
+            rule
+        );
+        assert!(
+            added.contains("# here") && added.contains("# the first rule"),
+            "{added}"
+        );
+        assert!(added.find("org/new").unwrap() < added.find("# the first rule").unwrap());
+        assert!(
+            added.find("[limits]").unwrap() > added.find("org/b").unwrap(),
+            "{added}"
+        );
+        // Taken out by its place, a rule takes its comment along and leaves the others.
+        let removed = super::remove_repository(crate::Format::Toml, &added, 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            urls(crate::Format::Toml, &removed),
+            ["git@github.com:org/new", "git@github.com:org/b"]
+        );
+        assert!(!removed.contains("# the first rule") && removed.contains("# the second rule"));
+        assert_eq!(
+            super::remove_repository(crate::Format::Toml, &removed, 2).unwrap(),
+            None
+        );
+        // A file with no rules gets its first.
+        let alone = super::add_repository(crate::Format::Toml, "listen = \"127.0.0.1:1\"\n", &rule);
+        assert_eq!(
+            urls(crate::Format::Toml, &alone.unwrap()),
+            ["git@github.com:org/new"]
+        );
+
+        let jsonc = indoc::indoc! {r#"
+            {
+              // the rules
+              "repositories": [
+                // the first rule
+                {"identities": ["alice"], "url": "git@github.com:org/a", "allow": "ro", "upstream_credential": "me"},
+              ],
+            }
+        "#};
+        let added = super::add_repository(crate::Format::Jsonc, jsonc, &rule).unwrap();
+        assert_eq!(
+            urls(crate::Format::Jsonc, &added),
+            ["git@github.com:org/new", "git@github.com:org/a"]
+        );
+        assert_eq!(
+            crate::Format::Jsonc.parse(&added).unwrap().repositories[0],
+            rule
+        );
+        assert!(added.contains("// the rules") && added.contains("// the first rule"));
+        let removed = super::remove_repository(crate::Format::Jsonc, &added, 0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            urls(crate::Format::Jsonc, &removed),
+            ["git@github.com:org/a"]
+        );
+        assert_eq!(
+            super::remove_repository(crate::Format::Jsonc, &removed, 1).unwrap(),
+            None
+        );
+        assert_eq!(
+            super::remove_repository(crate::Format::Jsonc, "{}", 0).unwrap(),
+            None
+        );
+        assert!(matches!(
+            super::add_repository(crate::Format::Yaml, "{}", &rule),
             Err(super::Error::Yaml)
         ));
     }

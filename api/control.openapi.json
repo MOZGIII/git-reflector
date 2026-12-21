@@ -446,7 +446,7 @@
     "/layers/{layer}/repositories": {
       "post": {
         "summary": "Adds an access rule to a layer",
-        "description": "Adds an access rule to a layer, ahead of the rules the layer has. A layer's rules come before those of the layers below it.",
+        "description": "Adds an access rule to a layer, ahead of the rules the layer has. A layer's rules come before those of the layers below it. In a layer that is a file, this writes the file.",
         "operationId": "addRepositoryRule",
         "parameters": [
           {
@@ -525,6 +525,99 @@
           },
           "409": {
             "description": "The layer doesn't take this kind of change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The change couldn't be made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/layers/{layer}/repositories/{index}": {
+      "delete": {
+        "summary": "Takes an access rule out of a layer",
+        "description": "Takes one access rule out of a layer, by its place among the layer's own rules, counted from 0 in the order the state shows them. In a layer that is a file, this writes the file.",
+        "operationId": "removeRepositoryRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "index",
+            "description": "The rule's place among the layer's own rules, counted from 0 in the order the state\nshows them.",
+            "required": true,
+            "schema": {
+              "description": "The rule's place among the layer's own rules, counted from 0 in the order the state\nshows them.",
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "path",
+            "name": "layer",
+            "description": "The layer's name, as the state's settings have it.",
+            "required": true,
+            "schema": {
+              "description": "The layer's name, as the state's settings have it.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The change is made, and in the state at this revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Applied"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body isn't what the path takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such layer, or the layer doesn't have what was to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The layer doesn't take this kind of change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "With the change the settings wouldn't be valid. They stay as they were.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1565,6 +1658,24 @@
         },
         "required": [
           "layer"
+        ]
+      },
+      "LayerRepositoryPath": {
+        "description": "What the path of one of a layer's access rules names.",
+        "type": "object",
+        "properties": {
+          "index": {
+            "description": "The rule's place among the layer's own rules, counted from 0 in the order the state\nshows them.",
+            "type": "string"
+          },
+          "layer": {
+            "description": "The layer's name, as the state's settings have it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer",
+          "index"
         ]
       },
       "LayeredCredentials": {

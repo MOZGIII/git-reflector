@@ -418,6 +418,53 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         let (status, body) =
             unix_http(&socket, "DELETE", "/layers/config/identities/nobody", None).await;
         assert_eq!(status, "404 Not Found", "{body}");
+        // A rule goes into the file's layer ahead of the file's others, and comes out by its
+        // place; in the runtime layer a single rule comes out the same way.
+        let rule = serde_json::json!({
+            "identities": ["carol"], "url": upstream_url, "allow": "ro", "upstream_credential": "up",
+        });
+        let (status, body) = unix_http(
+            &socket,
+            "POST",
+            "/layers/config/repositories",
+            Some(rule.clone()),
+        )
+        .await;
+        assert_eq!(status, "200 OK", "{body}");
+        let with_rule = settings(&socket).await;
+        let file_rules: Vec<_> = with_rule["repositories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|rule| rule["layer"] == "config")
+            .collect();
+        assert_eq!(file_rules.len(), 3);
+        assert_eq!(file_rules[0]["identities"], serde_json::json!(["carol"]));
+        let carol = gr_testkit::Client::connect(started.addr, &carol_key).await;
+        let output = carol.run(fetch, b"").await;
+        assert_eq!(output.exit_status, Some(0), "{output:?}");
+        carol.vanish().await;
+        let (status, body) =
+            unix_http(&socket, "DELETE", "/layers/config/repositories/0", None).await;
+        assert_eq!(status, "200 OK", "{body}");
+        assert!(
+            !std::fs::read_to_string(&config_path)
+                .unwrap()
+                .contains("[\"carol\"]")
+        );
+        let (status, body) =
+            unix_http(&socket, "DELETE", "/layers/config/repositories/7", None).await;
+        assert_eq!(status, "404 Not Found", "{body}");
+        let (status, body) =
+            unix_http(&socket, "POST", "/layers/runtime/repositories", Some(rule)).await;
+        assert_eq!(status, "200 OK", "{body}");
+        let (status, body) =
+            unix_http(&socket, "DELETE", "/layers/runtime/repositories/0", None).await;
+        assert_eq!(status, "200 OK", "{body}");
+        // The layer's other rule, the guest's, is the first now, and there is no eighth.
+        let (status, body) =
+            unix_http(&socket, "DELETE", "/layers/runtime/repositories/7", None).await;
+        assert_eq!(status, "404 Not Found", "{body}");
         // What the file's layer doesn't take through the API says so.
         let (status, body) = unix_http(&socket, "DELETE", "/layers/config", None).await;
         assert_eq!(status, "409 Conflict", "{body}");

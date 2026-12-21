@@ -146,19 +146,30 @@ pub trait Layers: std::fmt::Debug + Send + Sync {
     /// otherwise.
     fn change_runtime<'a>(&'a self, change: RuntimeChange<'a>) -> ApplyFuture<'a>;
 
-    /// Adds `key` to `identity` in the configuration file, and puts the file in use.
-    fn add_key_to_file<'a>(
-        &'a self,
-        identity: gr_policy::IdentityName,
-        key: ssh_key::PublicKey,
-    ) -> ApplyFuture<'a>;
+    /// Makes `edit` to the configuration file, and puts the file in use.
+    fn edit_file(&self, edit: FileEdit) -> ApplyFuture<'_>;
+}
 
-    /// Takes `identity`, with its keys, out of the configuration file, and puts the file in
-    /// use.
-    fn remove_identity_from_file<'a>(
-        &'a self,
+/// A change to the configuration file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileEdit {
+    /// Adds a key to an identity, making the identity if the file doesn't have it.
+    AddKey {
+        /// The identity.
         identity: gr_policy::IdentityName,
-    ) -> ApplyFuture<'a>;
+
+        /// The key.
+        key: ssh_key::PublicKey,
+    },
+
+    /// Takes an identity out, with its keys.
+    RemoveIdentity(gr_policy::IdentityName),
+
+    /// Adds an access rule, ahead of the file's others.
+    AddRepository(gr_config::file::Repository),
+
+    /// Takes the access rule at this place among the file's rules out.
+    RemoveRepository(usize),
 }
 
 /// A change to the runtime layer. It may find that the layer doesn't have what it was to
@@ -226,7 +237,8 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
                     let identity = identity.parse().map_err(|error| invalid(&error))?;
                     let key = ssh_key::PublicKey::from_openssh(key.trim())
                         .map_err(|error| invalid(&error))?;
-                    let applied = self.layers.add_key_to_file(identity, key).await?;
+                    let edit = FileEdit::AddKey { identity, key };
+                    let applied = self.layers.edit_file(edit).await?;
                     applied.map_err(|NotInLayer| {
                         let failed = "the configuration file refused an addition".to_owned();
                         gr_control_http::ApplyError::Failed(failed).into()
@@ -264,7 +276,7 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
                     )?;
                     let applied = self
                         .layers
-                        .remove_identity_from_file(named)
+                        .edit_file(FileEdit::RemoveIdentity(named))
                         .await
                         .map_err(gr_control_http::ChangeLayerError::from)?;
                     applied.map_err(
@@ -309,7 +321,12 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
         Box::pin(async move {
             match layer {
                 gr_control_http_types::CONFIG_LAYER => {
-                    Err(file_layer_does_not_take("adding an access rule to it"))
+                    let edit = FileEdit::AddRepository(written_rule(rule));
+                    let applied = self.layers.edit_file(edit).await?;
+                    applied.map_err(|NotInLayer| {
+                        let failed = "the configuration file refused an addition".to_owned();
+                        gr_control_http::ApplyError::Failed(failed).into()
+                    })
                 }
                 gr_control_http_types::RUNTIME_LAYER => Ok(self
                     .add_to_runtime(|runtime| runtime.repositories.insert(0, written_rule(rule)))
@@ -318,6 +335,47 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
                     other.to_owned(),
                 )),
             }
+        })
+    }
+
+    fn remove_repository<'a>(
+        &'a self,
+        layer: &'a str,
+        index: usize,
+    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::RemoveRepositoryError> {
+        Box::pin(async move {
+            let applied = match layer {
+                gr_control_http_types::CONFIG_LAYER => self
+                    .layers
+                    .edit_file(FileEdit::RemoveRepository(index))
+                    .await
+                    .map_err(gr_control_http::ChangeLayerError::from)?,
+                gr_control_http_types::RUNTIME_LAYER => {
+                    let change: RuntimeChange<'_> = Box::new(move |runtime| {
+                        if index < runtime.repositories.len() {
+                            runtime.repositories.remove(index);
+                            Ok(())
+                        } else {
+                            Err(NotInLayer)
+                        }
+                    });
+                    self.layers
+                        .change_runtime(change)
+                        .await
+                        .map_err(gr_control_http::ChangeLayerError::from)?
+                }
+                other => {
+                    return Err(
+                        gr_control_http::ChangeLayerError::NoSuchLayer(other.to_owned()).into(),
+                    );
+                }
+            };
+            applied.map_err(
+                |NotInLayer| gr_control_http::RemoveRepositoryError::NotInLayer {
+                    layer: layer.to_owned(),
+                    index,
+                },
+            )
         })
     }
 

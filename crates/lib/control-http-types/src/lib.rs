@@ -41,6 +41,10 @@ pub const LAYER_IDENTITY_PATH: &str = "/layers/{layer}/identities/{identity}";
 /// The path of a layer's access rules.
 pub const LAYER_REPOSITORIES_PATH: &str = "/layers/{layer}/repositories";
 
+/// The path of one of a layer's access rules: the rules' path, then the rule's place among
+/// the layer's own rules, counted from 0 in the order the state shows them.
+pub const LAYER_REPOSITORY_PATH: &str = "/layers/{layer}/repositories/{index}";
+
 /// The path of a layer's rewrites.
 pub const LAYER_REWRITES_PATH: &str = "/layers/{layer}/rewrites";
 
