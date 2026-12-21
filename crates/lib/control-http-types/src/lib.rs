@@ -20,6 +20,9 @@ pub const STATS_PATH: &str = "/stats";
 /// The path of one prompt: the prompts' path, then the prompt's name.
 pub const PROMPT_PATH: &str = "/prompts/{id}";
 
+/// The path that says a prompt was seen: the prompt's path, then `seen`.
+pub const PROMPT_SEEN_PATH: &str = "/prompts/{id}/seen";
+
 /// The path of one unknown key: the unknown keys' path, then the key's name.
 pub const UNKNOWN_KEY_PATH: &str = "/unknown-keys/{id}";
 
@@ -184,8 +187,9 @@ pub enum PromptAnswer {
 )]
 pub struct StreamQuery {
     /// Whether the client answers prompts. For as long as a stream that says so is open,
-    /// requests that are to be confirmed wait for an answer; with none, they are refused at
-    /// once.
+    /// requests that are to be confirmed become prompts; with none, they are refused at
+    /// once. Such a client says of each prompt that it has it, at [`PROMPT_SEEN_PATH`]: a
+    /// prompt no client says that of is closed within seconds.
     #[serde(default)]
     pub prompts: bool,
 }

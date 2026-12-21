@@ -413,6 +413,7 @@ async fn the_description_names_every_path_and_the_messages() {
             "/layers/{layer}/upstream-credentials/{name}",
             "/metrics",
             "/prompts/{id}",
+            "/prompts/{id}/seen",
             "/reset",
             "/state",
             "/state/stream",
@@ -546,8 +547,17 @@ async fn a_prompt_is_asked_only_while_a_stream_answers_prompts_and_is_answered_b
             };
             let body = format!("{{\"answer\":\"{answer}\"}}");
             let path = format!("/prompts/{id}");
+            // The client says it has the prompt, and may say so again.
+            let seen_path = format!("{path}/seen");
+            for _ in 0..2 {
+                let (status, text) = served.request_with("POST", &seen_path, None).await;
+                assert_eq!(status, "HTTP/1.1 204 No Content", "{text}");
+            }
+            assert!(served.api.store.snapshot().state.prompts[&id].seen);
             let (status, text) = served.request_with("POST", &path, Some(&body)).await;
             assert_eq!(status, "HTTP/1.1 204 No Content", "{text}");
+            let (status, text) = served.request_with("POST", &seen_path, None).await;
+            assert_eq!(status, "HTTP/1.1 404 Not Found", "{text}");
             // Answered, it is no prompt any more.
             let (status, text) = served.request_with("POST", &path, Some(&body)).await;
             assert_eq!(status, "HTTP/1.1 404 Not Found");

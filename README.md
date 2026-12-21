@@ -241,7 +241,11 @@ request waits, for a minute at most (`confirm_timeout_seconds` under `[limits]`)
 the state with who asks for what, and goes
 ahead or is refused by the first answer. It waits only while a client is there that answers
 prompts, which a client says by opening the stream with `?prompts=true`; with none, and with no
-control API at all, the request is refused at once.
+control API at all, the request is refused at once. A client that answers prompts says of each
+one that it has it, with `POST /prompts/{id}/seen`, as soon as it gets it. An open stream
+doesn't show that its client still takes in what it is sent, so a prompt that no client says
+this of within five seconds is closed as `unseen`, and its request refused as with nobody to
+ask, without waiting out the minute.
 
 The settings are layers, one over the other. The `config` layer is the configuration file, and
 changes when the file does. The `runtime` layer is what requests to the API put there, and lasts
@@ -264,6 +268,7 @@ checked with everything else, and one the settings wouldn't be valid with isn't 
 | `GET /state/stream` | A snapshot, then every change, a JSON message to a line, for as long as the connection stays open |
 | `DELETE /transfers/{id}` | Cuts a transfer off; the client is told, and the audit log records it as an error |
 | `GET /state/stream?prompts=true` | The same stream, from a client that answers prompts |
+| `POST /prompts/{id}/seen` | Says this client has the prompt and can answer it |
 | `POST /prompts/{id}` | Answers a prompt, with `{"answer": "allow"}` or `{"answer": "deny"}` |
 | `DELETE /unknown-keys/{id}` | Stops keeping an unknown key; offered again, it is kept again |
 | `POST /layers/{layer}/identities/{identity}/keys` | Adds a public key to an identity in a layer; in `config` this writes the configuration file |

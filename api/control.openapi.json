@@ -40,9 +40,9 @@
           {
             "in": "query",
             "name": "prompts",
-            "description": "Whether the client answers prompts. For as long as a stream that says so is open,\nrequests that are to be confirmed wait for an answer; with none, they are refused at\nonce.",
+            "description": "Whether the client answers prompts. For as long as a stream that says so is open,\nrequests that are to be confirmed become prompts; with none, they are refused at\nonce. Such a client says of each prompt that it has it, at [`PROMPT_SEEN_PATH`]: a\nprompt no client says that of is closed within seconds.",
             "schema": {
-              "description": "Whether the client answers prompts. For as long as a stream that says so is open,\nrequests that are to be confirmed wait for an answer; with none, they are refused at\nonce.",
+              "description": "Whether the client answers prompts. For as long as a stream that says so is open,\nrequests that are to be confirmed become prompts; with none, they are refused at\nonce. Such a client says of each prompt that it has it, at [`PROMPT_SEEN_PATH`]: a\nprompt no client says that of is closed within seconds.",
               "type": "boolean",
               "default": false
             },
@@ -187,6 +187,41 @@
           },
           "204": {
             "description": "The prompt has its answer."
+          },
+          "404": {
+            "description": "No prompt of that name waits: it was answered, or it timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/prompts/{id}/seen": {
+      "post": {
+        "summary": "Says a prompt was seen",
+        "description": "Says that this client has the prompt and can answer it. A client that answers prompts says so of each one as it gets it, in the snapshot or in a `prompt_opened` change. A prompt that no client says this of within five seconds is closed with the outcome `unseen`, and its request is refused as when no client answers prompts: an open stream alone doesn't show that its client still takes in what it is sent. Saying it again changes nothing.",
+        "operationId": "seePrompt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "description": "The prompt's name, as the state has it.",
+            "required": true,
+            "schema": {
+              "description": "The prompt's name, as the state has it.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The prompt is seen."
           },
           "404": {
             "description": "No prompt of that name waits: it was answered, or it timed out.",
@@ -1987,6 +2022,11 @@
             "description": "The upstream repository, as the policy spells it.",
             "type": "string"
           },
+          "seen": {
+            "description": "Whether a client that answers prompts said it has the prompt. One that no client has\nwithin a few seconds is closed as unseen: its clients don't take in what they are sent.",
+            "type": "boolean",
+            "default": false
+          },
           "service": {
             "description": "The git service asked for, as the program git runs for it: `git-upload-pack` for a\nfetch, `git-receive-pack` for a push.",
             "type": "string"
@@ -2037,6 +2077,11 @@
             "description": "Nobody answered in time, and the request was refused.",
             "type": "string",
             "const": "unanswered"
+          },
+          {
+            "description": "No client said it has the prompt, and the request was refused as with nobody to ask.",
+            "type": "string",
+            "const": "unseen"
           },
           {
             "description": "The request no longer waits: the reflector stops, or cut it off.",
@@ -2260,6 +2305,28 @@
               "type",
               "id",
               "prompt"
+            ]
+          },
+          {
+            "description": "A client that answers prompts said it has the prompt. The prompt is seen from here on.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "The prompt.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PromptId"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "const": "prompt_seen"
+              }
+            },
+            "required": [
+              "type",
+              "id"
             ]
           },
           {
@@ -2549,7 +2616,7 @@
         "type": "object",
         "properties": {
           "prompts": {
-            "description": "Whether the client answers prompts. For as long as a stream that says so is open,\nrequests that are to be confirmed wait for an answer; with none, they are refused at\nonce.",
+            "description": "Whether the client answers prompts. For as long as a stream that says so is open,\nrequests that are to be confirmed become prompts; with none, they are refused at\nonce. Such a client says of each prompt that it has it, at [`PROMPT_SEEN_PATH`]: a\nprompt no client says that of is closed within seconds.",
             "type": "boolean",
             "default": false
           }

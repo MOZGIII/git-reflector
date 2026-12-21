@@ -165,7 +165,8 @@ enum ControlCommand {
     /// until the reflector stops.
     Follow {
         /// Says that prompts get their answers while this runs: requests that are to be
-        /// confirmed then wait for `control answer`, and aren't refused at once.
+        /// confirmed then wait for `control answer`, and aren't refused at once. Each prompt
+        /// that comes is marked as seen, which keeps it waiting.
         #[arg(long)]
         prompts: bool,
     },
@@ -878,7 +879,27 @@ fn control(
             ControlCommand::Follow { prompts } => {
                 let mut stream = client.follow_state(prompts).await?;
                 while let Some(message) = stream.next().await {
-                    print(&message?)?;
+                    let message = message?;
+                    print(&message)?;
+                    if !prompts {
+                        continue;
+                    }
+                    // A client that answers prompts says of each that it has it. One that
+                    // closed in the meantime is no longer there to say it of.
+                    let unseen: Vec<gr_control_state::PromptId> = match &message {
+                        gr_control_state::Message::Snapshot(snapshot) => {
+                            let prompts = snapshot.state.prompts.iter();
+                            let unseen = prompts.filter(|(_, prompt)| !prompt.seen);
+                            unseen.map(|(id, _)| *id).collect()
+                        }
+                        gr_control_state::Message::Change(revised) => match &revised.change {
+                            gr_control_state::Change::PromptOpened { id, .. } => vec![*id],
+                            _ => Vec::new(),
+                        },
+                    };
+                    for id in unseen {
+                        let _ = client.see_prompt(id).await;
+                    }
                 }
             }
             ControlCommand::Terminate { id } => client.terminate_transfer(id).await?,

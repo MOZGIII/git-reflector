@@ -420,7 +420,8 @@ if head -1 "$W/follow.out" | grep -q '^{"type":"snapshot",' && grep -q '"type":"
 else bad "the followed stream"; sed 's/^/       /' "$W/follow.out"; fi
 # A request that is to be confirmed: refused while nobody answers prompts, and then asked.
 expect_deny "a request to be confirmed is refused with nobody to ask" "nobody is there to ask" lsr bob /up/myorg/backend.git
-control follow --prompts > "$W/answering.out" 2>&1 &
+# Started without the helper, so that its process is the one a signal reaches.
+"$BIN" -c "$W/reflector/limits.toml" control follow --prompts > "$W/answering.out" 2>&1 &
 ANSWERING=$!; PIDS+=("$ANSWERING")
 for _ in $(seq 50); do grep -q '"type":"snapshot"' "$W/answering.out" 2>/dev/null && break; sleep 0.1; done
 # Runs bob's fetch in the background and answers its prompt with $1.
@@ -442,6 +443,16 @@ else bad "the denied request"; cat "$W/confirmed.err"; fi
 if grep -q '"type":"prompt_opened"' "$W/answering.out" && grep -q '"outcome":"allowed"' "$W/answering.out" && grep -q '"outcome":"denied"' "$W/answering.out"; then
   ok "a follower saw the prompts open and close"
 else bad "the prompts on the stream"; sed 's/^/       /' "$W/answering.out"; fi
+# A client that answers prompts and has stalled: its stream stays open, and it takes nothing in.
+kill -STOP "$ANSWERING"
+STALLED_AT=$(date +%s)
+expect_deny "a request to be confirmed is refused when the client that answers has stalled" "nobody is there to ask" lsr bob /up/myorg/backend.git
+WAITED=$(( $(date +%s) - STALLED_AT ))
+if [ "$WAITED" -ge 4 ] && [ "$WAITED" -lt 20 ]; then ok "it waits for the client's word and not for the minute an answer gets (${WAITED}s)"
+else bad "the request waited ${WAITED}s for a stalled client"; fi
+kill -CONT "$ANSWERING"
+if confirmed_fetch allow && grep -q refs/heads/main "$W/confirmed.out"; then ok "the client answers again once it is back"
+else bad "the request after the client came back"; cat "$W/confirmed.err"; fi
 kill -TERM "$LIMITED"; exits_within "$LIMITED" 10 || true
 if exits_within "$FOLLOW" 5; then ok "the followed stream ends with the reflector"; else bad "the follower outlived the reflector"; fi
 if [ -e "$SOCKET" ]; then bad "the control socket outlived the reflector"; else ok "the control socket is removed"; fi

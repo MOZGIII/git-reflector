@@ -122,6 +122,11 @@ pub struct Prompt {
 
     /// When the request stops waiting and is refused, in seconds of Unix time.
     pub expires_at: u64,
+
+    /// Whether a client that answers prompts said it has the prompt. One that no client has
+    /// within a few seconds is closed as unseen: its clients don't take in what they are sent.
+    #[serde(default)]
+    pub seen: bool,
 }
 
 /// What became of a prompt.
@@ -138,6 +143,9 @@ pub enum PromptOutcome {
 
     /// Nobody answered in time, and the request was refused.
     Unanswered,
+
+    /// No client said it has the prompt, and the request was refused as with nobody to ask.
+    Unseen,
 
     /// The request no longer waits: the reflector stops, or cut it off.
     Withdrawn,
@@ -578,6 +586,12 @@ pub enum Change {
         prompt: Prompt,
     },
 
+    /// A client that answers prompts said it has the prompt. The prompt is seen from here on.
+    PromptSeen {
+        /// The prompt.
+        id: PromptId,
+    },
+
     /// A prompt got its answer, or stopped waiting for one. The state loses it.
     PromptClosed {
         /// The prompt.
@@ -620,7 +634,7 @@ pub enum ApplyError {
     #[error("prompt {0} opened twice")]
     PromptExists(PromptId),
 
-    /// A prompt that isn't there was to close.
+    /// A prompt that isn't there was to close, or to be seen.
     #[error("there is no prompt {0}")]
     NoPrompt(PromptId),
 }
@@ -663,6 +677,10 @@ impl State {
                     place.insert(prompt.clone());
                 }
             },
+            Change::PromptSeen { id } => {
+                let prompt = self.prompts.get_mut(id).ok_or(ApplyError::NoPrompt(*id))?;
+                prompt.seen = true;
+            }
             Change::PromptClosed { id, .. } => {
                 self.prompts.remove(id).ok_or(ApplyError::NoPrompt(*id))?;
             }

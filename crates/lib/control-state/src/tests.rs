@@ -288,8 +288,10 @@ fn a_prompt_opens_and_closes() {
             repository: "git@github.com:org/repo.git".to_owned(),
             asked_at: 1_800_000_000,
             expires_at: 1_800_000_060,
+            seen: false,
         },
     };
+    let seen = super::Change::PromptSeen { id };
     let closed = super::Change::PromptClosed {
         id,
         outcome: super::PromptOutcome::Allowed,
@@ -302,8 +304,26 @@ fn a_prompt_opens_and_closes() {
         state.apply(&opened),
         Err(super::ApplyError::PromptExists(id))
     );
+    // A client says it has the prompt, which is seen from then on.
+    assert!(!state.prompts[&id].seen);
+    state.apply(&seen).unwrap();
+    assert!(state.prompts[&id].seen);
+    state.apply(&seen).unwrap();
+    assert_eq!(
+        serde_json::to_string(&seen).unwrap(),
+        "{\"type\":\"prompt_seen\",\"id\":\"3\"}"
+    );
     state.apply(&closed).unwrap();
     assert!(state.prompts.is_empty());
+    assert_eq!(state.apply(&seen), Err(super::ApplyError::NoPrompt(id)));
+    // A prompt from before there was such a thing is one nobody has said it of.
+    let old = "{\"identity\":\"alice\",\"peer\":\"192.0.2.7:50000\",\"service\":\"git-receive-pack\",\
+               \"repository\":\"r\",\"asked_at\":1,\"expires_at\":2}";
+    assert!(!serde_json::from_str::<super::Prompt>(old).unwrap().seen);
+    assert_eq!(
+        serde_json::to_string(&super::PromptOutcome::Unseen).unwrap(),
+        "\"unseen\""
+    );
     assert_eq!(
         serde_json::to_string(&closed).unwrap(),
         "{\"type\":\"prompt_closed\",\"id\":\"3\",\"outcome\":\"allowed\"}"

@@ -99,11 +99,18 @@ async fn a_prompt_nobody_answers_times_out() {
     let _answerer = prompts.answerer();
     let mut following = store.follow();
     let transfer = push();
+    // A client has the prompt, and says so twice, which is as good as once.
+    let seeing = async {
+        let id = opened(&store).await;
+        prompts.seen(id).unwrap();
+        prompts.seen(id).unwrap();
+        assert!(store.snapshot().state.prompts[&id].seen);
+    };
+    let started = tokio::time::Instant::now();
     // The clock is the test's: the minute passes as soon as nothing else can run.
-    assert_eq!(
-        prompts.confirm(&transfer).await,
-        gr_ssh_server::confirmations::Answer::Unanswered
-    );
+    let (answer, ()) = tokio::join!(prompts.confirm(&transfer), seeing);
+    assert_eq!(answer, gr_ssh_server::confirmations::Answer::Unanswered);
+    assert_eq!(started.elapsed(), std::time::Duration::from_secs(60));
     assert!(store.snapshot().state.prompts.is_empty());
     let mut last = None;
     while let Ok(revised) = following.changes.try_recv() {
@@ -119,6 +126,56 @@ async fn a_prompt_nobody_answers_times_out() {
     // Its name is no prompt's any more.
     let id = gr_control_state::PromptId(1);
     assert_eq!(prompts.answer(id, true), Err(super::AnswerError(id)));
+    assert_eq!(prompts.seen(id), Err(super::AnswerError(id)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_prompt_no_client_says_it_has_is_as_good_as_nobody_to_ask() {
+    let (store, prompts) = prompts();
+    // A client is counted, and takes nothing in: its stream is open and it is stalled.
+    let _answerer = prompts.answerer();
+    let mut following = store.follow();
+    let transfer = push();
+    let started = tokio::time::Instant::now();
+    assert_eq!(
+        prompts.confirm(&transfer).await,
+        gr_ssh_server::confirmations::Answer::NobodyToAsk
+    );
+    // The request waited for a client's word, not for the minute an answer gets.
+    assert_eq!(started.elapsed(), super::SEEN_WITHIN);
+    let mut last = None;
+    while let Ok(revised) = following.changes.try_recv() {
+        last = Some(revised);
+    }
+    assert!(matches!(
+        last.unwrap().change,
+        gr_control_state::Change::PromptClosed {
+            outcome: gr_control_state::PromptOutcome::Unseen,
+            ..
+        }
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_needs_no_word_before_it_and_a_short_wait_runs_out_as_unanswered() {
+    let (store, prompts) = prompts();
+    let _answerer = prompts.answerer();
+    let transfer = push();
+    let answering = async {
+        let id = opened(&store).await;
+        prompts.answer(id, true).unwrap();
+    };
+    let (answer, ()) = tokio::join!(prompts.confirm(&transfer), answering);
+    assert_eq!(answer, gr_ssh_server::confirmations::Answer::Allowed);
+
+    // Where an answer gets no longer than a client's word does, the answer's time runs out.
+    let timeout = gr_nonzero_duration::NonZeroDuration::from_secs(2).unwrap();
+    let prompts = super::Prompts::new(std::sync::Arc::clone(&store), timeout);
+    let _answerer = prompts.answerer();
+    assert_eq!(
+        prompts.confirm(&transfer).await,
+        gr_ssh_server::confirmations::Answer::Unanswered
+    );
 }
 
 #[tokio::test]

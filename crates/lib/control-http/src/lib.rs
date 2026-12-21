@@ -567,6 +567,27 @@ async fn answer_prompt(
     }
 }
 
+/// `POST` [`gr_control_http_types::PROMPT_SEEN_PATH`]: takes the client's word that it has the
+/// prompt.
+async fn see_prompt(
+    axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Path(PromptPath { id }): axum::extract::Path<PromptPath>,
+) -> axum::response::Response {
+    // A name that isn't one the reflector gives is the name of no prompt.
+    let seen = id
+        .parse::<gr_control_state::PromptId>()
+        .ok()
+        .and_then(|id| api.prompts.seen(id).ok());
+    match seen {
+        Some(()) => axum::response::IntoResponse::into_response(axum::http::StatusCode::NO_CONTENT),
+        None => error(
+            axum::http::StatusCode::NOT_FOUND,
+            gr_control_http_types::ErrorCode::NoSuchPrompt,
+            format!("there is no prompt {id} waiting"),
+        ),
+    }
+}
+
 /// What an unknown key's path names.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 struct UnknownKeyPath {
@@ -716,6 +737,33 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                     .response_with::<400, axum::Json<gr_control_http_types::ErrorResponse>, _>(
                         |response| response.description("The body isn't an answer."),
                     )
+                    .response_with::<404, axum::Json<gr_control_http_types::ErrorResponse>, _>(
+                        |response| {
+                            response.description(
+                                "No prompt of that name waits: it was answered, or it timed out.",
+                            )
+                        },
+                    )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::PROMPT_SEEN_PATH,
+            aide::axum::routing::post_with(see_prompt, |operation| {
+                operation
+                    .id("seePrompt")
+                    .summary("Says a prompt was seen")
+                    .description(
+                        "Says that this client has the prompt and can answer it. A client that \
+                         answers prompts says so of each one as it gets it, in the snapshot or \
+                         in a `prompt_opened` change. A prompt that no client says this of \
+                         within five seconds is closed with the outcome `unseen`, and its \
+                         request is refused as when no client answers prompts: an open stream \
+                         alone doesn't show that its client still takes in what it is sent. \
+                         Saying it again changes nothing.",
+                    )
+                    .response_with::<204, (), _>(|response| {
+                        response.description("The prompt is seen.")
+                    })
                     .response_with::<404, axum::Json<gr_control_http_types::ErrorResponse>, _>(
                         |response| {
                             response.description(

@@ -225,6 +225,14 @@ impl Client {
         Self::success(response).await.map(|_| ())
     }
 
+    /// Says this client has the prompt `id`, which a client that answers prompts says of each
+    /// one as it gets it. A prompt nobody says it of is closed within seconds.
+    pub async fn see_prompt(&self, id: gr_control_state::PromptId) -> Result<(), Error> {
+        let path = gr_control_http_types::PROMPT_SEEN_PATH.replace("{id}", &id.to_string());
+        let response = self.request_with(hyper::Method::POST, &path, None).await?;
+        Self::success(response).await.map(|_| ())
+    }
+
     /// Answers the prompt `id`: its request goes ahead if `answer` allows it.
     pub async fn answer_prompt(
         &self,

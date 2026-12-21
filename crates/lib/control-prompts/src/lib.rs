@@ -4,6 +4,11 @@
 #[cfg(test)]
 mod tests;
 
+/// How long a prompt waits for a client that answers prompts to say it has it. A client that
+/// is there takes this long at most; one that doesn't is taken for stalled, and the request
+/// is refused as with nobody to ask, without waiting out the time an answer gets.
+pub const SEEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The prompts that wait for an answer, in a store's state.
 #[derive(Debug, Clone)]
 pub struct Prompts {
@@ -26,10 +31,18 @@ struct Shared {
     /// How many clients there are that answer prompts.
     answerers: std::sync::atomic::AtomicUsize,
 
-    /// Where each waiting prompt's answer goes.
-    waiting: std::sync::Mutex<
-        std::collections::HashMap<gr_control_state::PromptId, tokio::sync::oneshot::Sender<bool>>,
-    >,
+    /// What each waiting prompt hears from the clients through.
+    waiting: std::sync::Mutex<std::collections::HashMap<gr_control_state::PromptId, Waiting>>,
+}
+
+/// What a waiting prompt hears from the clients through.
+#[derive(Debug)]
+struct Waiting {
+    /// Where its answer goes.
+    answer: tokio::sync::oneshot::Sender<bool>,
+
+    /// Where the word that a client has it goes, until one said so.
+    seen: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 /// There is no prompt of that name waiting.
@@ -91,21 +104,34 @@ impl Prompts {
     /// Answers the prompt `id`: its request goes ahead if `allow`, and is refused otherwise.
     /// The first answer to a prompt is its answer.
     pub fn answer(&self, id: gr_control_state::PromptId, allow: bool) -> Result<(), AnswerError> {
-        let answer = self.shared.waiting().remove(&id).ok_or(AnswerError(id))?;
+        let waiting = self.shared.waiting().remove(&id).ok_or(AnswerError(id))?;
         // A request that stopped waiting in this very moment has closed its prompt itself.
-        answer.send(allow).map_err(|_| AnswerError(id))
+        waiting.answer.send(allow).map_err(|_| AnswerError(id))
+    }
+
+    /// Takes a client's word that it has the prompt `id`, which then waits for its answer as
+    /// long as an answer gets. Saying so again changes nothing.
+    pub fn seen(&self, id: gr_control_state::PromptId) -> Result<(), AnswerError> {
+        let mut waiting = self.shared.waiting();
+        let prompt = waiting.get_mut(&id).ok_or(AnswerError(id))?;
+        if let Some(seen) = prompt.seen.take() {
+            // Changed under the lock, so that the prompt can't close before it is seen.
+            self.shared
+                .apply(gr_control_state::Change::PromptSeen { id });
+            // A request that stopped waiting in this very moment closes its prompt itself.
+            let _ = seen.send(());
+        }
+        Ok(())
     }
 }
 
 impl Shared {
-    /// Where each waiting prompt's answer goes. A panic while it was held can't have left it
-    /// half changed.
+    /// What each waiting prompt hears from the clients through. A panic while it was held
+    /// can't have left it half changed.
     fn waiting(
         &self,
-    ) -> std::sync::MutexGuard<
-        '_,
-        std::collections::HashMap<gr_control_state::PromptId, tokio::sync::oneshot::Sender<bool>>,
-    > {
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<gr_control_state::PromptId, Waiting>>
+    {
         self.waiting
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -161,7 +187,12 @@ impl gr_ssh_server::Confirmations for Prompts {
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             );
             let (answer, answered) = tokio::sync::oneshot::channel();
-            shared.waiting().insert(id, answer);
+            let (seen, was_seen) = tokio::sync::oneshot::channel();
+            let waiting = Waiting {
+                answer,
+                seen: Some(seen),
+            };
+            shared.waiting().insert(id, waiting);
             let asked_at = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
@@ -175,6 +206,7 @@ impl gr_ssh_server::Confirmations for Prompts {
                     repository: transfer.repository.to_owned(),
                     asked_at,
                     expires_at: asked_at.saturating_add(shared.timeout.get().as_secs()),
+                    seen: false,
                 },
             });
             let mut open = Open {
@@ -183,31 +215,53 @@ impl gr_ssh_server::Confirmations for Prompts {
                 outcome: None,
             };
             let mut answered = answered;
-            let allowed = tokio::select! {
-                answer = &mut answered => answer.ok(),
-                () = tokio::time::sleep(shared.timeout.get()) => {
-                    // Whoever takes the prompt out of the waiting ones decides it. Taken out
-                    // here, it timed out; gone already, its answer is on the way.
-                    if shared.waiting().remove(&id).is_some() {
-                        None
-                    } else {
-                        answered.await.ok()
+            let mut was_seen = was_seen;
+            let timeout = std::pin::pin!(tokio::time::sleep(shared.timeout.get()));
+            let mut timeout = timeout;
+            let unseen = std::pin::pin!(tokio::time::sleep(SEEN_WITHIN));
+            let mut unseen = unseen;
+            // Where an answer gets no longer than a client gets to say it has the prompt,
+            // the answer's time is the one that runs out.
+            let mut seen = shared.timeout.get() <= SEEN_WITHIN;
+            // Whoever takes the prompt out of the waiting ones decides it. A time that runs
+            // out and finds it gone has lost to an answer, which is on the way.
+            let waited = loop {
+                tokio::select! {
+                    answer = &mut answered => break Some(answer.ok()),
+                    // With the clients gone and not a word, the answer above ends the wait.
+                    _ = &mut was_seen, if !seen => seen = true,
+                    () = &mut unseen, if !seen => {
+                        if shared.waiting().remove(&id).is_some() {
+                            break None;
+                        }
+                        break Some(answered.await.ok());
+                    }
+                    () = &mut timeout => {
+                        if shared.waiting().remove(&id).is_some() {
+                            break Some(None);
+                        }
+                        break Some(answered.await.ok());
                     }
                 }
             };
-            let (outcome, answer) = match allowed {
-                Some(true) => (
+            let (outcome, answer) = match waited {
+                Some(Some(true)) => (
                     gr_control_state::PromptOutcome::Allowed,
                     gr_ssh_server::confirmations::Answer::Allowed,
                 ),
-                Some(false) => (
+                Some(Some(false)) => (
                     gr_control_state::PromptOutcome::Denied,
                     gr_ssh_server::confirmations::Answer::Denied,
                 ),
                 // No answer in time, or nobody left to give one.
-                None => (
+                Some(None) => (
                     gr_control_state::PromptOutcome::Unanswered,
                     gr_ssh_server::confirmations::Answer::Unanswered,
+                ),
+                // The clients that were to answer take nothing in: as good as none.
+                None => (
+                    gr_control_state::PromptOutcome::Unseen,
+                    gr_ssh_server::confirmations::Answer::NobodyToAsk,
                 ),
             };
             open.outcome = Some(outcome);
