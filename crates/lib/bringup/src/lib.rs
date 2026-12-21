@@ -237,8 +237,7 @@ impl ConfigReload {
                 .collect();
             unknown_keys.forget_known(&known);
         }
-        let file_editable = self.config.borrow().control_config_edits;
-        let settings = gr_control_settings::view(&self.config_path, file, runtime, file_editable);
+        let settings = gr_control_settings::view(&self.config_path, file, runtime);
         match state.apply(gr_control_state::Change::SettingsChanged { settings }) {
             Ok(revision) => Some(revision),
             Err(error) => {

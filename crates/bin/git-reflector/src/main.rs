@@ -185,9 +185,9 @@ enum ControlCommand {
         id: gr_control_state::UnknownKeyId,
     },
 
-    /// Adds a public key to an identity in a layer of the settings: `runtime`, until the
-    /// reflector stops or the layer is cleared, or `config`, which writes the configuration
-    /// file.
+    /// Adds a public key to an identity in a layer of the settings, until the reflector stops
+    /// or the layer is cleared. `runtime` is the layer that takes changes; a key that is to
+    /// stay goes into the configuration file.
     AddKey {
         /// The layer.
         layer: String,
@@ -199,8 +199,8 @@ enum ControlCommand {
         key: String,
     },
 
-    /// Takes an identity, with the keys the layer has for it, out of a layer of the settings:
-    /// `runtime`, or `config`, which writes the configuration file.
+    /// Takes an identity, with the keys the layer has for it, out of a layer of the settings.
+    /// `runtime` is the layer that takes changes.
     RemoveIdentity {
         /// The layer.
         layer: String,
@@ -209,9 +209,9 @@ enum ControlCommand {
         identity: String,
     },
 
-    /// Adds an access rule to a layer of the settings, ahead of the layer's other rules:
-    /// `runtime`, whose rules come before the configuration file's, or `config`, which writes
-    /// the configuration file.
+    /// Adds an access rule to a layer of the settings, ahead of the layer's other rules. The
+    /// runtime layer is the one that takes changes, and its rules come before the
+    /// configuration file's.
     AddRule {
         /// The layer.
         #[arg(long, default_value = gr_control_http_types::RUNTIME_LAYER)]
@@ -249,15 +249,15 @@ enum ControlCommand {
     /// Takes an access rule out of a layer of the settings, by the `id` that `control state`
     /// shows for it.
     RemoveRule {
-        /// The layer: `runtime`, or `config`, which writes the configuration file.
+        /// The layer: `runtime` is the one that takes changes.
         layer: String,
 
         /// The rule's `id`.
         id: String,
     },
 
-    /// Adds a rewrite to a layer, ahead of its other rewrites: to the runtime layer, or with
-    /// `--layer config` to the configuration file.
+    /// Adds a rewrite to a layer, ahead of its other rewrites. The runtime layer is the one
+    /// that takes changes, and its rewrites come before the configuration file's.
     AddRewrite {
         /// The layer.
         #[arg(long, default_value = gr_control_http_types::RUNTIME_LAYER)]
@@ -273,16 +273,16 @@ enum ControlCommand {
     /// Takes a rewrite out of a layer of the settings, by the `id` that `control state` shows
     /// for it.
     RemoveRewrite {
-        /// The layer: `runtime`, or `config`, which writes the configuration file.
+        /// The layer: `runtime` is the one that takes changes.
         layer: String,
 
         /// The rewrite's `id`.
         id: String,
     },
 
-    /// Sets what a layer knows about an upstream host, in place of what it knew: the runtime
-    /// layer, whose entry also takes the place of the configuration file's, or with
-    /// `--layer config` the configuration file.
+    /// Sets what a layer knows about an upstream host, in place of what it knew. The runtime
+    /// layer is the one that takes changes, and its entry takes the place of the
+    /// configuration file's.
     SetHost {
         /// The layer.
         #[arg(long, default_value = gr_control_http_types::RUNTIME_LAYER)]
@@ -309,9 +309,9 @@ enum ControlCommand {
         keys: Vec<String>,
     },
 
-    /// Sets a layer's list of upstream credentials of a name, in place of the list it had:
-    /// the runtime layer's, which also takes the place of the configuration file's, or with
-    /// `--layer config` the configuration file's.
+    /// Sets a layer's list of upstream credentials of a name, in place of the list it had.
+    /// The runtime layer is the one that takes changes, and its list takes the place of the
+    /// configuration file's.
     SetCredentials {
         /// The layer.
         #[arg(long, default_value = gr_control_http_types::RUNTIME_LAYER)]

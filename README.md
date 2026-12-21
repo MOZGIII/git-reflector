@@ -253,17 +253,15 @@ until it is emptied or the reflector stops. A layer adds to the ones below: an i
 keys from every layer, a layer's access rules and rewrites are tried before those of the layers
 below, and a layer's entry for a host or a list of upstream credentials takes the place of the
 entry of that name below.
-`control_config_edits = false` keeps the API from writing the configuration file, for where
-something else manages the file: requests to the `config` layer are then refused, the state
-shows that layer as not editable, and the runtime layer is the only one the API changes.
+The configuration file is its writer's: a running reflector reads it and never writes it. The
+API changes the runtime layer only, a request to change the `config` layer is refused, and the
+state shows that layer as not editable. What is to outlast the reflector goes into the file, by
+hand, by whatever manages it, or for a client's key with `git-reflector identities add`.
 
 The state shows what the layers come to, with the layer each key and rule is from. Each rule
 and each rewrite has an `id` made of what it says, which names it for as long as it says the
 same, whatever others come and go. A change is
-checked with everything else, and one the settings wouldn't be valid with isn't made. A change
-to the `config` layer edits the file where the change belongs and leaves the rest of it, its
-comments and layout included, as it was; a file in TOML or JSON takes such edits, and one in
-YAML doesn't.
+checked with everything else, and one the settings wouldn't be valid with isn't made.
 
 | Request | |
 |---|---|
@@ -274,14 +272,14 @@ YAML doesn't.
 | `POST /prompts/{id}/seen` | Says this client has the prompt and can answer it |
 | `POST /prompts/{id}` | Answers a prompt, with `{"answer": "allow"}` or `{"answer": "deny"}` |
 | `DELETE /unknown-keys/{id}` | Stops keeping an unknown key; offered again, it is kept again |
-| `POST /layers/{layer}/identities/{identity}/keys` | Adds a public key to an identity in a layer; in `config` this writes the configuration file |
-| `DELETE /layers/{layer}/identities/{identity}` | Takes an identity out of a layer; in `config` this writes the configuration file, unless the file wouldn't be valid without the identity |
-| `POST /layers/{layer}/repositories` | Adds an access rule to a layer, ahead of its others; in `config` this writes the configuration file |
-| `DELETE /layers/{layer}/repositories/{id}` | Takes one access rule out of a layer, by the `id` the state shows for it; in `config` this writes the configuration file |
-| `POST /layers/{layer}/rewrites` | Adds a rewrite from a request path to an upstream URL to a layer, ahead of its others; in `config` this writes the configuration file |
-| `DELETE /layers/{layer}/rewrites/{id}` | Takes one rewrite out of a layer, by the `id` the state shows for it; in `config` this writes the configuration file |
-| `PUT /layers/{layer}/hosts/{host}` | Sets what a layer knows about an upstream host, in place of its entry for it and of those of the layers below; in `config` this writes the configuration file |
-| `PUT /layers/{layer}/upstream-credentials/{name}` | Sets a layer's list of upstream credentials of a name, in place of its own and of those of the layers below; in `config` this writes the configuration file. A credential names an agent key or a key file on the reflector's host, and no key is sent |
+| `POST /layers/{layer}/identities/{identity}/keys` | Adds a public key to an identity in a layer |
+| `DELETE /layers/{layer}/identities/{identity}` | Takes an identity out of a layer |
+| `POST /layers/{layer}/repositories` | Adds an access rule to a layer, ahead of its others |
+| `DELETE /layers/{layer}/repositories/{id}` | Takes one access rule out of a layer, by the `id` the state shows for it |
+| `POST /layers/{layer}/rewrites` | Adds a rewrite from a request path to an upstream URL to a layer, ahead of its others |
+| `DELETE /layers/{layer}/rewrites/{id}` | Takes one rewrite out of a layer, by the `id` the state shows for it |
+| `PUT /layers/{layer}/hosts/{host}` | Sets what a layer knows about an upstream host, in place of its entry for it and of those of the layers below |
+| `PUT /layers/{layer}/upstream-credentials/{name}` | Sets a layer's list of upstream credentials of a name, in place of its own and of those of the layers below. A credential names an agent key or a key file on the reflector's host, and no key is sent |
 | `DELETE /layers/runtime` | Empties the runtime layer |
 | `POST /reset` | Puts the settings back to the configuration file's: empties the runtime layer and reads the file anew, with connections and transfers going on |
 | `GET /metrics` | The metrics, in the Prometheus text format, whether or not `metrics_listen` is set |

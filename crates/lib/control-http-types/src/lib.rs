@@ -118,10 +118,8 @@ pub enum ErrorCode {
     /// The settings have no layer of that name.
     NoSuchLayer,
 
-    /// The layer doesn't take that kind of change.
-    NotSupportedInLayer,
-
-    /// The layer is a file that something else manages, and the API may not change it.
+    /// The layer isn't one that requests change: the configuration file is read, and never
+    /// written.
     LayerNotEditable,
 
     /// The layer doesn't have what was to be removed.

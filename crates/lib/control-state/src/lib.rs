@@ -354,8 +354,8 @@ pub struct Layer {
     /// How many keys and access rules the layer holds.
     pub items: usize,
 
-    /// Whether requests to the control API may change the layer. A file that something else
-    /// manages may not be changed through the API.
+    /// Whether requests to the control API may change the layer. The configuration file is
+    /// read and never written, so its layer isn't one they change.
     #[serde(default = "editable")]
     pub editable: bool,
 }

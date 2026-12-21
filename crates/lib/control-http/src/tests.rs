@@ -136,10 +136,7 @@ impl FakeSettings {
             return Err(super::ChangeLayerError::NoSuchLayer(layer.to_owned()));
         }
         if layer == "config" {
-            return Err(super::ChangeLayerError::NotSupportedInLayer {
-                layer: layer.to_owned(),
-                what: "that",
-            });
+            return Err(super::ChangeLayerError::LayerNotEditable(layer.to_owned()));
         }
         if what.contains("not-a-key") {
             let invalid = super::ApplyError::Invalid("that is no key".to_owned());
@@ -766,8 +763,8 @@ async fn a_change_that_is_not_made_says_why() {
             "DELETE",
             "/layers/config",
             None,
-            "409 Conflict",
-            gr_control_http_types::ErrorCode::NotSupportedInLayer,
+            "403 Forbidden",
+            gr_control_http_types::ErrorCode::LayerNotEditable,
         ),
         (
             "DELETE",

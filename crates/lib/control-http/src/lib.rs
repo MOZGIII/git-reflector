@@ -124,10 +124,6 @@ pub enum ApplyError {
     /// Putting them in use failed, for a reason that isn't theirs.
     #[error("{0}")]
     Failed(String),
-
-    /// They were to be written to a configuration file the API may not write.
-    #[error("the configuration file is managed outside the control API, which may not change it")]
-    FileNotEditable,
 }
 
 /// Why a layer wasn't changed.
@@ -137,17 +133,10 @@ pub enum ChangeLayerError {
     #[error("the settings have no layer {0}")]
     NoSuchLayer(String),
 
-    /// The layer doesn't take that kind of change.
-    #[error(
-        "the {layer} layer is the configuration file, and {what} through the API isn't there yet; edit the file"
-    )]
-    NotSupportedInLayer {
-        /// The layer.
-        layer: String,
-
-        /// The kind of change, as a phrase.
-        what: &'static str,
-    },
+    /// The layer isn't one that requests change: the configuration file is read, and never
+    /// written.
+    #[error("the {0} layer isn't changed through the control API")]
+    LayerNotEditable(String),
 
     /// With the change, the settings didn't go in use.
     #[error(transparent)]
@@ -225,10 +214,6 @@ impl Refusal for ApplyError {
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                 gr_control_http_types::ErrorCode::Failed,
             ),
-            Self::FileNotEditable => (
-                axum::http::StatusCode::FORBIDDEN,
-                gr_control_http_types::ErrorCode::LayerNotEditable,
-            ),
         }
     }
 }
@@ -240,9 +225,9 @@ impl Refusal for ChangeLayerError {
                 axum::http::StatusCode::NOT_FOUND,
                 gr_control_http_types::ErrorCode::NoSuchLayer,
             ),
-            Self::NotSupportedInLayer { .. } => (
-                axum::http::StatusCode::CONFLICT,
-                gr_control_http_types::ErrorCode::NotSupportedInLayer,
+            Self::LayerNotEditable(_) => (
+                axum::http::StatusCode::FORBIDDEN,
+                gr_control_http_types::ErrorCode::LayerNotEditable,
             ),
             Self::Apply(error) => error.status_and_code(),
         }
@@ -856,8 +841,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                         .summary("Adds a key to an identity in a layer")
                         .description(
                             "Adds a public key to an identity in a layer of the settings, making \
-                             the identity if the layer doesn't have it. In a layer that is a \
-                             file, this writes the file.",
+                             the identity if the layer doesn't have it.",
                         )
                         .input::<axum::Json<gr_control_http_types::AddKey>>(),
                 )
@@ -886,8 +870,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                         .summary("Adds an access rule to a layer")
                         .description(
                             "Adds an access rule to a layer, ahead of the rules the layer has. \
-                             A layer's rules come before those of the layers below it. In a \
-                             layer that is a file, this writes the file.",
+                             A layer's rules come before those of the layers below it.",
                         )
                         .input::<axum::Json<gr_control_http_types::AddRepositoryRule>>(),
                 )
@@ -904,7 +887,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                             "Takes one access rule out of a layer, by the `id` the state shows \
                              for it. The `id` is made of what the rule says, so it names the \
                              same rule whatever other rules came or went since the client \
-                             read it. In a layer that is a file, this writes the file.",
+                             read it.",
                         ),
                 )
             }),
@@ -919,8 +902,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                         .description(
                             "Adds a rewrite from a request path to an upstream URL to a layer, \
                              ahead of the rewrites the layer has. A layer's rewrites come \
-                             before those of the layers below it. In the `config` layer this \
-                             writes the configuration file.",
+                             before those of the layers below it.",
                         )
                         .input::<axum::Json<gr_control_http_types::AddRewrite>>(),
                 )
@@ -937,8 +919,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                             "Takes one rewrite out of a layer, by the `id` the state shows for \
                              it. The `id` is made of what the rewrite says, so it names the \
                              same rewrite whatever others came or went since the client read \
-                             it. In a layer that is a file, this writes the file, unless the \
-                             file wouldn't be valid without the rewrite.",
+                             it.",
                         ),
                 )
             }),
@@ -954,8 +935,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                             "Sets how the reflector treats an upstream host's repository paths, \
                              and the host keys it trusts for it, in a layer. The entry takes \
                              the place of the layer's own for the host, and of the entries of \
-                             the layers below. In the `config` layer this writes the \
-                             configuration file.",
+                             the layers below.",
                         )
                         .input::<axum::Json<gr_control_state::Host>>(),
                 )
@@ -973,8 +953,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                              a name that access rules use, in a layer. A credential names a \
                              key the SSH agent holds or a key file on the reflector's host; no \
                              key is sent. The list takes the place of the layer's own of that \
-                             name, and of the lists of the layers below. In the `config` layer \
-                             this writes the configuration file.",
+                             name, and of the lists of the layers below.",
                         )
                         .input::<axum::Json<Vec<gr_control_state::Credential>>>(),
                 )
@@ -1019,13 +998,11 @@ fn settings_responses(
             response.description("The body isn't what the path takes.")
         })
         .response_with::<403, axum::Json<gr_control_http_types::ErrorResponse>, _>(|response| {
-            response.description("The layer is a file the control API may not change.")
+            response
+                .description("The layer is the configuration file, which the API doesn't change.")
         })
         .response_with::<404, axum::Json<gr_control_http_types::ErrorResponse>, _>(|response| {
             response.description("No such layer, or the layer doesn't have what was to go.")
-        })
-        .response_with::<409, axum::Json<gr_control_http_types::ErrorResponse>, _>(|response| {
-            response.description("The layer doesn't take this kind of change.")
         })
         .response_with::<422, axum::Json<gr_control_http_types::ErrorResponse>, _>(|response| {
             response.description(

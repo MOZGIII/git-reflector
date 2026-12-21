@@ -274,7 +274,7 @@
     "/layers/{layer}/identities/{identity}/keys": {
       "post": {
         "summary": "Adds a key to an identity in a layer",
-        "description": "Adds a public key to an identity in a layer of the settings, making the identity if the layer doesn't have it. In a layer that is a file, this writes the file.",
+        "description": "Adds a public key to an identity in a layer of the settings, making the identity if the layer doesn't have it.",
         "operationId": "addIdentityKey",
         "parameters": [
           {
@@ -353,7 +353,7 @@
             }
           },
           "403": {
-            "description": "The layer is a file the control API may not change.",
+            "description": "The layer is the configuration file, which the API doesn't change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -364,16 +364,6 @@
           },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The layer doesn't take this kind of change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -446,7 +436,7 @@
             }
           },
           "403": {
-            "description": "The layer is a file the control API may not change.",
+            "description": "The layer is the configuration file, which the API doesn't change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -457,16 +447,6 @@
           },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The layer doesn't take this kind of change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -501,7 +481,7 @@
     "/layers/{layer}/repositories": {
       "post": {
         "summary": "Adds an access rule to a layer",
-        "description": "Adds an access rule to a layer, ahead of the rules the layer has. A layer's rules come before those of the layers below it. In a layer that is a file, this writes the file.",
+        "description": "Adds an access rule to a layer, ahead of the rules the layer has. A layer's rules come before those of the layers below it.",
         "operationId": "addRepositoryRule",
         "parameters": [
           {
@@ -569,7 +549,7 @@
             }
           },
           "403": {
-            "description": "The layer is a file the control API may not change.",
+            "description": "The layer is the configuration file, which the API doesn't change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -580,16 +560,6 @@
           },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The layer doesn't take this kind of change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -614,7 +584,7 @@
     "/layers/{layer}/repositories/{id}": {
       "delete": {
         "summary": "Takes an access rule out of a layer",
-        "description": "Takes one access rule out of a layer, by the `id` the state shows for it. The `id` is made of what the rule says, so it names the same rule whatever other rules came or went since the client read it. In a layer that is a file, this writes the file.",
+        "description": "Takes one access rule out of a layer, by the `id` the state shows for it. The `id` is made of what the rule says, so it names the same rule whatever other rules came or went since the client read it.",
         "operationId": "removeRepositoryRule",
         "parameters": [
           {
@@ -662,7 +632,7 @@
             }
           },
           "403": {
-            "description": "The layer is a file the control API may not change.",
+            "description": "The layer is the configuration file, which the API doesn't change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -673,16 +643,6 @@
           },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The layer doesn't take this kind of change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -717,7 +677,7 @@
     "/layers/{layer}/rewrites": {
       "post": {
         "summary": "Adds a rewrite to a layer",
-        "description": "Adds a rewrite from a request path to an upstream URL to a layer, ahead of the rewrites the layer has. A layer's rewrites come before those of the layers below it. In the `config` layer this writes the configuration file.",
+        "description": "Adds a rewrite from a request path to an upstream URL to a layer, ahead of the rewrites the layer has. A layer's rewrites come before those of the layers below it.",
         "operationId": "addRewrite",
         "parameters": [
           {
@@ -785,7 +745,7 @@
             }
           },
           "403": {
-            "description": "The layer is a file the control API may not change.",
+            "description": "The layer is the configuration file, which the API doesn't change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -796,16 +756,6 @@
           },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The layer doesn't take this kind of change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -830,7 +780,7 @@
     "/layers/{layer}/rewrites/{id}": {
       "delete": {
         "summary": "Takes a rewrite out of a layer",
-        "description": "Takes one rewrite out of a layer, by the `id` the state shows for it. The `id` is made of what the rewrite says, so it names the same rewrite whatever others came or went since the client read it. In a layer that is a file, this writes the file, unless the file wouldn't be valid without the rewrite.",
+        "description": "Takes one rewrite out of a layer, by the `id` the state shows for it. The `id` is made of what the rewrite says, so it names the same rewrite whatever others came or went since the client read it.",
         "operationId": "removeRewrite",
         "parameters": [
           {
@@ -878,7 +828,7 @@
             }
           },
           "403": {
-            "description": "The layer is a file the control API may not change.",
+            "description": "The layer is the configuration file, which the API doesn't change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -889,16 +839,6 @@
           },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The layer doesn't take this kind of change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -933,7 +873,7 @@
     "/layers/{layer}/hosts/{host}": {
       "put": {
         "summary": "Sets what a layer knows about an upstream host",
-        "description": "Sets how the reflector treats an upstream host's repository paths, and the host keys it trusts for it, in a layer. The entry takes the place of the layer's own for the host, and of the entries of the layers below. In the `config` layer this writes the configuration file.",
+        "description": "Sets how the reflector treats an upstream host's repository paths, and the host keys it trusts for it, in a layer. The entry takes the place of the layer's own for the host, and of the entries of the layers below.",
         "operationId": "setHost",
         "parameters": [
           {
@@ -1012,7 +952,7 @@
             }
           },
           "403": {
-            "description": "The layer is a file the control API may not change.",
+            "description": "The layer is the configuration file, which the API doesn't change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1023,16 +963,6 @@
           },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The layer doesn't take this kind of change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1057,7 +987,7 @@
     "/layers/{layer}/upstream-credentials/{name}": {
       "put": {
         "summary": "Sets a layer's list of upstream credentials of a name",
-        "description": "Sets the credentials the reflector logs in to upstreams with under a name that access rules use, in a layer. A credential names a key the SSH agent holds or a key file on the reflector's host; no key is sent. The list takes the place of the layer's own of that name, and of the lists of the layers below. In the `config` layer this writes the configuration file.",
+        "description": "Sets the credentials the reflector logs in to upstreams with under a name that access rules use, in a layer. A credential names a key the SSH agent holds or a key file on the reflector's host; no key is sent. The list takes the place of the layer's own of that name, and of the lists of the layers below.",
         "operationId": "setUpstreamCredentials",
         "parameters": [
           {
@@ -1138,7 +1068,7 @@
             }
           },
           "403": {
-            "description": "The layer is a file the control API may not change.",
+            "description": "The layer is the configuration file, which the API doesn't change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1149,16 +1079,6 @@
           },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The layer doesn't take this kind of change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1220,7 +1140,7 @@
             }
           },
           "403": {
-            "description": "The layer is a file the control API may not change.",
+            "description": "The layer is the configuration file, which the API doesn't change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1231,16 +1151,6 @@
           },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The layer doesn't take this kind of change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1299,7 +1209,7 @@
             }
           },
           "403": {
-            "description": "The layer is a file the control API may not change.",
+            "description": "The layer is the configuration file, which the API doesn't change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1310,16 +1220,6 @@
           },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The layer doesn't take this kind of change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1660,12 +1560,7 @@
             "const": "no_such_layer"
           },
           {
-            "description": "The layer doesn't take that kind of change.",
-            "type": "string",
-            "const": "not_supported_in_layer"
-          },
-          {
-            "description": "The layer is a file that something else manages, and the API may not change it.",
+            "description": "The layer isn't one that requests change: the configuration file is read, and never\nwritten.",
             "type": "string",
             "const": "layer_not_editable"
           },
@@ -1778,7 +1673,7 @@
         "type": "object",
         "properties": {
           "editable": {
-            "description": "Whether requests to the control API may change the layer. A file that something else\nmanages may not be changed through the API.",
+            "description": "Whether requests to the control API may change the layer. The configuration file is\nread and never written, so its layer isn't one they change.",
             "type": "boolean",
             "default": true
           },

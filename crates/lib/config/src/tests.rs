@@ -117,9 +117,6 @@ fn full_config() {
         c.control_socket,
         Some(crate::ControlSocket::Path(base().join("control.sock")))
     );
-    // The control API may write the file, unless the file says it may not.
-    assert!(c.control_config_edits);
-    assert!(!parse("control_config_edits = false").control_config_edits);
     // `true` is the default place, and `false` is none, as leaving the key out is.
     let with = |value: &str| parse(&full().replace("\"control.sock\"", value)).control_socket;
     assert_eq!(with("true"), Some(crate::ControlSocket::Default));
