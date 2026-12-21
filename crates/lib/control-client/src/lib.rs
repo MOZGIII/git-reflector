@@ -175,11 +175,7 @@ impl Client {
     /// that are to be confirmed wait for an answer for as long as the stream is open.
     pub async fn follow_state(&self, answers_prompts: bool) -> Result<StateStream, Error> {
         let path = if answers_prompts {
-            format!(
-                "{}?{}",
-                gr_control_http_types::STATE_STREAM_PATH,
-                gr_control_http_types::ANSWERS_PROMPTS_QUERY
-            )
+            format!("{}?prompts=true", gr_control_http_types::STATE_STREAM_PATH)
         } else {
             gr_control_http_types::STATE_STREAM_PATH.to_owned()
         };

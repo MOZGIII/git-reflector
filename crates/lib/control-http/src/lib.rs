@@ -54,7 +54,8 @@ async fn metrics(axum::extract::State(api): axum::extract::State<Api>) -> axum::
 }
 
 /// Changes the reflector's settings, a layer at a time. A change that is made is in the state
-/// by the time its future is done, at the revision the future gives.
+/// by the time its future is done, at the revision the future gives; one that isn't made
+/// leaves the settings as they were.
 pub trait Settings: std::fmt::Debug + Send + Sync {
     /// Adds `key`, a public key in OpenSSH form, to `identity` in `layer`, making the identity
     /// if the layer doesn't have it.
@@ -63,83 +64,151 @@ pub trait Settings: std::fmt::Debug + Send + Sync {
         layer: &'a str,
         identity: &'a str,
         key: &'a str,
-    ) -> SettingsFuture<'a>;
+    ) -> SettingsFuture<'a, ChangeLayerError>;
 
     /// Takes `identity`, with every key the layer has for it, out of `layer`.
-    fn remove_identity<'a>(&'a self, layer: &'a str, identity: &'a str) -> SettingsFuture<'a>;
+    fn remove_identity<'a>(
+        &'a self,
+        layer: &'a str,
+        identity: &'a str,
+    ) -> SettingsFuture<'a, RemoveIdentityError>;
 
     /// Adds `rule` to `layer`, ahead of the rules the layer has.
     fn add_repository<'a>(
         &'a self,
         layer: &'a str,
         rule: gr_control_state::RepositoryRule,
-    ) -> SettingsFuture<'a>;
+    ) -> SettingsFuture<'a, ChangeLayerError>;
 
     /// Empties `layer`.
-    fn clear_layer<'a>(&'a self, layer: &'a str) -> SettingsFuture<'a>;
+    fn clear_layer<'a>(&'a self, layer: &'a str) -> SettingsFuture<'a, ChangeLayerError>;
 
     /// Puts the settings back to what the configuration files say: empties the layers that
     /// aren't files, and reads the files anew.
-    fn reset(&self) -> SettingsFuture<'_>;
+    fn reset(&self) -> SettingsFuture<'_, ApplyError>;
 }
 
 /// A change to the settings on its way: the revision that has it, or why it wasn't made.
-pub type SettingsFuture<'a> =
-    futures::future::BoxFuture<'a, Result<gr_control_state::Revision, SettingsError>>;
+pub type SettingsFuture<'a, Error> =
+    futures::future::BoxFuture<'a, Result<gr_control_state::Revision, Error>>;
 
-/// Why a change to the settings wasn't made. The settings are as they were.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SettingsError {
-    /// There is no layer of that name.
-    NoSuchLayer(String),
-
-    /// The layer doesn't take that kind of change; the text says which and why.
-    NotSupportedInLayer(String),
-
-    /// The layer doesn't have what was to be removed; the text names it.
-    NotInLayer(String),
-
-    /// With the change the settings wouldn't be valid; the text says why.
+/// Why settings that were to go in use didn't.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ApplyError {
+    /// They aren't valid.
+    #[error("{0}")]
     Invalid(String),
 
-    /// The change failed for a reason that isn't the request's; the text says how.
+    /// Putting them in use failed, for a reason that isn't theirs.
+    #[error("{0}")]
     Failed(String),
 }
 
+/// Why a layer wasn't changed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ChangeLayerError {
+    /// There is no layer of that name.
+    #[error("the settings have no layer {0}")]
+    NoSuchLayer(String),
+
+    /// The layer doesn't take that kind of change.
+    #[error(
+        "the {layer} layer is the configuration file, and {what} through the API isn't there yet; edit the file"
+    )]
+    NotSupportedInLayer {
+        /// The layer.
+        layer: String,
+
+        /// The kind of change, as a phrase.
+        what: &'static str,
+    },
+
+    /// With the change, the settings didn't go in use.
+    #[error(transparent)]
+    Apply(#[from] ApplyError),
+}
+
+/// Why an identity wasn't taken out of a layer.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RemoveIdentityError {
+    /// The layer has no such identity.
+    #[error("the {layer} layer has no identity {identity}")]
+    NotInLayer {
+        /// The layer.
+        layer: String,
+
+        /// The identity.
+        identity: String,
+    },
+
+    /// The layer wasn't changed for a reason any change can have.
+    #[error(transparent)]
+    Change(#[from] ChangeLayerError),
+}
+
+/// Why a request wasn't done, as an answer says it.
+trait Refusal: std::fmt::Display {
+    /// The answer's status, and its error code.
+    fn status_and_code(&self) -> (axum::http::StatusCode, gr_control_http_types::ErrorCode);
+}
+
+impl Refusal for ApplyError {
+    fn status_and_code(&self) -> (axum::http::StatusCode, gr_control_http_types::ErrorCode) {
+        match self {
+            Self::Invalid(_) => (
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                gr_control_http_types::ErrorCode::InvalidSettings,
+            ),
+            Self::Failed(_) => (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                gr_control_http_types::ErrorCode::Failed,
+            ),
+        }
+    }
+}
+
+impl Refusal for ChangeLayerError {
+    fn status_and_code(&self) -> (axum::http::StatusCode, gr_control_http_types::ErrorCode) {
+        match self {
+            Self::NoSuchLayer(_) => (
+                axum::http::StatusCode::NOT_FOUND,
+                gr_control_http_types::ErrorCode::NoSuchLayer,
+            ),
+            Self::NotSupportedInLayer { .. } => (
+                axum::http::StatusCode::CONFLICT,
+                gr_control_http_types::ErrorCode::NotSupportedInLayer,
+            ),
+            Self::Apply(error) => error.status_and_code(),
+        }
+    }
+}
+
+impl Refusal for RemoveIdentityError {
+    fn status_and_code(&self) -> (axum::http::StatusCode, gr_control_http_types::ErrorCode) {
+        match self {
+            Self::NotInLayer { .. } => (
+                axum::http::StatusCode::NOT_FOUND,
+                gr_control_http_types::ErrorCode::NotInLayer,
+            ),
+            Self::Change(error) => error.status_and_code(),
+        }
+    }
+}
+
 /// The answer to a change to the settings.
-async fn settings_answer(change: SettingsFuture<'_>) -> axum::response::Response {
-    let (status, code, message) = match change.await {
+async fn settings_answer<Error: Refusal>(
+    change: SettingsFuture<'_, Error>,
+) -> axum::response::Response {
+    match change.await {
         Ok(revision) => {
             let applied = gr_control_http_types::Applied { revision };
-            return axum::response::IntoResponse::into_response(axum::Json(applied));
+            axum::response::IntoResponse::into_response(axum::Json(applied))
         }
-        Err(SettingsError::NoSuchLayer(layer)) => (
-            axum::http::StatusCode::NOT_FOUND,
-            gr_control_http_types::ErrorCode::NoSuchLayer,
-            format!("the settings have no layer {layer}"),
-        ),
-        Err(SettingsError::NotSupportedInLayer(message)) => (
-            axum::http::StatusCode::CONFLICT,
-            gr_control_http_types::ErrorCode::NotSupportedInLayer,
-            message,
-        ),
-        Err(SettingsError::NotInLayer(message)) => (
-            axum::http::StatusCode::NOT_FOUND,
-            gr_control_http_types::ErrorCode::NotInLayer,
-            message,
-        ),
-        Err(SettingsError::Invalid(message)) => (
-            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-            gr_control_http_types::ErrorCode::InvalidSettings,
-            message,
-        ),
-        Err(SettingsError::Failed(message)) => (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            gr_control_http_types::ErrorCode::Failed,
-            message,
-        ),
-    };
-    error(status, code, message)
+        Err(refusal) => {
+            let (status, code) = refusal.status_and_code();
+            error(status, code, refusal.to_string())
+        }
+    }
 }
 
 /// The answer to a body that isn't what the path takes.

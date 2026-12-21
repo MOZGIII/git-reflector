@@ -12,6 +12,7 @@ gr-config-reload = { workspace = true }
 gr-config-reload-bringup = { workspace = true }
 gr-control-bringup = { workspace = true }
 gr-control-http = { workspace = true }
+gr-control-settings = { workspace = true }
 gr-control-state = { workspace = true }
 gr-control-store = { workspace = true }
 gr-control-unknown-keys = { workspace = true }

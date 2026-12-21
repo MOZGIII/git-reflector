@@ -1,0 +1,282 @@
+//! The settings as the control API shows and changes them: what the configuration file and
+//! the runtime layer come to, and what each request does to one layer or the other. Putting
+//! settings in use is somebody else's, behind [`Layers`].
+
+/// The settings that `file`, the configuration file at `config_path` as it is written, and
+/// `runtime` over it come to, with the layer each item is from.
+pub fn view(
+    config_path: &std::path::Path,
+    file: &gr_config::file::Config,
+    runtime: &gr_config::file::Layer,
+) -> gr_control_state::Settings {
+    let keys = |identities: &std::collections::BTreeMap<String, Vec<String>>| {
+        identities.values().map(Vec::len).sum::<usize>()
+    };
+    let layers = vec![
+        gr_control_state::Layer {
+            name: gr_control_http_types::CONFIG_LAYER.to_owned(),
+            source: gr_control_state::LayerSource::File {
+                path: config_path.display().to_string(),
+            },
+            items: keys(&file.identities) + file.repositories.len(),
+        },
+        gr_control_state::Layer {
+            name: gr_control_http_types::RUNTIME_LAYER.to_owned(),
+            source: gr_control_state::LayerSource::Runtime,
+            items: keys(&runtime.identities) + runtime.repositories.len(),
+        },
+    ];
+    let mut identities = std::collections::BTreeMap::<String, Vec<_>>::new();
+    for (layer, layer_identities) in [
+        (gr_control_http_types::CONFIG_LAYER, &file.identities),
+        (gr_control_http_types::RUNTIME_LAYER, &runtime.identities),
+    ] {
+        for (name, keys) in layer_identities {
+            let shown = identities.entry(name.clone()).or_default();
+            for key in keys {
+                // A key a lower layer has already is that layer's, as in the merge.
+                if !shown
+                    .iter()
+                    .any(|have: &gr_control_state::IdentityKey| &have.key == key)
+                {
+                    shown.push(gr_control_state::IdentityKey {
+                        key: key.clone(),
+                        layer: layer.to_owned(),
+                    });
+                }
+            }
+        }
+    }
+    let rules = |layer: &str, rules: &[gr_config::file::Repository]| {
+        rules
+            .iter()
+            .map(|rule| gr_control_state::LayeredRepositoryRule {
+                layer: layer.to_owned(),
+                rule: gr_control_state::RepositoryRule {
+                    identities: rule.identities.clone(),
+                    url: rule.url.clone(),
+                    allow: match rule.allow {
+                        gr_config::file::Permission::Ro => gr_control_state::Permission::Ro,
+                        gr_config::file::Permission::Rw => gr_control_state::Permission::Rw,
+                    },
+                    upstream_credential: rule.upstream_credential.clone(),
+                    push_refs: rule.push_refs.clone(),
+                    allow_delete: rule.allow_delete,
+                    confirm: rule.confirm,
+                },
+            })
+            .collect::<Vec<_>>()
+    };
+    // The runtime layer's rules are tried first.
+    let mut repositories = rules(gr_control_http_types::RUNTIME_LAYER, &runtime.repositories);
+    repositories.extend(rules(
+        gr_control_http_types::CONFIG_LAYER,
+        &file.repositories,
+    ));
+    gr_control_state::Settings {
+        layers,
+        identities,
+        repositories,
+    }
+}
+
+/// Puts the reflector's layers in use.
+pub trait Layers: std::fmt::Debug + Send + Sync {
+    /// Makes `change` to the runtime layer and puts the configuration file with the result
+    /// over it in use, if the two are valid together; the runtime layer stays as it was
+    /// otherwise.
+    fn change_runtime<'a>(&'a self, change: RuntimeChange<'a>) -> ApplyFuture<'a>;
+
+    /// Adds `key` to `identity` in the configuration file, and puts the file in use.
+    fn add_key_to_file<'a>(
+        &'a self,
+        identity: gr_policy::IdentityName,
+        key: ssh_key::PublicKey,
+    ) -> ApplyFuture<'a>;
+}
+
+/// A change to the runtime layer. It may find that the layer doesn't have what it was to
+/// take out, which it says with what that was.
+pub type RuntimeChange<'a> =
+    Box<dyn FnOnce(&mut gr_config::file::Layer) -> Result<(), NotInLayer> + Send + 'a>;
+
+/// The layer doesn't have what a change was to take out of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotInLayer;
+
+/// Settings on their way into use: the revision of the state that shows them, or why they
+/// didn't go in use.
+pub type ApplyFuture<'a> = futures::future::BoxFuture<
+    'a,
+    Result<Result<gr_control_state::Revision, NotInLayer>, gr_control_http::ApplyError>,
+>;
+
+/// The control API's changes to the settings, each done to the layer it names.
+#[derive(Debug)]
+pub struct Settings<Layers> {
+    /// What puts the layers in use.
+    pub layers: Layers,
+}
+
+/// The answer to a change of a kind the configuration file's layer doesn't take yet.
+fn file_layer_takes_only_keys(what: &'static str) -> gr_control_http::ChangeLayerError {
+    gr_control_http::ChangeLayerError::NotSupportedInLayer {
+        layer: gr_control_http_types::CONFIG_LAYER.to_owned(),
+        what,
+    }
+}
+
+impl<Layers: self::Layers> Settings<Layers> {
+    /// Makes `change`, which takes nothing out, to the runtime layer.
+    async fn add_to_runtime(
+        &self,
+        change: impl FnOnce(&mut gr_config::file::Layer) + Send,
+    ) -> Result<gr_control_state::Revision, gr_control_http::ApplyError> {
+        let change: RuntimeChange<'_> = Box::new(move |runtime| {
+            change(runtime);
+            Ok(())
+        });
+        let applied = self.layers.change_runtime(change).await?;
+        // A change that takes nothing out always finds what it needs.
+        applied.map_err(|NotInLayer| {
+            gr_control_http::ApplyError::Failed("the runtime layer refused an addition".to_owned())
+        })
+    }
+}
+
+impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
+    fn add_identity_key<'a>(
+        &'a self,
+        layer: &'a str,
+        identity: &'a str,
+        key: &'a str,
+    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
+        Box::pin(async move {
+            match layer {
+                gr_control_http_types::CONFIG_LAYER => {
+                    let invalid = |error: &dyn std::fmt::Display| {
+                        gr_control_http::ApplyError::Invalid(error.to_string())
+                    };
+                    let identity = identity.parse().map_err(|error| invalid(&error))?;
+                    let key = ssh_key::PublicKey::from_openssh(key.trim())
+                        .map_err(|error| invalid(&error))?;
+                    let applied = self.layers.add_key_to_file(identity, key).await?;
+                    applied.map_err(|NotInLayer| {
+                        let failed = "the configuration file refused an addition".to_owned();
+                        gr_control_http::ApplyError::Failed(failed).into()
+                    })
+                }
+                gr_control_http_types::RUNTIME_LAYER => Ok(self
+                    .add_to_runtime(|runtime| {
+                        let keys = runtime.identities.entry(identity.to_owned()).or_default();
+                        let key = key.trim().to_owned();
+                        if !keys.contains(&key) {
+                            keys.push(key);
+                        }
+                    })
+                    .await?),
+                other => Err(gr_control_http::ChangeLayerError::NoSuchLayer(
+                    other.to_owned(),
+                )),
+            }
+        })
+    }
+
+    fn remove_identity<'a>(
+        &'a self,
+        layer: &'a str,
+        identity: &'a str,
+    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::RemoveIdentityError> {
+        Box::pin(async move {
+            match layer {
+                gr_control_http_types::CONFIG_LAYER => {
+                    Err(file_layer_takes_only_keys("taking an identity out of it").into())
+                }
+                gr_control_http_types::RUNTIME_LAYER => {
+                    let change: RuntimeChange<'_> = Box::new(move |runtime| {
+                        runtime
+                            .identities
+                            .remove(identity)
+                            .map(|_| ())
+                            .ok_or(NotInLayer)
+                    });
+                    let applied = self
+                        .layers
+                        .change_runtime(change)
+                        .await
+                        .map_err(gr_control_http::ChangeLayerError::from)?;
+                    applied.map_err(
+                        |NotInLayer| gr_control_http::RemoveIdentityError::NotInLayer {
+                            layer: layer.to_owned(),
+                            identity: identity.to_owned(),
+                        },
+                    )
+                }
+                other => {
+                    Err(gr_control_http::ChangeLayerError::NoSuchLayer(other.to_owned()).into())
+                }
+            }
+        })
+    }
+
+    fn add_repository<'a>(
+        &'a self,
+        layer: &'a str,
+        rule: gr_control_state::RepositoryRule,
+    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
+        Box::pin(async move {
+            match layer {
+                gr_control_http_types::CONFIG_LAYER => {
+                    Err(file_layer_takes_only_keys("adding an access rule to it"))
+                }
+                gr_control_http_types::RUNTIME_LAYER => Ok(self
+                    .add_to_runtime(|runtime| runtime.repositories.insert(0, written_rule(rule)))
+                    .await?),
+                other => Err(gr_control_http::ChangeLayerError::NoSuchLayer(
+                    other.to_owned(),
+                )),
+            }
+        })
+    }
+
+    fn clear_layer<'a>(
+        &'a self,
+        layer: &'a str,
+    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
+        Box::pin(async move {
+            match layer {
+                gr_control_http_types::CONFIG_LAYER => {
+                    Err(file_layer_takes_only_keys("emptying it"))
+                }
+                gr_control_http_types::RUNTIME_LAYER => Ok(self
+                    .add_to_runtime(|runtime| *runtime = gr_config::file::Layer::default())
+                    .await?),
+                other => Err(gr_control_http::ChangeLayerError::NoSuchLayer(
+                    other.to_owned(),
+                )),
+            }
+        })
+    }
+
+    fn reset(&self) -> gr_control_http::SettingsFuture<'_, gr_control_http::ApplyError> {
+        // The configuration file is read anew whenever settings go in use, so emptying what
+        // isn't a file is the whole of it.
+        Box::pin(self.add_to_runtime(|runtime| *runtime = gr_config::file::Layer::default()))
+    }
+}
+
+/// `rule` as a configuration file writes one.
+fn written_rule(rule: gr_control_state::RepositoryRule) -> gr_config::file::Repository {
+    gr_config::file::Repository {
+        identities: rule.identities,
+        url: rule.url,
+        allow: match rule.allow {
+            gr_control_state::Permission::Ro => gr_config::file::Permission::Ro,
+            gr_control_state::Permission::Rw => gr_config::file::Permission::Rw,
+        },
+        upstream_credential: rule.upstream_credential,
+        push_refs: rule.push_refs,
+        allow_delete: rule.allow_delete,
+        confirm: rule.confirm,
+    }
+}

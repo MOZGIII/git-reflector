@@ -131,22 +131,19 @@ impl FakeSettings {
         &self,
         layer: &str,
         what: String,
-    ) -> Result<gr_control_state::Revision, super::SettingsError> {
+    ) -> Result<gr_control_state::Revision, super::ChangeLayerError> {
         if layer == "nowhere" {
-            return Err(super::SettingsError::NoSuchLayer(layer.to_owned()));
+            return Err(super::ChangeLayerError::NoSuchLayer(layer.to_owned()));
         }
         if layer == "config" {
-            return Err(super::SettingsError::NotSupportedInLayer(
-                "not in a file".to_owned(),
-            ));
-        }
-        if what.contains("nobody") {
-            return Err(super::SettingsError::NotInLayer(
-                "no identity nobody".to_owned(),
-            ));
+            return Err(super::ChangeLayerError::NotSupportedInLayer {
+                layer: layer.to_owned(),
+                what: "that",
+            });
         }
         if what.contains("not-a-key") {
-            return Err(super::SettingsError::Invalid("that is no key".to_owned()));
+            let invalid = super::ApplyError::Invalid("that is no key".to_owned());
+            return Err(invalid.into());
         }
         let mut settings = self.store.snapshot().state.settings;
         settings.layers.push(gr_control_state::Layer {
@@ -167,7 +164,7 @@ impl super::Settings for FakeSettings {
         layer: &'a str,
         identity: &'a str,
         key: &'a str,
-    ) -> super::SettingsFuture<'a> {
+    ) -> super::SettingsFuture<'a, super::ChangeLayerError> {
         Box::pin(std::future::ready(
             self.change(layer, format!("add key {key} to {identity}")),
         ))
@@ -177,29 +174,41 @@ impl super::Settings for FakeSettings {
         &'a self,
         layer: &'a str,
         identity: &'a str,
-    ) -> super::SettingsFuture<'a> {
-        Box::pin(std::future::ready(
-            self.change(layer, format!("remove {identity}")),
-        ))
+    ) -> super::SettingsFuture<'a, super::RemoveIdentityError> {
+        Box::pin(std::future::ready(if identity == "nobody" {
+            Err(super::RemoveIdentityError::NotInLayer {
+                layer: layer.to_owned(),
+                identity: identity.to_owned(),
+            })
+        } else {
+            self.change(layer, format!("remove {identity}"))
+                .map_err(Into::into)
+        }))
     }
 
     fn add_repository<'a>(
         &'a self,
         layer: &'a str,
         rule: gr_control_state::RepositoryRule,
-    ) -> super::SettingsFuture<'a> {
+    ) -> super::SettingsFuture<'a, super::ChangeLayerError> {
         Box::pin(std::future::ready(self.change(
             layer,
             format!("add rule {} {:?}", rule.url, rule.allow),
         )))
     }
 
-    fn clear_layer<'a>(&'a self, layer: &'a str) -> super::SettingsFuture<'a> {
+    fn clear_layer<'a>(
+        &'a self,
+        layer: &'a str,
+    ) -> super::SettingsFuture<'a, super::ChangeLayerError> {
         Box::pin(std::future::ready(self.change(layer, "clear".to_owned())))
     }
 
-    fn reset(&self) -> super::SettingsFuture<'_> {
-        Box::pin(std::future::ready(self.change("all", "reset".to_owned())))
+    fn reset(&self) -> super::SettingsFuture<'_, super::ApplyError> {
+        Box::pin(std::future::ready(
+            self.change("all", "reset".to_owned())
+                .map_err(|_| super::ApplyError::Failed("the reset failed".to_owned())),
+        ))
     }
 }
 

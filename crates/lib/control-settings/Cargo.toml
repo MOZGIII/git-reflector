@@ -1,0 +1,18 @@
+[package]
+name = "gr-control-settings"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-config = { workspace = true }
+gr-control-http = { workspace = true }
+gr-control-http-types = { workspace = true }
+gr-control-state = { workspace = true }
+gr-policy = { workspace = true }
+
+futures = { workspace = true }
+ssh-key = { workspace = true }
+
+[lints]
+workspace = true

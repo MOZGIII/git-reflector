@@ -598,9 +598,6 @@ fn serve(
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// The name of the settings' layer that requests to the control API fill.
-const RUNTIME_LAYER: &str = "runtime";
-
 /// Why `control` failed.
 #[derive(Debug, thiserror::Error)]
 enum ControlCommandError {
@@ -684,7 +681,11 @@ fn control(
                 key,
             } => applied(client.add_identity_key(&layer, &identity, &key).await?)?,
             ControlCommand::RemoveIdentity { identity } => {
-                applied(client.remove_identity(RUNTIME_LAYER, &identity).await?)?;
+                applied(
+                    client
+                        .remove_identity(gr_control_http_types::RUNTIME_LAYER, &identity)
+                        .await?,
+                )?;
             }
             ControlCommand::AddRule {
                 identities,
@@ -707,9 +708,17 @@ fn control(
                     allow_delete: allow_delete.then_some(true),
                     confirm: confirm.then_some(true),
                 };
-                applied(client.add_repository_rule(RUNTIME_LAYER, &rule).await?)?;
+                applied(
+                    client
+                        .add_repository_rule(gr_control_http_types::RUNTIME_LAYER, &rule)
+                        .await?,
+                )?;
             }
-            ControlCommand::Clear => applied(client.clear_layer(RUNTIME_LAYER).await?)?,
+            ControlCommand::Clear => applied(
+                client
+                    .clear_layer(gr_control_http_types::RUNTIME_LAYER)
+                    .await?,
+            )?,
             ControlCommand::Reset => applied(client.reset_settings().await?)?,
             ControlCommand::Answer { id, answer } => {
                 let answer = match answer {

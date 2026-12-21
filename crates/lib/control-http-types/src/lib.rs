@@ -17,11 +17,14 @@ pub const METRICS_PATH: &str = "/metrics";
 /// The path of one prompt: the prompts' path, then the prompt's name.
 pub const PROMPT_PATH: &str = "/prompts/{id}";
 
-/// The query of the state's stream that says its client answers prompts.
-pub const ANSWERS_PROMPTS_QUERY: &str = "prompts=true";
-
 /// The path of one unknown key: the unknown keys' path, then the key's name.
 pub const UNKNOWN_KEY_PATH: &str = "/unknown-keys/{id}";
+
+/// The name of the settings' layer that is the configuration file.
+pub const CONFIG_LAYER: &str = "config";
+
+/// The name of the settings' layer that requests to the control API fill.
+pub const RUNTIME_LAYER: &str = "runtime";
 
 /// The path of one layer of the settings: the layers' path, then the layer's name.
 pub const LAYER_PATH: &str = "/layers/{layer}";

@@ -237,7 +237,7 @@ impl ConfigReload {
                 .collect();
             unknown_keys.forget_known(&known);
         }
-        let settings = settings::view(&self.config_path, file, runtime);
+        let settings = gr_control_settings::view(&self.config_path, file, runtime);
         match state.apply(gr_control_state::Change::SettingsChanged { settings }) {
             Ok(revision) => Some(revision),
             Err(error) => {
@@ -390,12 +390,14 @@ pub async fn start(
     };
     // The control API starts before there is anything to change the settings with, and is
     // handed it once there is.
-    let late_settings = std::sync::Arc::new(settings::Late::default());
+    let late_layers = settings::LateLayers::default();
     let control = match gr_config_loader::control_socket(&config) {
         Some(socket) => match gr_control_bringup::start(
             socket,
             version,
-            std::sync::Arc::<settings::Late>::clone(&late_settings),
+            std::sync::Arc::new(gr_control_settings::Settings {
+                layers: late_layers.clone(),
+            }),
             gr_control_http::MetricsPage {
                 content_type: gr_metrics_prometheus::CONTENT_TYPE,
                 render: {
@@ -484,8 +486,8 @@ pub async fn start(
             .map(|control| std::sync::Arc::clone(&control.unknown_keys)),
     });
     reload.show_settings(&file, &gr_config::file::Layer::default());
-    late_settings.set(std::sync::Arc::clone(&reload));
-    let reload = gr_config_reload_bringup::start(settings::Shared(reload));
+    late_layers.set(std::sync::Arc::clone(&reload));
+    let reload = gr_config_reload_bringup::start(settings::SharedReload(reload));
     Ok(Started {
         addr: server.addr,
         server: server.task,
