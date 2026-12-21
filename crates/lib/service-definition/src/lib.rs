@@ -198,6 +198,75 @@ mod tests {
         );
     }
 
+    /// A definition with plain paths.
+    fn plain_definition() -> super::Definition {
+        super::Definition {
+            exe: "/usr/local/bin/git-reflector".into(),
+            config: "/etc/git-reflector/config.toml".into(),
+            agent_socket: Some("/run/user/1000/ssh-agent.socket".into()),
+            stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
+        }
+    }
+
+    #[test]
+    fn the_whole_systemd_unit() {
+        assert_eq!(
+            plain_definition().systemd_unit(),
+            indoc::indoc! {r#"
+                [Unit]
+                Description=git-reflector: a git proxy for git over SSH
+                After=network.target
+
+                [Service]
+                ExecStart="/usr/local/bin/git-reflector" "--config" "/etc/git-reflector/config.toml" "serve"
+                Environment="SSH_AUTH_SOCK=/run/user/1000/ssh-agent.socket"
+                Restart=on-failure
+                TimeoutStopSec=75
+
+                [Install]
+                WantedBy=default.target
+            "#}
+        );
+    }
+
+    #[test]
+    fn the_whole_launchd_plist() {
+        assert_eq!(
+            plain_definition().launchd_plist(std::path::Path::new("/Users/a/Library/Logs/g.log")),
+            indoc::indoc! {r#"
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+                    "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+                <plist version="1.0">
+                <dict>
+                    <key>Label</key>
+                    <string>git-reflector</string>
+                    <key>ProgramArguments</key>
+                    <array>
+                        <string>/usr/local/bin/git-reflector</string>
+                        <string>--config</string>
+                        <string>/etc/git-reflector/config.toml</string>
+                        <string>serve</string>
+                    </array>
+                    <key>RunAtLoad</key>
+                    <true/>
+                    <key>KeepAlive</key>
+                    <dict>
+                        <key>SuccessfulExit</key>
+                        <false/>
+                    </dict>
+                    <key>ExitTimeOut</key>
+                    <integer>75</integer>
+                    <key>StandardOutPath</key>
+                    <string>/Users/a/Library/Logs/g.log</string>
+                    <key>StandardErrorPath</key>
+                    <string>/Users/a/Library/Logs/g.log</string>
+                </dict>
+                </plist>
+            "#}
+        );
+    }
+
     #[test]
     fn launchd_plist() {
         let plist =

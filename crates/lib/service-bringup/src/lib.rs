@@ -1,6 +1,9 @@
 //! Bringup for the reflector as a service of the user's own service manager: installing it,
 //! removing it, and showing its status, through systemd on Linux and launchd on macOS.
 
+#[cfg(test)]
+mod tests;
+
 /// What to do with the service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -109,6 +112,47 @@ pub enum UserIdError {
     Output(String),
 }
 
+/// Where the service goes on this machine, and with which service manager.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Host {
+    /// systemd, with the directory of the user's units.
+    Systemd {
+        /// The directory the user's units are in.
+        units_dir: std::path::PathBuf,
+    },
+
+    /// launchd, with the user's home directory and ID.
+    Launchd {
+        /// The user's home directory.
+        home: std::path::PathBuf,
+
+        /// The user's numeric ID, which names their launchd domain.
+        user_id: u32,
+    },
+}
+
+impl Host {
+    /// This machine, for the current user.
+    fn current() -> Result<Self, Error> {
+        let manager = gr_service_definition::ServiceManager::current().ok_or(Error::Unsupported)?;
+        let home = dirs::home_dir().ok_or(Error::NoServiceDir)?;
+        Ok(match manager {
+            gr_service_definition::ServiceManager::Systemd => Self::Systemd {
+                units_dir: dirs::config_dir()
+                    .ok_or(Error::NoServiceDir)?
+                    .join("systemd/user"),
+            },
+            gr_service_definition::ServiceManager::Launchd => Self::Launchd {
+                home,
+                user_id: user_id()?,
+            },
+        })
+    }
+}
+
+/// Runs a service manager command, given as a program and its arguments.
+type Execute<'a> = &'a mut dyn FnMut(&str, &[&str]) -> Result<(), RunCommandError>;
+
 /// Does `action` for the reflector as a service of the current user, which runs this binary
 /// with the configuration at `config_path` and gets `stop_timeout` to stop. What a user is to
 /// see, the commands run and where things went, goes to `say` a line at a time.
@@ -118,22 +162,41 @@ pub fn run(
     stop_timeout: gr_nonzero_duration::NonZeroDuration,
     say: &mut dyn FnMut(String),
 ) -> Result<(), Error> {
-    let manager = gr_service_definition::ServiceManager::current().ok_or(Error::Unsupported)?;
-    let home = dirs::home_dir().ok_or(Error::NoServiceDir)?;
-    match manager {
-        gr_service_definition::ServiceManager::Systemd => {
-            let dir = dirs::config_dir()
-                .ok_or(Error::NoServiceDir)?
-                .join("systemd/user");
-            let unit = dir.join(format!("{}.service", gr_service_definition::NAME));
+    let host = Host::current()?;
+    apply(
+        &host,
+        action,
+        &|pass_agent| definition(config_path, pass_agent, stop_timeout),
+        say,
+        &mut execute,
+    )
+}
+
+/// Does `action` on `host`. `definition` gives what the service runs, and is told whether the
+/// current SSH agent socket is to go along; `execute` runs the service manager's commands.
+fn apply(
+    host: &Host,
+    action: Action,
+    definition: &dyn Fn(bool) -> Result<gr_service_definition::Definition, DefinitionError>,
+    say: &mut dyn FnMut(String),
+    execute: Execute<'_>,
+) -> Result<(), Error> {
+    match host {
+        Host::Systemd { units_dir } => {
             let unit_name = format!("{}.service", gr_service_definition::NAME);
+            let unit = units_dir.join(&unit_name);
             match action {
                 Action::Install => {
-                    let service = definition(config_path, true, stop_timeout)?;
-                    write_service_file(&dir, &unit, &service.systemd_unit())?;
-                    run_command(say, "systemctl", &["--user", "daemon-reload"])?;
-                    run_command(say, "systemctl", &["--user", "enable", &unit_name])?;
-                    run_command(say, "systemctl", &["--user", "restart", &unit_name])?;
+                    let service = definition(true)?;
+                    write_service_file(units_dir, &unit, &service.systemd_unit())?;
+                    run_command(say, execute, "systemctl", &["--user", "daemon-reload"])?;
+                    run_command(say, execute, "systemctl", &["--user", "enable", &unit_name])?;
+                    run_command(
+                        say,
+                        execute,
+                        "systemctl",
+                        &["--user", "restart", &unit_name],
+                    )?;
                     say(format!("installed {}", unit.display()));
                     say(format!("logs: journalctl --user -u {unit_name}"));
                     say(
@@ -146,34 +209,37 @@ pub fn run(
                     // A unit that isn't running or enabled is fine to remove all the same.
                     let _ = run_command(
                         say,
+                        execute,
                         "systemctl",
                         &["--user", "disable", "--now", &unit_name],
                     );
                     remove_service_file(&unit)?;
-                    run_command(say, "systemctl", &["--user", "daemon-reload"])?;
+                    run_command(say, execute, "systemctl", &["--user", "daemon-reload"])?;
                     say(format!("removed {}", unit.display()));
                 }
                 Action::Status => {
                     // `status` exits non-zero for a stopped unit, which is still an answer.
-                    let _ = run_command(say, "systemctl", &["--user", "status", &unit_name]);
+                    let _ =
+                        run_command(say, execute, "systemctl", &["--user", "status", &unit_name]);
                 }
             }
         }
-        gr_service_definition::ServiceManager::Launchd => {
+        Host::Launchd { home, user_id } => {
             let dir = home.join("Library/LaunchAgents");
             let plist = dir.join(format!("{}.plist", gr_service_definition::NAME));
-            let domain = format!("gui/{}", user_id()?);
+            let domain = format!("gui/{user_id}");
             let target = format!("{domain}/{}", gr_service_definition::NAME);
             match action {
                 Action::Install => {
-                    let service = definition(config_path, false, stop_timeout)?;
+                    let service = definition(false)?;
                     let log =
                         home.join(format!("Library/Logs/{}.log", gr_service_definition::NAME));
                     // An agent loaded already has to go before the new one can come in.
-                    let _ = run_command(say, "launchctl", &["bootout", &target]);
+                    let _ = run_command(say, execute, "launchctl", &["bootout", &target]);
                     write_service_file(&dir, &plist, &service.launchd_plist(&log))?;
                     run_command(
                         say,
+                        execute,
                         "launchctl",
                         &["bootstrap", &domain, &plist.display().to_string()],
                     )?;
@@ -181,12 +247,12 @@ pub fn run(
                     say(format!("logs: {}", log.display()));
                 }
                 Action::Uninstall => {
-                    let _ = run_command(say, "launchctl", &["bootout", &target]);
+                    let _ = run_command(say, execute, "launchctl", &["bootout", &target]);
                     remove_service_file(&plist)?;
                     say(format!("removed {}", plist.display()));
                 }
                 Action::Status => {
-                    let _ = run_command(say, "launchctl", &["print", &target]);
+                    let _ = run_command(say, execute, "launchctl", &["print", &target]);
                 }
             }
         }
@@ -273,14 +339,20 @@ fn remove_service_file(path: &std::path::Path) -> Result<(), FileError> {
     }
 }
 
-/// Runs `program` with `args`, showing the command, and fails if it does.
+/// Shows the command `program` with `args` and runs it with `execute`.
 fn run_command(
     say: &mut dyn FnMut(String),
+    execute: Execute<'_>,
     program: &str,
     args: &[&str],
 ) -> Result<(), RunCommandError> {
+    say(format!("$ {program} {}", args.join(" ")));
+    execute(program, args)
+}
+
+/// Runs `program` with `args`, and fails if it does.
+fn execute(program: &str, args: &[&str]) -> Result<(), RunCommandError> {
     let command = format!("{program} {}", args.join(" "));
-    say(format!("$ {command}"));
     let status = std::process::Command::new(program)
         .args(args)
         .status()
