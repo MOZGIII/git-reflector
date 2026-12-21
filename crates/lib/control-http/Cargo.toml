@@ -9,6 +9,7 @@ gr-control-http-types = { workspace = true }
 gr-control-state = { workspace = true }
 gr-control-store = { workspace = true }
 gr-control-transfers = { workspace = true }
+gr-control-unknown-keys = { workspace = true }
 
 aide = { workspace = true, features = ["axum", "axum-json"] }
 axum = { workspace = true, features = ["http1", "json", "tokio"] }
@@ -23,6 +24,7 @@ tracing = { workspace = true }
 gr-ssh-server = { workspace = true }
 
 envfury = { workspace = true }
+ssh-key = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread"] }
 tokio-util = { workspace = true }
 

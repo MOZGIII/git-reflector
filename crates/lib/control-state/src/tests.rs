@@ -102,7 +102,7 @@ fn a_snapshot_is_one_json_object_with_its_type() {
          {\"1\":{\"identity\":\"alice\",\"peer\":\"192.0.2.7:50000\",\
          \"service\":\"git-upload-pack\",\"repository\":\"git@github.com:org/repo.git\",\
          \"started_at\":1800000000,\"relayed\":{\"bytes_to_upstream\":0,\"bytes_to_client\":0}}},\
-         \"settings\":{\"layers\":[],\"identities\":{},\"repositories\":[]}}}"
+         \"settings\":{\"layers\":[],\"identities\":{},\"repositories\":[]},\"unknown_keys\":{}}}"
     );
     assert_eq!(
         serde_json::from_str::<super::Message>(&json).unwrap(),
@@ -221,5 +221,50 @@ fn settings_change_as_a_whole() {
             revision: super::Revision(2),
             change,
         })
+    );
+}
+
+#[test]
+fn unknown_keys_come_are_seen_again_and_go() {
+    let unknown_key = |attempts| super::UnknownKey {
+        key: "ssh-ed25519 AAAA".to_owned(),
+        fingerprint: "SHA256:abc".to_owned(),
+        attempts,
+        first_seen: 1_800_000_000,
+        last_seen: 1_800_000_000 + attempts,
+        last_peer: "192.0.2.9:40000".parse().unwrap(),
+        last_user: "git".to_owned(),
+    };
+    let id = super::UnknownKeyId(4);
+    let mut state = super::State::default();
+    state
+        .apply(&super::Change::UnknownKeySeen {
+            id,
+            unknown_key: unknown_key(1),
+        })
+        .unwrap();
+    // Seen again, it is replaced by what is known of it now.
+    let again = super::Change::UnknownKeySeen {
+        id,
+        unknown_key: unknown_key(5),
+    };
+    state.apply(&again).unwrap();
+    assert_eq!(state.unknown_keys.len(), 1);
+    assert_eq!(state.unknown_keys[&id].attempts, 5);
+    let json = serde_json::to_string(&again).unwrap();
+    assert_eq!(
+        json,
+        "{\"type\":\"unknown_key_seen\",\"id\":\"4\",\"unknown_key\":{\"key\":\"ssh-ed25519 AAAA\",\
+         \"fingerprint\":\"SHA256:abc\",\"attempts\":5,\"first_seen\":1800000000,\
+         \"last_seen\":1800000005,\"last_peer\":\"192.0.2.9:40000\",\"last_user\":\"git\"}}"
+    );
+    assert_eq!(serde_json::from_str::<super::Change>(&json).unwrap(), again);
+
+    let forgotten = super::Change::UnknownKeyForgotten { id };
+    state.apply(&forgotten).unwrap();
+    assert!(state.unknown_keys.is_empty());
+    assert_eq!(
+        state.apply(&forgotten),
+        Err(super::ApplyError::NoUnknownKey(id))
     );
 }

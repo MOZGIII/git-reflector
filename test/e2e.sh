@@ -380,6 +380,13 @@ if grep -q "the request was terminated" "$W/held.err" && [ "$TOOK" -le 3 ]; then
 else bad "the terminated fetch (${TOOK}s)"; cat "$W/held.err"; fi
 for _ in $(seq 50); do control state 2>/dev/null | grep -q '"transfers":{}' && break; sleep 0.1; done
 expect_ok "the state loses the transfer" bash -c "'$BIN' -c '$W/reflector/limits.toml' control state | grep -q '\"transfers\":{}'"
+# A key that belongs to no identity is turned away, and is in the state for someone to decide.
+ssh-keygen -q -t ed25519 -N '' -f "$W/stranger" -C "stranger"
+expect_deny "a key that belongs to no identity is turned away" "Permission denied" lsr stranger /up/myorg/backend.git
+STATE=$(control state 2>&1 || true)
+if grep -q "\"unknown_keys\":{\"1\":{\"key\":\"$(cut -d' ' -f1,2 "$W/stranger.pub")\"" <<<"$STATE" && grep -q '"last_user":"git"' <<<"$STATE"; then
+  ok "the key it offered is in the state"
+else bad "the unknown key isn't in the state"; echo "       $STATE"; fi
 expect_deny "a transfer that isn't there can't be terminated" "there is no transfer 999" control terminate 999
 if grep -q '"reason":"the request was terminated"' "$W/reflector/audit.jsonl"; then ok "the audit log records the termination"; else bad "no termination in the audit log"; fi
 for _ in $(seq 50); do grep -q '"type":"transfer_ended"' "$W/follow.out" && break; sleep 0.1; done

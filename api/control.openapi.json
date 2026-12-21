@@ -78,6 +78,41 @@
         }
       }
     },
+    "/unknown-keys/{id}": {
+      "delete": {
+        "summary": "Stop keeping an unknown key",
+        "description": "Takes a key that belongs to no identity out of the state: someone looked at it and doesn't want it. Offered again, it is kept again. A key that is added to an identity leaves the state by itself.",
+        "operationId": "forgetUnknownKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "description": "The key's name, as the state has it.",
+            "required": true,
+            "schema": {
+              "description": "The key's name, as the state has it.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The key is no longer kept."
+          },
+          "404": {
+            "description": "No unknown key of that name is kept.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/layers/{layer}/identities/{identity}/keys": {
       "post": {
         "summary": "Add a key to an identity in a layer",
@@ -687,6 +722,11 @@
             "const": "no_such_transfer"
           },
           {
+            "description": "No unknown key of that name is kept.",
+            "type": "string",
+            "const": "no_such_unknown_key"
+          },
+          {
             "description": "The request's body isn't what the path takes.",
             "type": "string",
             "const": "invalid_body"
@@ -1117,6 +1157,59 @@
             ]
           },
           {
+            "description": "A key that belongs to no identity was offered. The state has `unknown_key` under `id`\nfrom here on, in place of what it had there, if anything.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "The key's name.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/UnknownKeyId"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "const": "unknown_key_seen"
+              },
+              "unknown_key": {
+                "description": "The key, with when and from where it was offered.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/UnknownKey"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "unknown_key"
+            ]
+          },
+          {
+            "description": "An unknown key is no longer kept: it was dismissed, it belongs to an identity now, or\nnewer ones pushed it out. The state loses it.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "The key's name.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/UnknownKeyId"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "const": "unknown_key_forgotten"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          {
             "description": "A transfer ended. The state loses it.",
             "type": "object",
             "properties": {
@@ -1260,6 +1353,14 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/Transfer"
             }
+          },
+          "unknown_keys": {
+            "description": "The keys clients offered of late that belong to no identity, for someone to decide\nwhether one should. Only so many are kept: a new one pushes the one not seen for the\nlongest out.",
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/UnknownKey"
+            },
+            "default": {}
           }
         },
         "required": [
@@ -1320,6 +1421,72 @@
         "properties": {
           "id": {
             "description": "The transfer's name, as the state has it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "UnknownKey": {
+        "description": "A key a client offered that belongs to no identity.",
+        "type": "object",
+        "properties": {
+          "attempts": {
+            "description": "How many times it was offered.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "fingerprint": {
+            "description": "The key's SHA-256 fingerprint, as `ssh-keygen -l` prints it.",
+            "type": "string"
+          },
+          "first_seen": {
+            "description": "When it was first offered, in seconds of Unix time.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "key": {
+            "description": "The public key, in OpenSSH form: what adding it to an identity takes.",
+            "type": "string"
+          },
+          "last_peer": {
+            "description": "The address it was last offered from.",
+            "type": "string"
+          },
+          "last_seen": {
+            "description": "When it was last offered, in seconds of Unix time.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "last_user": {
+            "description": "The user name it was last offered with.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "fingerprint",
+          "attempts",
+          "first_seen",
+          "last_seen",
+          "last_peer",
+          "last_user"
+        ]
+      },
+      "UnknownKeyId": {
+        "description": "Names an unknown key among those of one run of the reflector. A client keeps it as it is and doesn't read into it.",
+        "type": "string"
+      },
+      "UnknownKeyPath": {
+        "description": "What an unknown key's path names.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The key's name, as the state has it.",
             "type": "string"
           }
         },

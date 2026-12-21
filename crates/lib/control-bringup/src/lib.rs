@@ -10,6 +10,9 @@ pub struct Started {
     /// What the server tells of its transfers, and what ends one.
     pub transfers: gr_control_transfers::Transfers,
 
+    /// What the server tells of the keys that belong to no identity.
+    pub unknown_keys: std::sync::Arc<gr_control_unknown_keys::UnknownKeys>,
+
     /// The socket the API is served on.
     pub socket: std::path::PathBuf,
 
@@ -89,10 +92,14 @@ pub async fn start(
     let uid = std::fs::metadata(&socket).map_err(failed)?.uid();
     tracing::info!("serving the control API on {}", socket.display());
     let (store, transfers) = state();
+    let unknown_keys = std::sync::Arc::new(gr_control_unknown_keys::UnknownKeys::new(
+        std::sync::Arc::clone(&store),
+    ));
     let api = gr_control_http::Api {
         store: std::sync::Arc::clone(&store),
         transfers: transfers.clone(),
         settings,
+        unknown_keys: std::sync::Arc::clone(&unknown_keys),
     };
     let version = version.to_owned();
     let task = tokio::spawn(async move {
@@ -101,6 +108,7 @@ pub async fn start(
     Ok(Started {
         store,
         transfers,
+        unknown_keys,
         socket,
         task,
     })

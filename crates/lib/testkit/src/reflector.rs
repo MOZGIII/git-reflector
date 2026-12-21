@@ -61,6 +61,9 @@ pub struct Reflector {
     /// Its transfers in progress, and what ends one.
     pub transfers: gr_control_transfers::Transfers,
 
+    /// The keys it turned away for belonging to no identity.
+    pub unknown_keys: std::sync::Arc<gr_control_unknown_keys::UnknownKeys>,
+
     /// How it is told to stop.
     pub shutdown: gr_ssh_server::ShutdownTokens,
 
@@ -94,6 +97,9 @@ impl Reflector {
             gr_control_state::InstanceId("test".to_owned()),
         ));
         let transfers = gr_control_transfers::Transfers::new(std::sync::Arc::clone(&state));
+        let unknown_keys = std::sync::Arc::new(gr_control_unknown_keys::UnknownKeys::new(
+            std::sync::Arc::clone(&state),
+        ));
         let shutdown = gr_ssh_server::ShutdownTokens::default();
         let started = gr_ssh_server_bringup::start(
             params,
@@ -104,6 +110,9 @@ impl Reflector {
                 audit: audit.clone(),
                 metrics: std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(&metrics),
                 activity: std::sync::Arc::new(transfers.clone()),
+                unknown_keys: std::sync::Arc::<gr_control_unknown_keys::UnknownKeys>::clone(
+                    &unknown_keys,
+                ),
             },
             shutdown.clone(),
         )
@@ -116,6 +125,7 @@ impl Reflector {
             metrics,
             state,
             transfers,
+            unknown_keys,
             shutdown,
             params: started.params,
             task: Some(started.task),

@@ -245,6 +245,12 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         let guest_key = gr_testkit::keys::generate();
         let guest_line = gr_testkit::keys::line(guest_key.public_key());
         assert!(!gr_testkit::Client::logs_in(started.addr, &guest_key).await);
+        // The key it offered is in the state, for someone to decide about.
+        let (_, state) = unix_http(&socket, "GET", "/state", None).await;
+        let state: serde_json::Value = serde_json::from_str(&state).unwrap();
+        let unknown = state["state"]["unknown_keys"].as_object().unwrap();
+        assert_eq!(unknown.len(), 1, "{unknown:?}");
+        assert_eq!(unknown.values().next().unwrap()["key"], guest_line);
         // The runtime layer gets the guest's key and a rule for it, and the guest fetches.
         let keys_path = "/layers/runtime/identities/guest/keys";
         let (status, body) = unix_http(
@@ -271,6 +277,10 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         let push = guest.run("git-receive-pack '/up/repo'", b"").await;
         assert_eq!(push.exit_status, Some(1), "{push:?}");
         guest.vanish().await;
+        // Now that the key belongs to an identity, it is no longer kept as unknown.
+        let (_, state) = unix_http(&socket, "GET", "/state", None).await;
+        let state: serde_json::Value = serde_json::from_str(&state).unwrap();
+        assert_eq!(state["state"]["unknown_keys"], serde_json::json!({}));
         let with_guest = settings(&socket).await;
         assert_eq!(with_guest["layers"][1]["items"], 2);
         assert_eq!(

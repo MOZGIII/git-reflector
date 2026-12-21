@@ -21,6 +21,90 @@ pub struct State {
     /// The settings the reflector runs from.
     #[serde(default)]
     pub settings: Settings,
+
+    /// The keys clients offered of late that belong to no identity, for someone to decide
+    /// whether one should. Only so many are kept: a new one pushes the one not seen for the
+    /// longest out.
+    #[serde(default)]
+    pub unknown_keys: std::collections::BTreeMap<UnknownKeyId, UnknownKey>,
+}
+
+/// Names an unknown key among those of one run of the reflector. In JSON it is a string, which
+/// a client keeps as it is and doesn't read into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UnknownKeyId(pub u64);
+
+impl serde::Serialize for UnknownKeyId {
+    fn serialize<Serializer: serde::Serializer>(
+        &self,
+        serializer: Serializer,
+    ) -> Result<Serializer::Ok, Serializer::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for UnknownKeyId {
+    fn deserialize<Deserializer: serde::Deserializer<'de>>(
+        deserializer: Deserializer,
+    ) -> Result<Self, Deserializer::Error> {
+        let text = <std::borrow::Cow<'de, str> as serde::Deserialize>::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+impl schemars::JsonSchema for UnknownKeyId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "UnknownKeyId".into()
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "description": "Names an unknown key among those of one run of the reflector. A \
+                            client keeps it as it is and doesn't read into it.",
+        })
+    }
+}
+
+impl std::fmt::Display for UnknownKeyId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::str::FromStr for UnknownKeyId {
+    type Err = std::num::ParseIntError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        s.parse().map(Self)
+    }
+}
+
+/// A key a client offered that belongs to no identity.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct UnknownKey {
+    /// The public key, in OpenSSH form: what adding it to an identity takes.
+    pub key: String,
+
+    /// The key's SHA-256 fingerprint, as `ssh-keygen -l` prints it.
+    pub fingerprint: String,
+
+    /// How many times it was offered.
+    pub attempts: u64,
+
+    /// When it was first offered, in seconds of Unix time.
+    pub first_seen: u64,
+
+    /// When it was last offered, in seconds of Unix time.
+    pub last_seen: u64,
+
+    /// The address it was last offered from.
+    pub last_peer: std::net::SocketAddr,
+
+    /// The user name it was last offered with.
+    pub last_user: String,
 }
 
 /// The settings the reflector runs from: what its layers come to together, with the layer each
@@ -291,6 +375,23 @@ pub enum Change {
         settings: Settings,
     },
 
+    /// A key that belongs to no identity was offered. The state has `unknown_key` under `id`
+    /// from here on, in place of what it had there, if anything.
+    UnknownKeySeen {
+        /// The key's name.
+        id: UnknownKeyId,
+
+        /// The key, with when and from where it was offered.
+        unknown_key: UnknownKey,
+    },
+
+    /// An unknown key is no longer kept: it was dismissed, it belongs to an identity now, or
+    /// newer ones pushed it out. The state loses it.
+    UnknownKeyForgotten {
+        /// The key's name.
+        id: UnknownKeyId,
+    },
+
     /// A transfer ended. The state loses it.
     TransferEnded {
         /// The transfer.
@@ -315,6 +416,10 @@ pub enum ApplyError {
     /// A transfer that isn't there was to progress or end.
     #[error("there is no transfer {0}")]
     NoTransfer(TransferId),
+
+    /// An unknown key that isn't there was to be forgotten.
+    #[error("there is no unknown key {0}")]
+    NoUnknownKey(UnknownKeyId),
 }
 
 impl State {
@@ -338,6 +443,14 @@ impl State {
             }
             Change::SettingsChanged { settings } => {
                 self.settings = settings.clone();
+            }
+            Change::UnknownKeySeen { id, unknown_key } => {
+                self.unknown_keys.insert(*id, unknown_key.clone());
+            }
+            Change::UnknownKeyForgotten { id } => {
+                self.unknown_keys
+                    .remove(id)
+                    .ok_or(ApplyError::NoUnknownKey(*id))?;
             }
             Change::TransferEnded { id, .. } => {
                 self.transfers

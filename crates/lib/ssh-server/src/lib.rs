@@ -7,6 +7,7 @@ pub mod command;
 mod identity_slots;
 pub mod metrics;
 mod relay;
+pub mod unknown_keys;
 
 use mitsein::prelude::*;
 
@@ -15,6 +16,7 @@ use self::identity_slots::{IdentitySlot, IdentitySlots};
 pub use self::activity::Activity;
 pub use self::command::Command;
 pub use self::metrics::Metrics;
+pub use self::unknown_keys::UnknownKeys;
 
 /// How long a client gets between a failed login attempt and the next.
 const AUTH_REJECTION_TIME: gr_nonzero_duration::NonZeroDuration =
@@ -136,6 +138,9 @@ pub struct Reports<Log> {
 
     /// Is told of each transfer as it goes, and may end one.
     pub activity: std::sync::Arc<dyn Activity>,
+
+    /// Is told of each key that belongs to no identity.
+    pub unknown_keys: std::sync::Arc<dyn UnknownKeys>,
 }
 
 /// Serves clients on `listener` until `shutdown` says to stop, then waits for every connection
@@ -154,6 +159,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
         audit,
         metrics,
         activity,
+        unknown_keys,
     } = reports;
     let configs = SessionConfigs::new(&host_keys);
 
@@ -195,6 +201,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
             audit: audit.clone(),
             metrics: std::sync::Arc::clone(&metrics),
             activity: std::sync::Arc::clone(&activity),
+            unknown_keys: std::sync::Arc::clone(&unknown_keys),
             identity_slots: identity_slots.clone(),
             login: LoginState::Pending(logged_in),
         };
@@ -386,6 +393,9 @@ struct Connection<Log> {
     /// What is told of the transfers.
     activity: std::sync::Arc<dyn Activity>,
 
+    /// What is told of the keys that belong to no identity.
+    unknown_keys: std::sync::Arc<dyn UnknownKeys>,
+
     /// The server's count of connections per identity.
     identity_slots: IdentitySlots,
 
@@ -441,7 +451,7 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
 
     async fn auth_publickey_offered(
         &mut self,
-        _user: &str,
+        user: &str,
         offer: russh::server::PublicKeyOffer<'_>,
     ) -> Result<russh::server::Auth, Self::Error> {
         Ok(if self.identify(offer.public_key).is_some() {
@@ -451,6 +461,11 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
             // is where its login ends.
             self.metrics
                 .login_finished(metrics::LoginResult::UnknownKey);
+            self.unknown_keys.seen(&unknown_keys::Attempt {
+                key: offer.public_key,
+                peer: self.peer,
+                user,
+            });
             russh::server::Auth::reject()
         })
     }
@@ -490,6 +505,11 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
                 tracing::info!(peer = %self.peer, user, %fingerprint, "unknown key refused");
                 self.metrics
                     .login_finished(metrics::LoginResult::UnknownKey);
+                self.unknown_keys.seen(&unknown_keys::Attempt {
+                    key: key.public_key,
+                    peer: self.peer,
+                    user,
+                });
                 Ok(russh::server::Auth::reject())
             }
         }

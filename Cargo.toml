@@ -21,6 +21,7 @@ gr-control-http-types = { path = "crates/lib/control-http-types" }
 gr-control-state = { path = "crates/lib/control-state" }
 gr-control-store = { path = "crates/lib/control-store" }
 gr-control-transfers = { path = "crates/lib/control-transfers" }
+gr-control-unknown-keys = { path = "crates/lib/control-unknown-keys" }
 gr-git-push-inspection = { path = "crates/lib/git-push-inspection" }
 gr-metrics-bringup = { path = "crates/lib/metrics-bringup" }
 gr-metrics-http = { path = "crates/lib/metrics-http" }

@@ -36,6 +36,9 @@ impl Served {
             settings: std::sync::Arc::new(FakeSettings {
                 store: std::sync::Arc::clone(&store),
             }),
+            unknown_keys: std::sync::Arc::new(gr_control_unknown_keys::UnknownKeys::new(
+                std::sync::Arc::clone(&store),
+            )),
             store,
         };
         let task = tokio::spawn(super::serve_unix(listener, uid, api.clone(), "1.2.3"));
@@ -336,7 +339,8 @@ async fn the_description_names_every_path_and_the_messages() {
             "/reset",
             "/state",
             "/state/stream",
-            "/transfers/{id}"
+            "/transfers/{id}",
+            "/unknown-keys/{id}"
         ]
     );
     assert!(paths["/transfers/{id}"]["delete"]["responses"]["404"].is_object());
@@ -379,6 +383,45 @@ async fn the_description_names_every_path_and_the_messages() {
     for target in found {
         let name = target.strip_prefix("#/components/schemas/").expect(&target);
         assert!(schemas.contains_key(name), "{target} leads nowhere");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unknown_key_is_in_the_state_until_it_is_forgotten() {
+    use gr_ssh_server::UnknownKeys as _;
+    let served = Served::start("unknown-keys");
+    let key = ssh_key::PublicKey::new(
+        ssh_key::public::KeyData::Ed25519(ssh_key::public::Ed25519PublicKey([7; 32])),
+        "",
+    );
+    served
+        .api
+        .unknown_keys
+        .seen(&gr_ssh_server::unknown_keys::Attempt {
+            key: &key,
+            peer: std::net::SocketAddr::from(([192, 0, 2, 9], 40000)),
+            user: "git",
+        });
+    let (status, body) = served.request("GET", "/state").await;
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    let state: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let kept = &state["state"]["unknown_keys"]["1"];
+    assert_eq!(kept["key"], key.to_openssh().unwrap());
+    assert_eq!(kept["attempts"], 1);
+    assert_eq!(kept["last_peer"], "192.0.2.9:40000");
+
+    let (status, body) = served.request("DELETE", "/unknown-keys/1").await;
+    assert_eq!(status, "HTTP/1.1 204 No Content", "{body}");
+    assert!(served.api.store.snapshot().state.unknown_keys.is_empty());
+    for name in ["1", "abc"] {
+        let (status, body) = served
+            .request("DELETE", &format!("/unknown-keys/{name}"))
+            .await;
+        assert_eq!(status, "HTTP/1.1 404 Not Found", "{name}");
+        assert_eq!(
+            error_code(&body),
+            gr_control_http_types::ErrorCode::NoSuchUnknownKey
+        );
     }
 }
 

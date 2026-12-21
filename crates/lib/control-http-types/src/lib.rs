@@ -11,6 +11,9 @@ pub const STATE_STREAM_PATH: &str = "/state/stream";
 /// The path of one transfer: the transfers' path, then the transfer's name.
 pub const TRANSFER_PATH: &str = "/transfers/{id}";
 
+/// The path of one unknown key: the unknown keys' path, then the key's name.
+pub const UNKNOWN_KEY_PATH: &str = "/unknown-keys/{id}";
+
 /// The path of one layer of the settings: the layers' path, then the layer's name.
 pub const LAYER_PATH: &str = "/layers/{layer}";
 
@@ -67,6 +70,9 @@ pub enum ErrorCode {
 
     /// No transfer of that name is in progress.
     NoSuchTransfer,
+
+    /// No unknown key of that name is kept.
+    NoSuchUnknownKey,
 
     /// The request's body isn't what the path takes.
     InvalidBody,

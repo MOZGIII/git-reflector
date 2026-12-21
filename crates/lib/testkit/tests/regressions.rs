@@ -298,6 +298,35 @@ async fn a_transfer_that_finishes_leaves_the_state_with_its_count() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_belongs_to_no_identity_is_in_the_state() {
+    let scenario = pushing("").await;
+    let stranger = gr_testkit::keys::generate();
+    assert!(!gr_testkit::Client::logs_in(scenario.reflector.addr, &stranger).await);
+    // A key that does belong to one is none to decide about.
+    let alice = scenario.alice().await;
+    let state = scenario.reflector.state.snapshot().state;
+    assert_eq!(state.unknown_keys.len(), 1, "{:?}", state.unknown_keys);
+    let kept = state.unknown_keys.values().next().unwrap();
+    assert_eq!(kept.key, gr_testkit::keys::line(stranger.public_key()));
+    assert_eq!(
+        kept.fingerprint,
+        stranger
+            .public_key()
+            .fingerprint(ssh_key::HashAlg::Sha256)
+            .to_string()
+    );
+    assert_eq!(kept.last_user, "git");
+    assert!(kept.last_peer.ip().is_loopback());
+    // Offered again, it is the same key.
+    assert!(!gr_testkit::Client::logs_in(scenario.reflector.addr, &stranger).await);
+    assert_eq!(
+        scenario.reflector.state.snapshot().state.unknown_keys.len(),
+        1
+    );
+    alice.vanish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_empty_git_protocol_is_refused() {
     let scenario = pushing("").await;
     let alice = scenario.alice().await;

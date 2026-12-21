@@ -9,6 +9,7 @@ gr-control-http = { workspace = true }
 gr-control-state = { workspace = true }
 gr-control-store = { workspace = true }
 gr-control-transfers = { workspace = true }
+gr-control-unknown-keys = { workspace = true }
 
 rand = { workspace = true }
 thiserror = { workspace = true }

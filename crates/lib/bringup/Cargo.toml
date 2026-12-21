@@ -14,6 +14,7 @@ gr-control-bringup = { workspace = true }
 gr-control-http = { workspace = true }
 gr-control-state = { workspace = true }
 gr-control-store = { workspace = true }
+gr-control-unknown-keys = { workspace = true }
 gr-metrics-bringup = { workspace = true }
 gr-metrics-prometheus = { workspace = true }
 gr-nonzero-duration = { workspace = true }

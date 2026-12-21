@@ -217,6 +217,11 @@ where, for which service and repository, since when, and how many bytes have gon
 the settings the reflector runs from. Every change to the state has a revision, one more than
 the change before.
 
+It also holds the keys clients offered of late that belong to no identity, each with its
+fingerprint, how often and when it was offered, and from where: the last 32, so that someone can
+decide whether one should belong to an identity. Adding such a key to an identity, in either
+layer, takes it off that list.
+
 The settings are layers, one over the other. The `config` layer is the configuration file, and
 changes when the file does. The `runtime` layer is what requests to the API put there, and lasts
 until it is emptied or the reflector stops. A layer adds to the ones below: an identity gets its
@@ -229,6 +234,7 @@ checked with everything else, and one the settings wouldn't be valid with isn't 
 | `GET /state` | The state as it is now, as one JSON snapshot |
 | `GET /state/stream` | A snapshot, then every change, a JSON message to a line, for as long as the connection stays open |
 | `DELETE /transfers/{id}` | Cuts a transfer off; the client is told, and the audit log records it as an error |
+| `DELETE /unknown-keys/{id}` | Stops keeping an unknown key; offered again, it is kept again |
 | `POST /layers/{layer}/identities/{identity}/keys` | Adds a public key to an identity in a layer; in `config` this writes the configuration file |
 | `DELETE /layers/runtime/identities/{identity}` | Takes an identity out of the runtime layer |
 | `POST /layers/runtime/repositories` | Adds an access rule to the runtime layer, ahead of its others |

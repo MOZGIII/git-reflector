@@ -18,6 +18,9 @@ pub struct Api {
 
     /// What changes the settings.
     pub settings: std::sync::Arc<dyn Settings>,
+
+    /// The unknown keys kept.
+    pub unknown_keys: std::sync::Arc<gr_control_unknown_keys::UnknownKeys>,
 }
 
 /// Changes the reflector's settings, a layer at a time. A change that is made is in the state
@@ -270,6 +273,33 @@ async fn terminate_transfer(
     }
 }
 
+/// What an unknown key's path names.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+struct UnknownKeyPath {
+    /// The key's name, as the state has it.
+    id: String,
+}
+
+/// `DELETE` [`gr_control_http_types::UNKNOWN_KEY_PATH`]: stops keeping the key.
+async fn forget_unknown_key(
+    axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Path(UnknownKeyPath { id }): axum::extract::Path<UnknownKeyPath>,
+) -> axum::response::Response {
+    // A name that isn't one the reflector gives is the name of no key.
+    let forgotten = id
+        .parse::<gr_control_state::UnknownKeyId>()
+        .ok()
+        .and_then(|id| api.unknown_keys.forget(id).ok());
+    match forgotten {
+        Some(()) => axum::response::IntoResponse::into_response(axum::http::StatusCode::NO_CONTENT),
+        None => error(
+            axum::http::StatusCode::NOT_FOUND,
+            gr_control_http_types::ErrorCode::NoSuchUnknownKey,
+            format!("there is no unknown key {id}"),
+        ),
+    }
+}
+
 /// The answer to a path nothing is served at.
 async fn not_found(uri: axum::http::Uri) -> axum::response::Response {
     error(
@@ -342,6 +372,25 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                     })
                     .response_with::<404, axum::Json<gr_control_http_types::ErrorResponse>, _>(
                         |response| response.description("No transfer of that name is in progress."),
+                    )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::UNKNOWN_KEY_PATH,
+            aide::axum::routing::delete_with(forget_unknown_key, |operation| {
+                operation
+                    .id("forgetUnknownKey")
+                    .summary("Stop keeping an unknown key")
+                    .description(
+                        "Takes a key that belongs to no identity out of the state: someone \
+                         looked at it and doesn't want it. Offered again, it is kept again. A \
+                         key that is added to an identity leaves the state by itself.",
+                    )
+                    .response_with::<204, (), _>(|response| {
+                        response.description("The key is no longer kept.")
+                    })
+                    .response_with::<404, axum::Json<gr_control_http_types::ErrorResponse>, _>(
+                        |response| response.description("No unknown key of that name is kept."),
                     )
             }),
         )

@@ -99,6 +99,9 @@ struct ConfigReload {
 
     /// The reflector's state, which shows the settings, if the control API runs.
     state: Option<std::sync::Arc<gr_control_store::Store>>,
+
+    /// The unknown keys kept, which lose a key once the settings have it.
+    unknown_keys: Option<std::sync::Arc<gr_control_unknown_keys::UnknownKeys>>,
 }
 
 /// Why the settings couldn't be loaded and put in use.
@@ -202,6 +205,18 @@ impl ConfigReload {
         runtime: &gr_config::file::Layer,
     ) -> Option<gr_control_state::Revision> {
         let state = self.state.as_ref()?;
+        if let Some(unknown_keys) = &self.unknown_keys {
+            // A key that belongs to an identity now is no longer one to decide about.
+            let known = file
+                .identities
+                .values()
+                .chain(runtime.identities.values())
+                .flatten()
+                .filter_map(|line| ssh_key::PublicKey::from_openssh(line.trim()).ok())
+                .map(|key| key.fingerprint(ssh_key::HashAlg::Sha256).to_string())
+                .collect();
+            unknown_keys.forget_known(&known);
+        }
         let settings = settings::view(&self.config_path, file, runtime);
         match state.apply(gr_control_state::Change::SettingsChanged { settings }) {
             Ok(revision) => Some(revision),
@@ -375,6 +390,12 @@ pub async fn start(
         Some(control) => std::sync::Arc::new(control.transfers.clone()),
         None => std::sync::Arc::new(()),
     };
+    let unknown_keys: std::sync::Arc<dyn gr_ssh_server::UnknownKeys> = match &control {
+        Some(control) => {
+            std::sync::Arc::<gr_control_unknown_keys::UnknownKeys>::clone(&control.unknown_keys)
+        }
+        None => std::sync::Arc::new(()),
+    };
     let audit_log = gr_audit_log_bringup::start(config.audit_log.clone());
     let server = gr_ssh_server_bringup::start(
         params,
@@ -385,6 +406,7 @@ pub async fn start(
             audit: audit_log.log,
             metrics: server_metrics,
             activity,
+            unknown_keys,
         },
         shutdown,
     )
@@ -414,6 +436,9 @@ pub async fn start(
         state: control
             .as_ref()
             .map(|control| std::sync::Arc::clone(&control.store)),
+        unknown_keys: control
+            .as_ref()
+            .map(|control| std::sync::Arc::clone(&control.unknown_keys)),
     });
     reload.show_settings(&file, &gr_config::file::Layer::default());
     late_settings.set(std::sync::Arc::clone(&reload));
