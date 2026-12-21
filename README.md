@@ -236,7 +236,8 @@ layer, takes it off that list.
 
 And it holds the prompts: requests that wait for someone to say whether they may go ahead. An
 access rule with `confirm = true` allows what it allows only once that is confirmed. Such a
-request waits, for a minute at most, as a prompt in the state with who asks for what, and goes
+request waits, for a minute at most (`confirm_timeout_seconds` under `[limits]`), as a prompt in
+the state with who asks for what, and goes
 ahead or is refused by the first answer. It waits only while a client is there that answers
 prompts, which a client says by opening the stream with `?prompts=true`; with none, and with no
 control API at all, the request is refused at once.

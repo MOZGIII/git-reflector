@@ -66,6 +66,9 @@ pub struct Limits {
     /// How long an upstream has for each of connecting, logging the reflector in and starting
     /// a command.
     pub upstream_timeout: gr_nonzero_duration::NonZeroDuration,
+
+    /// How long a request that is to be confirmed waits for its answer.
+    pub confirm_timeout: gr_nonzero_duration::NonZeroDuration,
 }
 
 impl Limits {
@@ -75,6 +78,7 @@ impl Limits {
         connections_per_identity: std::num::NonZeroUsize::new(64).unwrap(),
         login_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(30).unwrap(),
         upstream_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(30).unwrap(),
+        confirm_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap(),
     };
 
     /// The most connections a configuration may allow, in total or per identity.
@@ -114,6 +118,11 @@ impl Limits {
             raw.upstream_timeout_seconds,
             Self::DEFAULT.upstream_timeout,
         )?;
+        let confirm_timeout = timeout(
+            "confirm_timeout_seconds",
+            raw.confirm_timeout_seconds,
+            Self::DEFAULT.confirm_timeout,
+        )?;
         Ok(Self {
             connections: connections("connections", raw.connections, Self::DEFAULT.connections)?,
             connections_per_identity: connections(
@@ -123,6 +132,7 @@ impl Limits {
             )?,
             login_timeout,
             upstream_timeout,
+            confirm_timeout,
         })
     }
 }

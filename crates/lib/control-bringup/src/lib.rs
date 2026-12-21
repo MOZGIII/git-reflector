@@ -1,10 +1,6 @@
 //! Bringup for the control API: the reflector's state, what puts the server's transfers in it,
 //! and the local socket the API is served on.
 
-/// How long a request that is to be confirmed waits for its answer.
-const PROMPT_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap();
-
 /// The control API, as it runs.
 #[derive(Debug)]
 pub struct Started {
@@ -56,12 +52,13 @@ fn state() -> (
 
 /// Starts the control API of a reflector of `version` on the socket at `socket`, for the user
 /// the reflector runs as and nobody else. Its requests to change the settings go to `settings`, and it serves
-/// `metrics`.
+/// `metrics`. A request that is to be confirmed waits `prompt_timeout` for its answer.
 pub async fn start(
     socket: std::path::PathBuf,
     version: &str,
     settings: std::sync::Arc<dyn gr_control_http::Settings>,
     metrics: gr_metrics_http::Page,
+    prompt_timeout: gr_nonzero_duration::NonZeroDuration,
 ) -> Result<Started, StartError> {
     let listener = gr_control_socket::Listener::bind(&socket).await?;
     tracing::info!("serving the control API on {}", socket.display());
@@ -69,7 +66,7 @@ pub async fn start(
     let unknown_keys = std::sync::Arc::new(gr_control_unknown_keys::UnknownKeys::new(
         std::sync::Arc::clone(&store),
     ));
-    let prompts = gr_control_prompts::Prompts::new(std::sync::Arc::clone(&store), PROMPT_TIMEOUT);
+    let prompts = gr_control_prompts::Prompts::new(std::sync::Arc::clone(&store), prompt_timeout);
     let api = gr_control_http::Api {
         store: std::sync::Arc::clone(&store),
         transfers: transfers.clone(),

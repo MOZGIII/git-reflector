@@ -81,6 +81,10 @@ pub struct Limits {
     /// How long an upstream has to connect, to log the reflector in, and to start a command.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub upstream_timeout_seconds: Option<std::num::NonZeroU64>,
+
+    /// How long a request that is to be confirmed waits for its answer.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub confirm_timeout_seconds: Option<std::num::NonZeroU64>,
 }
 
 /// Where the control API's socket is.

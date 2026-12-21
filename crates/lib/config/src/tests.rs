@@ -218,6 +218,18 @@ fn host_keys() {
 #[test]
 fn limits() {
     assert_eq!(parse("").limits, crate::Limits::DEFAULT);
+    // A request that is to be confirmed waits a minute, unless the limits say otherwise.
+    assert_eq!(
+        parse("").limits.confirm_timeout.get(),
+        std::time::Duration::from_secs(60)
+    );
+    assert_eq!(
+        parse("[limits]\nconfirm_timeout_seconds = 5")
+            .limits
+            .confirm_timeout
+            .get(),
+        std::time::Duration::from_secs(5)
+    );
     let c = parse("[limits]\nconnections = 8\nlogin_timeout_seconds = 5");
     assert_eq!(c.limits.connections.get(), 8);
     assert_eq!(

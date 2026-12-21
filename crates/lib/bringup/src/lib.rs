@@ -402,7 +402,10 @@ pub async fn start(
                 layers: late_layers.clone(),
             });
             let page = gr_metrics_bringup::page(std::sync::Arc::clone(recorder));
-            match gr_control_bringup::start(socket, version, settings, page).await {
+            let prompt_timeout = config.limits.confirm_timeout;
+            let started =
+                gr_control_bringup::start(socket, version, settings, page, prompt_timeout);
+            match started.await {
                 Ok(control) => Some(control),
                 Err(error) => {
                     if let Some(listener) = metrics_listener {
