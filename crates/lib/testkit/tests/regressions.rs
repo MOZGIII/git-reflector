@@ -72,6 +72,26 @@ async fn a_finished_request_frees_its_place_on_the_connection_at_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_request_does_not_wait_on_delayed_acknowledgements() {
+    let scenario = pushing("").await;
+    let alice = scenario.alice().await;
+    let started = std::time::Instant::now();
+    for _ in 0..20 {
+        let output = alice
+            .run("git-receive-pack '/up/repo'", gr_testkit::pkt::FLUSH)
+            .await;
+        assert_eq!(output.exit_status, Some(0), "{output:?}");
+    }
+    // A connection to the upstream that leaves its small packets to wait for acknowledgements
+    // loses some forty milliseconds to each wait, and a request has a few.
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(500),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_empty_git_protocol_is_refused() {
     let scenario = pushing("").await;
     let alice = scenario.alice().await;

@@ -184,6 +184,9 @@ pub async fn connect(
         keepalive_interval: Some(gr_ssh_core::KEEPALIVE_INTERVAL.get()),
         keepalive_max: gr_ssh_core::KEEPALIVE_MAX.get(),
         preferred: gr_ssh_algorithms::preferred(target.key_exchange),
+        // Small packets go out at once: held back for the acknowledgement of the one before,
+        // each waits tens of milliseconds, a few times in every request.
+        nodelay: true,
         ..Default::default()
     });
     let (check, rejection) = HostKeyChecker::new(&target);

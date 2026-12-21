@@ -157,6 +157,9 @@ impl FakeUpstream {
             let received = std::sync::Arc::clone(&received);
             async move {
                 while let Ok((stream, _)) = listener.accept().await {
+                    // Without this, small packets wait on the other end's delayed
+                    // acknowledgements, tens of milliseconds a request.
+                    let _ = stream.set_nodelay(true);
                     let session = Session {
                         login: login.clone(),
                         reply,
