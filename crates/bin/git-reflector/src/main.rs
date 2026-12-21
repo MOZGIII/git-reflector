@@ -155,9 +155,10 @@ impl std::fmt::Display for KeySource {
 }
 
 /// What to ask a running reflector.
-#[derive(Debug, Clone, Copy, clap::Subcommand)]
+#[derive(Debug, Clone, clap::Subcommand)]
 enum ControlCommand {
-    /// Prints the reflector's state as it is now: the transfers in progress.
+    /// Prints the reflector's state as it is now: the transfers in progress, the prompts that
+    /// wait, the keys that belong to no identity, and the settings.
     State,
 
     /// Prints the reflector's state and then every change to it, a JSON message to a line,
@@ -168,6 +169,71 @@ enum ControlCommand {
         #[arg(long)]
         prompts: bool,
     },
+
+    /// Stops keeping a key that belongs to no identity.
+    ForgetKey {
+        /// The unknown key's name, as the state has it.
+        id: gr_control_state::UnknownKeyId,
+    },
+
+    /// Adds a public key to an identity in a layer of the settings: `runtime`, until the
+    /// reflector stops or the layer is cleared, or `config`, which writes the configuration
+    /// file.
+    AddKey {
+        /// The layer.
+        layer: String,
+
+        /// The identity, which is made if the layer doesn't have it.
+        identity: String,
+
+        /// The public key, in OpenSSH form.
+        key: String,
+    },
+
+    /// Takes an identity, with the keys the runtime layer has for it, out of the runtime layer.
+    RemoveIdentity {
+        /// The identity.
+        identity: String,
+    },
+
+    /// Adds an access rule to the runtime layer, ahead of its other rules and of the
+    /// configuration file's.
+    AddRule {
+        /// An identity the rule is for; repeat for more.
+        #[arg(long = "identity", required = true)]
+        identities: Vec<String>,
+
+        /// A pattern over the URLs of the repositories the rule is for.
+        #[arg(long)]
+        url: String,
+
+        /// What the rule allows.
+        #[arg(long)]
+        allow: RuleAllows,
+
+        /// The name of the upstream credential list the reflector logs in with.
+        #[arg(long)]
+        upstream_credential: String,
+
+        /// A glob over the refs a push may change; repeat for more. Any ref if left out.
+        #[arg(long = "push-ref")]
+        push_refs: Vec<String>,
+
+        /// Lets a push delete refs.
+        #[arg(long)]
+        allow_delete: bool,
+
+        /// Has someone asked before a request the rule allows goes ahead.
+        #[arg(long)]
+        confirm: bool,
+    },
+
+    /// Empties the runtime layer of the settings.
+    Clear,
+
+    /// Puts the settings back to what the configuration file says: empties the runtime layer
+    /// and reads the file anew.
+    Reset,
 
     /// Answers a prompt: a request that waits to be confirmed.
     Answer {
@@ -183,6 +249,16 @@ enum ControlCommand {
         /// The transfer's name, as the state has it.
         id: gr_control_state::TransferId,
     },
+}
+
+/// What an access rule allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum RuleAllows {
+    /// Fetching only.
+    Ro,
+
+    /// Fetching and pushing.
+    Rw,
 }
 
 /// An answer to a prompt.
@@ -519,6 +595,9 @@ fn serve(
     Ok(std::process::ExitCode::SUCCESS)
 }
 
+/// The name of the settings' layer that requests to the control API fill.
+const RUNTIME_LAYER: &str = "runtime";
+
 /// Why `control` failed.
 #[derive(Debug, thiserror::Error)]
 enum ControlCommandError {
@@ -568,12 +647,54 @@ fn control(
             .and_then(|()| out.flush())
             .map_err(ControlCommandError::Output)
     };
+    // A change to the settings prints the revision of the state that has it.
+    let applied = |revision: gr_control_state::Revision| {
+        let mut out = std::io::stdout().lock();
+        // The answer is plain data, which always makes JSON.
+        let line =
+            serde_json::to_string(&gr_control_http_types::Applied { revision }).unwrap_or_default();
+        writeln!(out, "{line}").map_err(ControlCommandError::Output)
+    };
     runtime.block_on(async {
         match command {
             ControlCommand::State => {
                 let snapshot = client.state().await?;
                 print(&gr_control_state::Message::Snapshot(snapshot))?;
             }
+            ControlCommand::ForgetKey { id } => client.forget_unknown_key(id).await?,
+            ControlCommand::AddKey {
+                layer,
+                identity,
+                key,
+            } => applied(client.add_identity_key(&layer, &identity, &key).await?)?,
+            ControlCommand::RemoveIdentity { identity } => {
+                applied(client.remove_identity(RUNTIME_LAYER, &identity).await?)?;
+            }
+            ControlCommand::AddRule {
+                identities,
+                url,
+                allow,
+                upstream_credential,
+                push_refs,
+                allow_delete,
+                confirm,
+            } => {
+                let rule = gr_control_state::RepositoryRule {
+                    identities,
+                    url,
+                    allow: match allow {
+                        RuleAllows::Ro => gr_control_state::Permission::Ro,
+                        RuleAllows::Rw => gr_control_state::Permission::Rw,
+                    },
+                    upstream_credential,
+                    push_refs: (!push_refs.is_empty()).then_some(push_refs),
+                    allow_delete: allow_delete.then_some(true),
+                    confirm: confirm.then_some(true),
+                };
+                applied(client.add_repository_rule(RUNTIME_LAYER, &rule).await?)?;
+            }
+            ControlCommand::Clear => applied(client.clear_layer(RUNTIME_LAYER).await?)?,
+            ControlCommand::Reset => applied(client.reset_settings().await?)?,
             ControlCommand::Answer { id, answer } => {
                 let answer = match answer {
                     PromptAnswer::Allow => gr_control_http_types::PromptAnswer::Allow,

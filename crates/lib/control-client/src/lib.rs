@@ -218,4 +218,91 @@ impl Client {
             .await?;
         Self::success(response).await.map(|_| ())
     }
+
+    /// Sends a change to the settings, and returns the revision of the state that has it.
+    async fn change_settings(
+        &self,
+        method: hyper::Method,
+        path: &str,
+        body: Option<String>,
+    ) -> Result<gr_control_state::Revision, Error> {
+        let response = self.request_with(method, path, body).await?;
+        let response = Self::success(response).await?;
+        let status = response.status();
+        let body = http_body_util::BodyExt::collect(response.into_body())
+            .await?
+            .to_bytes();
+        serde_json::from_slice::<gr_control_http_types::Applied>(&body)
+            .map(|applied| applied.revision)
+            .map_err(|error| Error::Answer { status, error })
+    }
+
+    /// Adds `key`, a public key in OpenSSH form, to `identity` in the layer `layer` of the
+    /// settings.
+    pub async fn add_identity_key(
+        &self,
+        layer: &str,
+        identity: &str,
+        key: &str,
+    ) -> Result<gr_control_state::Revision, Error> {
+        let path = gr_control_http_types::LAYER_IDENTITY_KEYS_PATH
+            .replace("{layer}", layer)
+            .replace("{identity}", identity);
+        // The body is plain data, which always makes JSON.
+        let body = serde_json::to_string(&gr_control_http_types::AddKey {
+            key: key.to_owned(),
+        })
+        .unwrap_or_default();
+        self.change_settings(hyper::Method::POST, &path, Some(body))
+            .await
+    }
+
+    /// Takes `identity` out of the layer `layer` of the settings.
+    pub async fn remove_identity(
+        &self,
+        layer: &str,
+        identity: &str,
+    ) -> Result<gr_control_state::Revision, Error> {
+        let path = gr_control_http_types::LAYER_IDENTITY_PATH
+            .replace("{layer}", layer)
+            .replace("{identity}", identity);
+        self.change_settings(hyper::Method::DELETE, &path, None)
+            .await
+    }
+
+    /// Adds `rule` to the layer `layer` of the settings, ahead of the layer's other rules.
+    pub async fn add_repository_rule(
+        &self,
+        layer: &str,
+        rule: &gr_control_state::RepositoryRule,
+    ) -> Result<gr_control_state::Revision, Error> {
+        let path = gr_control_http_types::LAYER_REPOSITORIES_PATH.replace("{layer}", layer);
+        // The body is plain data, which always makes JSON.
+        let body = serde_json::to_string(rule).unwrap_or_default();
+        self.change_settings(hyper::Method::POST, &path, Some(body))
+            .await
+    }
+
+    /// Empties the layer `layer` of the settings.
+    pub async fn clear_layer(&self, layer: &str) -> Result<gr_control_state::Revision, Error> {
+        let path = gr_control_http_types::LAYER_PATH.replace("{layer}", layer);
+        self.change_settings(hyper::Method::DELETE, &path, None)
+            .await
+    }
+
+    /// Puts the settings back to what the configuration files say.
+    pub async fn reset_settings(&self) -> Result<gr_control_state::Revision, Error> {
+        self.change_settings(hyper::Method::POST, gr_control_http_types::RESET_PATH, None)
+            .await
+    }
+
+    /// Stops keeping the unknown key `id`.
+    pub async fn forget_unknown_key(
+        &self,
+        id: gr_control_state::UnknownKeyId,
+    ) -> Result<(), Error> {
+        let path = gr_control_http_types::UNKNOWN_KEY_PATH.replace("{id}", &id.to_string());
+        let response = self.request(hyper::Method::DELETE, &path).await?;
+        Self::success(response).await.map(|_| ())
+    }
 }

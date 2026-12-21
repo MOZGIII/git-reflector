@@ -259,8 +259,10 @@ snapshot; a client 1024 changes behind is dropped for that. The `instance` in a 
 one run of the reflector, and revisions and transfer names mean nothing across runs.
 
 [`api/control.openapi.json`](api/control.openapi.json) is the same description, for clients not
-built from this code. `git-reflector control state`, `control follow [--prompts]`,
-`control terminate <id>` and `control answer <id> allow|deny` use the API and print JSON, and `curl --unix-socket control.sock
+built from this code. The `git-reflector control` subcommands use the API and print JSON:
+`state`, `follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`,
+`add-key <layer> <identity> <key>`, `remove-identity <identity>`, `add-rule`, `clear` and
+`reset`; and `curl --unix-socket control.sock
 http://localhost/state` reads it with no client at all.
 
 ## Running as a service

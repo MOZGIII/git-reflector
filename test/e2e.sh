@@ -389,6 +389,25 @@ STATE=$(control state 2>&1 || true)
 if grep -q "\"unknown_keys\":{\"1\":{\"key\":\"$(cut -d' ' -f1,2 "$W/stranger.pub")\"" <<<"$STATE" && grep -q '"last_user":"git"' <<<"$STATE"; then
   ok "the key it offered is in the state"
 else bad "the unknown key isn't in the state"; echo "       $STATE"; fi
+# The stranger becomes a guest for a while: a key and a rule in the runtime layer.
+ADDED=$(control add-key runtime guest "$(cat "$W/stranger.pub")" 2>&1 || true)
+if grep -q '^{"revision":[0-9]*}$' <<<"$ADDED"; then ok "a key is added to the runtime layer"; else bad "adding a key"; echo "       $ADDED"; fi
+expect_ok "a rule is added to the runtime layer" control add-rule --identity guest \
+  --url ssh://up@127.0.0.1:2201/srv/git/myorg/docs --allow ro --upstream-credential fallback
+# A bare upload-pack with no request fails once it has advertised its refs.
+GUEST=$(lsr stranger /up/myorg/docs 2>&1 || true)
+if grep -q refs/heads/main <<<"$GUEST"; then ok "the guest fetches what its rule allows"; else bad "the guest's fetch"; echo "       $GUEST"; fi
+STATE=$(control state 2>&1 || true)
+if grep -q '"unknown_keys":{}' <<<"$STATE" && grep -q '"guest":\[{"key":"[^"]*","layer":"runtime"}\]' <<<"$STATE"; then
+  ok "the key is the guest's in the settings, and unknown no more"
+else bad "the settings with the guest"; echo "       $STATE"; fi
+expect_deny "a rule the settings wouldn't be valid with isn't added" "unknown upstream_credential" control add-rule \
+  --identity guest --url ssh://up@127.0.0.1:2201/srv/git/myorg/docs --allow ro --upstream-credential nope
+expect_ok "the settings are reset to the file's" control reset
+expect_deny "after the reset the guest is a stranger again" "Permission denied" lsr stranger /up/myorg/docs
+UNKNOWN=$(control state 2>/dev/null | sed -n 's/.*"unknown_keys":{"\([0-9]*\)":.*/\1/p')
+expect_ok "an unknown key is dismissed" control forget-key "$UNKNOWN"
+expect_ok "and is in the state no more" bash -c "'$BIN' -c '$W/reflector/limits.toml' control state | grep -q '\"unknown_keys\":{}'"
 expect_deny "a transfer that isn't there can't be terminated" "there is no transfer 999" control terminate 999
 if grep -q '"reason":"the request was terminated"' "$W/reflector/audit.jsonl"; then ok "the audit log records the termination"; else bad "no termination in the audit log"; fi
 for _ in $(seq 50); do grep -q '"type":"transfer_ended"' "$W/follow.out" && break; sleep 0.1; done
