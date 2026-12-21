@@ -144,9 +144,13 @@ fn edit_file(
                 gr_config_loader::edit::add_repository(format, text, &rule).map(Some)
             }),
         ),
-        gr_control_settings::FileEdit::RemoveRepository(index) => edited(
+        // The rule is looked for in the file as it is under the edit's lock, not as it was
+        // when the client read the state.
+        gr_control_settings::FileEdit::RemoveRepository(id) => edited(
             gr_config_loader::edit::edit_file(config_path, |format, text| {
-                gr_config_loader::edit::remove_repository(format, text, index)
+                gr_config_loader::edit::remove_first_repository(format, text, |rule| {
+                    gr_control_settings::rule_id(rule) == id
+                })
             }),
         ),
     }

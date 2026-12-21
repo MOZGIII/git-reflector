@@ -423,6 +423,7 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         let rule = serde_json::json!({
             "identities": ["carol"], "url": upstream_url, "allow": "ro", "upstream_credential": "up",
         });
+        let with_rule_before = settings(&socket).await["repositories"].clone();
         let (status, body) = unix_http(
             &socket,
             "POST",
@@ -444,8 +445,35 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         let output = carol.run(fetch, b"").await;
         assert_eq!(output.exit_status, Some(0), "{output:?}");
         carol.vanish().await;
+        // It is taken out by the name the state shows for it. Another rule going into the
+        // file first changes its place there, and not its name.
+        let carols_rule = file_rules[0]["id"].as_str().unwrap().to_owned();
+        assert_eq!(carols_rule.len(), 16);
+        let other = serde_json::json!({
+            "identities": ["alice"], "url": upstream_url, "allow": "ro", "upstream_credential": "up",
+            "confirm": true,
+        });
         let (status, body) =
-            unix_http(&socket, "DELETE", "/layers/config/repositories/0", None).await;
+            unix_http(&socket, "POST", "/layers/config/repositories", Some(other)).await;
+        assert_eq!(status, "200 OK", "{body}");
+        let now = settings(&socket).await;
+        let in_file: Vec<_> = now["repositories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|rule| rule["layer"] == "config")
+            .collect();
+        assert_eq!(in_file[1]["id"], carols_rule);
+        let others_rule = in_file[0]["id"].as_str().unwrap().to_owned();
+        assert_ne!(others_rule, carols_rule);
+        let path = format!("/layers/config/repositories/{carols_rule}");
+        let (status, body) = unix_http(&socket, "DELETE", &path, None).await;
+        assert_eq!(status, "200 OK", "{body}");
+        // Gone, its name is no rule's, in this layer or the other.
+        let (status, body) = unix_http(&socket, "DELETE", &path, None).await;
+        assert_eq!(status, "404 Not Found", "{body}");
+        let path = format!("/layers/config/repositories/{others_rule}");
+        let (status, body) = unix_http(&socket, "DELETE", &path, None).await;
         assert_eq!(status, "200 OK", "{body}");
         assert!(
             !std::fs::read_to_string(&config_path)
@@ -455,16 +483,25 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         let (status, body) =
             unix_http(&socket, "DELETE", "/layers/config/repositories/7", None).await;
         assert_eq!(status, "404 Not Found", "{body}");
+        assert_eq!(settings(&socket).await["repositories"], with_rule_before);
         let (status, body) =
             unix_http(&socket, "POST", "/layers/runtime/repositories", Some(rule)).await;
         assert_eq!(status, "200 OK", "{body}");
-        let (status, body) =
-            unix_http(&socket, "DELETE", "/layers/runtime/repositories/0", None).await;
+        let added = settings(&socket).await["repositories"][0].clone();
+        assert_eq!(added["layer"], "runtime");
+        let path = format!(
+            "/layers/runtime/repositories/{}",
+            added["id"].as_str().unwrap()
+        );
+        let (status, body) = unix_http(&socket, "DELETE", &path, None).await;
         assert_eq!(status, "200 OK", "{body}");
-        // The layer's other rule, the guest's, is the first now, and there is no eighth.
-        let (status, body) =
-            unix_http(&socket, "DELETE", "/layers/runtime/repositories/7", None).await;
+        // The layer's other rule, the guest's, stays, and the name that went is no rule's.
+        let (status, body) = unix_http(&socket, "DELETE", &path, None).await;
         assert_eq!(status, "404 Not Found", "{body}");
+        assert_eq!(
+            settings(&socket).await["repositories"][0]["layer"],
+            "runtime"
+        );
         // What the file's layer doesn't take through the API says so.
         let (status, body) = unix_http(&socket, "DELETE", "/layers/config", None).await;
         assert_eq!(status, "409 Conflict", "{body}");

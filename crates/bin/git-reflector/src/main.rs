@@ -245,14 +245,14 @@ enum ControlCommand {
         confirm: bool,
     },
 
-    /// Takes an access rule out of a layer of the settings, by its place among the layer's own
-    /// rules, counted from 0 in the order `control state` shows them.
+    /// Takes an access rule out of a layer of the settings, by the `id` that `control state`
+    /// shows for it.
     RemoveRule {
         /// The layer: `runtime`, or `config`, which writes the configuration file.
         layer: String,
 
-        /// The rule's place.
-        index: usize,
+        /// The rule's `id`.
+        id: String,
     },
 
     /// Adds a rewrite to the runtime layer, ahead of its other rewrites and of the
@@ -785,8 +785,8 @@ fn control(
             ControlCommand::RemoveIdentity { layer, identity } => {
                 applied(client.remove_identity(&layer, &identity).await?)?;
             }
-            ControlCommand::RemoveRule { layer, index } => {
-                applied(client.remove_repository_rule(&layer, index).await?)?;
+            ControlCommand::RemoveRule { layer, id } => {
+                applied(client.remove_repository_rule(&layer, &id).await?)?;
             }
             ControlCommand::AddRule {
                 layer,

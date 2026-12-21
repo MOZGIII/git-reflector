@@ -180,6 +180,7 @@ fn settings_change_as_a_whole() {
         )]
         .into(),
         repositories: vec![super::LayeredRepositoryRule {
+            id: "0123456789abcdef".to_owned(),
             layer: "runtime".to_owned(),
             rule: super::RepositoryRule {
                 identities: vec!["alice".to_owned()],
@@ -215,7 +216,7 @@ fn settings_change_as_a_whole() {
         "{json}"
     );
     assert!(
-        json.contains("\"repositories\":[{\"layer\":\"runtime\",\"identities\":[\"alice\"],\"url\":\"git@github.com:org/*\",\"allow\":\"ro\",\"upstream_credential\":\"me\"}]"),
+        json.contains("\"repositories\":[{\"id\":\"0123456789abcdef\",\"layer\":\"runtime\",\"identities\":[\"alice\"],\"url\":\"git@github.com:org/*\",\"allow\":\"ro\",\"upstream_credential\":\"me\"}]"),
         "{json}"
     );
     let read: super::Message = serde_json::from_str(&json).unwrap();

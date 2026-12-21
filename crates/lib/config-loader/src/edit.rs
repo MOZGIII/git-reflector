@@ -298,6 +298,23 @@ pub fn remove_repository(
     }
 }
 
+/// Takes the first access rule that `is_it` holds for out of `repositories` in `text`, which
+/// is a configuration that loads. `None` if there is none.
+pub fn remove_first_repository(
+    format: crate::Format,
+    text: &str,
+    is_it: impl Fn(&gr_config::file::Repository) -> bool,
+) -> Result<Option<String>, Error> {
+    // A text that loads parses; one that doesn't has no rule to find.
+    let Ok(file) = format.parse(text) else {
+        return Ok(None);
+    };
+    match file.repositories.iter().position(is_it) {
+        Some(index) => remove_repository(format, text, index),
+        None => Ok(None),
+    }
+}
+
 /// [`remove_repository`] for TOML.
 fn remove_repository_toml(text: &str, index: usize) -> Result<Option<String>, ApplyError> {
     let mut document: toml_edit::DocumentMut = text

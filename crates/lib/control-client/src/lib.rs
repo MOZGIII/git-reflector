@@ -307,16 +307,15 @@ impl Client {
             .await
     }
 
-    /// Takes the rule at `index` among the layer's own rules, counted from 0 in the order the
-    /// state shows them, out of the layer `layer` of the settings.
+    /// Takes the rule the state shows under `id` out of the layer `layer` of the settings.
     pub async fn remove_repository_rule(
         &self,
         layer: &str,
-        index: usize,
+        id: &str,
     ) -> Result<gr_control_state::Revision, Error> {
         let path = gr_control_http_types::LAYER_REPOSITORY_PATH
             .replace("{layer}", &segment(layer))
-            .replace("{index}", &index.to_string());
+            .replace("{id}", &segment(id));
         self.change_settings(hyper::Method::DELETE, &path, None)
             .await
     }

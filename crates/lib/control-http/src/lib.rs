@@ -62,12 +62,12 @@ pub trait Settings: std::fmt::Debug + Send + Sync {
         rule: gr_control_state::RepositoryRule,
     ) -> SettingsFuture<'a, ChangeLayerError>;
 
-    /// Takes the rule at `index` among `layer`'s own rules, counted from 0 in the order they
-    /// are tried, out of `layer`.
+    /// Takes the rule `layer` has under `id`, as the state names it, out of `layer`: the first
+    /// such rule, if several of the layer's rules say the same.
     fn remove_repository<'a>(
         &'a self,
         layer: &'a str,
-        index: usize,
+        id: &'a str,
     ) -> SettingsFuture<'a, RemoveRepositoryError>;
 
     /// Adds `rewrite` to `layer`, ahead of the rewrites the layer has.
@@ -164,14 +164,14 @@ pub enum RemoveIdentityError {
 /// Why an access rule wasn't taken out of a layer.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RemoveRepositoryError {
-    /// The layer has no rule at that place.
-    #[error("the {layer} layer has no access rule at {index}")]
+    /// The layer has no such rule.
+    #[error("the {layer} layer has no access rule {id}")]
     NotInLayer {
         /// The layer.
         layer: String,
 
-        /// The place asked for.
-        index: usize,
+        /// The rule asked for.
+        id: String,
     },
 
     /// The layer wasn't changed for a reason any change can have.
@@ -333,9 +333,8 @@ struct LayerRepositoryPath {
     /// The layer's name, as the state's settings have it.
     layer: String,
 
-    /// The rule's place among the layer's own rules, counted from 0 in the order the state
-    /// shows them.
-    index: String,
+    /// The rule's `id`, as the state has it.
+    id: String,
 }
 
 /// `DELETE` [`gr_control_http_types::LAYER_REPOSITORY_PATH`]: takes a rule out of a layer.
@@ -343,18 +342,7 @@ async fn remove_repository(
     axum::extract::State(api): axum::extract::State<Api>,
     axum::extract::Path(path): axum::extract::Path<LayerRepositoryPath>,
 ) -> axum::response::Response {
-    // A place that is no number is the place of no rule.
-    let Ok(index) = path.index.parse::<usize>() else {
-        return error(
-            axum::http::StatusCode::NOT_FOUND,
-            gr_control_http_types::ErrorCode::NotInLayer,
-            format!(
-                "the {} layer has no access rule at {}",
-                path.layer, path.index
-            ),
-        );
-    };
-    settings_answer(api.settings.remove_repository(&path.layer, index)).await
+    settings_answer(api.settings.remove_repository(&path.layer, &path.id)).await
 }
 
 /// `POST` [`gr_control_http_types::LAYER_REWRITES_PATH`]: adds a rewrite to a layer.
@@ -802,9 +790,10 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                         .id("removeRepositoryRule")
                         .summary("Takes an access rule out of a layer")
                         .description(
-                            "Takes one access rule out of a layer, by its place among the \
-                             layer's own rules, counted from 0 in the order the state shows \
-                             them. In a layer that is a file, this writes the file.",
+                            "Takes one access rule out of a layer, by the `id` the state shows \
+                             for it. The `id` is made of what the rule says, so it names the \
+                             same rule whatever other rules came or went since the client \
+                             read it. In a layer that is a file, this writes the file.",
                         ),
                 )
             }),

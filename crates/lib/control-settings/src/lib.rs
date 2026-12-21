@@ -59,6 +59,7 @@ pub fn view(
         rules
             .iter()
             .map(|rule| gr_control_state::LayeredRepositoryRule {
+                id: rule_id(rule),
                 layer: layer.to_owned(),
                 rule: gr_control_state::RepositoryRule {
                     identities: rule.identities.clone(),
@@ -168,8 +169,8 @@ pub enum FileEdit {
     /// Adds an access rule, ahead of the file's others.
     AddRepository(gr_config::file::Repository),
 
-    /// Takes the access rule at this place among the file's rules out.
-    RemoveRepository(usize),
+    /// Takes the first access rule that has this [`rule_id`] out.
+    RemoveRepository(String),
 }
 
 /// A change to the runtime layer. It may find that the layer doesn't have what it was to
@@ -341,23 +342,26 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
     fn remove_repository<'a>(
         &'a self,
         layer: &'a str,
-        index: usize,
+        id: &'a str,
     ) -> gr_control_http::SettingsFuture<'a, gr_control_http::RemoveRepositoryError> {
         Box::pin(async move {
             let applied = match layer {
                 gr_control_http_types::CONFIG_LAYER => self
                     .layers
-                    .edit_file(FileEdit::RemoveRepository(index))
+                    .edit_file(FileEdit::RemoveRepository(id.to_owned()))
                     .await
                     .map_err(gr_control_http::ChangeLayerError::from)?,
                 gr_control_http_types::RUNTIME_LAYER => {
+                    // The rule is looked for in the layer as it is when the change is made,
+                    // not as it was when the client read the state.
                     let change: RuntimeChange<'_> = Box::new(move |runtime| {
-                        if index < runtime.repositories.len() {
-                            runtime.repositories.remove(index);
-                            Ok(())
-                        } else {
-                            Err(NotInLayer)
-                        }
+                        let found = runtime
+                            .repositories
+                            .iter()
+                            .position(|rule| rule_id(rule) == id);
+                        let index = found.ok_or(NotInLayer)?;
+                        runtime.repositories.remove(index);
+                        Ok(())
                     });
                     self.layers
                         .change_runtime(change)
@@ -373,7 +377,7 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
             applied.map_err(
                 |NotInLayer| gr_control_http::RemoveRepositoryError::NotInLayer {
                     layer: layer.to_owned(),
-                    index,
+                    id: id.to_owned(),
                 },
             )
         })
@@ -478,6 +482,49 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
     }
 }
 
+/// What names `rule` within its layer: a number made of everything the rule says, written in
+/// hexadecimal. It is the same for a rule as long as the rule says the same, whatever comes
+/// and goes around it, and the same for two rules that say the same.
+pub fn rule_id(rule: &gr_config::file::Repository) -> String {
+    let flag = |flag: Option<bool>| match flag {
+        None => "-",
+        Some(false) => "false",
+        Some(true) => "true",
+    };
+    let allow = match rule.allow {
+        gr_config::file::Permission::Ro => "ro",
+        gr_config::file::Permission::Rw => "rw",
+    };
+    // The rule's parts in a fixed order, with how many of each list there are.
+    let mut parts = vec![
+        rule.url.clone(),
+        allow.to_owned(),
+        rule.upstream_credential.clone(),
+        flag(rule.allow_delete).to_owned(),
+        flag(rule.confirm).to_owned(),
+        rule.identities.len().to_string(),
+    ];
+    parts.extend(rule.identities.iter().cloned());
+    match &rule.push_refs {
+        None => parts.push("-".to_owned()),
+        Some(push_refs) => {
+            parts.push(push_refs.len().to_string());
+            parts.extend(push_refs.iter().cloned());
+        }
+    }
+    // FNV-1a over the parts, each with its length before it, so that no two rules that
+    // differ run together into the same bytes.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for part in &parts {
+        let length = u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes();
+        for byte in length.iter().chain(part.as_bytes()) {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    format!("{hash:016x}")
+}
+
 /// `rule` as a configuration file writes one.
 fn written_rule(rule: gr_control_state::RepositoryRule) -> gr_config::file::Repository {
     gr_config::file::Repository {
@@ -551,5 +598,53 @@ fn written_credential(credential: gr_control_state::Credential) -> gr_config::fi
         agent: credential.agent,
         key_file: credential.key_file,
         passphrase_env: credential.passphrase_env,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A rule for alice, read-only.
+    fn rule() -> gr_config::file::Repository {
+        gr_config::file::Repository {
+            identities: vec!["alice".to_owned()],
+            url: "git@github.com:org/*".to_owned(),
+            allow: gr_config::file::Permission::Ro,
+            upstream_credential: "me".to_owned(),
+            push_refs: None,
+            allow_delete: None,
+            confirm: None,
+        }
+    }
+
+    #[test]
+    fn a_rule_id_is_made_of_all_the_rule_says() {
+        let id = super::rule_id(&rule());
+        assert_eq!(id.len(), 16);
+        assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        // The same rule has the same one.
+        assert_eq!(super::rule_id(&rule()), id);
+        // A rule that differs in anything has another.
+        let changes: [fn(&mut gr_config::file::Repository); 9] = [
+            |rule| rule.identities.push("bob".to_owned()),
+            |rule| rule.identities = vec!["alic".to_owned(), "e".to_owned()],
+            |rule| rule.url.push('x'),
+            |rule| rule.allow = gr_config::file::Permission::Rw,
+            |rule| rule.upstream_credential = "you".to_owned(),
+            |rule| rule.push_refs = Some(Vec::new()),
+            |rule| rule.push_refs = Some(vec!["refs/heads/*".to_owned()]),
+            |rule| rule.allow_delete = Some(false),
+            |rule| rule.confirm = Some(true),
+        ];
+        let mut seen = std::collections::HashSet::from([id]);
+        for change in changes {
+            let mut changed = rule();
+            change(&mut changed);
+            assert!(seen.insert(super::rule_id(&changed)), "{changed:?}");
+        }
+        // What moves from one part to the next doesn't cancel out.
+        let mut moved = rule();
+        moved.url = "git@github.com:org/".to_owned();
+        moved.upstream_credential = "*me".to_owned();
+        assert!(seen.insert(super::rule_id(&moved)));
     }
 }

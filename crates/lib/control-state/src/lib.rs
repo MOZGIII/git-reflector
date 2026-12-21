@@ -375,6 +375,12 @@ pub struct IdentityKey {
     Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 pub struct LayeredRepositoryRule {
+    /// Names the rule within its layer, for a request that takes it out. It is made of what
+    /// the rule says, so it stays the same as other rules come and go, and two rules of a
+    /// layer that say the same have the same one. A client keeps it as it is and doesn't
+    /// read into it.
+    pub id: String,
+
     /// The name of the layer the rule is from.
     pub layer: String,
 

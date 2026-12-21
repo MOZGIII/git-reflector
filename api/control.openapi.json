@@ -546,19 +546,19 @@
         }
       }
     },
-    "/layers/{layer}/repositories/{index}": {
+    "/layers/{layer}/repositories/{id}": {
       "delete": {
         "summary": "Takes an access rule out of a layer",
-        "description": "Takes one access rule out of a layer, by its place among the layer's own rules, counted from 0 in the order the state shows them. In a layer that is a file, this writes the file.",
+        "description": "Takes one access rule out of a layer, by the `id` the state shows for it. The `id` is made of what the rule says, so it names the same rule whatever other rules came or went since the client read it. In a layer that is a file, this writes the file.",
         "operationId": "removeRepositoryRule",
         "parameters": [
           {
             "in": "path",
-            "name": "index",
-            "description": "The rule's place among the layer's own rules, counted from 0 in the order the state\nshows them.",
+            "name": "id",
+            "description": "The rule's `id`, as the state has it.",
             "required": true,
             "schema": {
-              "description": "The rule's place among the layer's own rules, counted from 0 in the order the state\nshows them.",
+              "description": "The rule's `id`, as the state has it.",
               "type": "string"
             },
             "style": "simple"
@@ -1664,8 +1664,8 @@
         "description": "What the path of one of a layer's access rules names.",
         "type": "object",
         "properties": {
-          "index": {
-            "description": "The rule's place among the layer's own rules, counted from 0 in the order the state\nshows them.",
+          "id": {
+            "description": "The rule's `id`, as the state has it.",
             "type": "string"
           },
           "layer": {
@@ -1675,7 +1675,7 @@
         },
         "required": [
           "layer",
-          "index"
+          "id"
         ]
       },
       "LayeredCredentials": {
@@ -1747,6 +1747,10 @@
               "null"
             ]
           },
+          "id": {
+            "description": "Names the rule within its layer, for a request that takes it out. It is made of what\nthe rule says, so it stays the same as other rules come and go, and two rules of a\nlayer that say the same have the same one. A client keeps it as it is and doesn't\nread into it.",
+            "type": "string"
+          },
           "identities": {
             "description": "The identities the rule is for.",
             "type": "array",
@@ -1778,6 +1782,7 @@
           }
         },
         "required": [
+          "id",
           "layer",
           "identities",
           "url",
