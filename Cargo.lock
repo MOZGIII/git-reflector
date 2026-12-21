@@ -1023,6 +1023,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-control-transfers"
+version = "0.1.0"
+dependencies = [
+ "gr-control-state",
+ "gr-control-store",
+ "gr-nonzero-duration",
+ "gr-ssh-server",
+ "thiserror",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "gr-git-push-inspection"
 version = "0.1.0"
 dependencies = [
