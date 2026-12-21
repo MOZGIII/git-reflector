@@ -19,6 +19,7 @@ gr-control-client = { path = "crates/lib/control-client" }
 gr-control-http = { path = "crates/lib/control-http" }
 gr-control-http-types = { path = "crates/lib/control-http-types" }
 gr-control-prompts = { path = "crates/lib/control-prompts" }
+gr-control-socket = { path = "crates/lib/control-socket" }
 gr-control-state = { path = "crates/lib/control-state" }
 gr-control-store = { path = "crates/lib/control-store" }
 gr-control-transfers = { path = "crates/lib/control-transfers" }

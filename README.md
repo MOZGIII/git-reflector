@@ -212,8 +212,14 @@ and asks for the Prometheus data source; it filters by job, instance and identit
 `git-reflector/control.sock` in the user's runtime directory (`$XDG_RUNTIME_DIR` on Linux), or
 in the configuration directory where there is no such directory, as on macOS. It is served over
 HTTP, to the user the reflector runs as and nobody else: the socket has mode 0600 and each
-connection's user is checked. Without the key there is no socket. A change to it takes a
-restart, and so far there is no socket on Windows.
+connection's user is checked. Without the key there is no socket, and a change to it takes a
+restart.
+
+On Windows the API is on a named pipe: `control_socket` names it if it starts with `\\.\pipe\`,
+and any other path is turned into a pipe's name, the same way by the reflector and by its
+clients. The pipe has the security Windows gives one by default, under which only its maker,
+the administrators and the system can send a request, and it refuses clients on other machines.
+That side is built and type-checked, and hasn't run on a Windows machine yet.
 
 The reflector has one state document. It holds the transfers in progress (who asked, from
 where, for which service and repository, since when, and how many bytes have gone each way) and

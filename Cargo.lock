@@ -1101,6 +1101,7 @@ version = "0.1.0"
 dependencies = [
  "gr-control-http",
  "gr-control-prompts",
+ "gr-control-socket",
  "gr-control-state",
  "gr-control-store",
  "gr-control-transfers",
@@ -1117,6 +1118,7 @@ name = "gr-control-client"
 version = "0.1.0"
 dependencies = [
  "gr-control-http-types",
+ "gr-control-socket",
  "gr-control-state",
  "http-body-util",
  "hyper",
@@ -1136,6 +1138,7 @@ dependencies = [
  "futures",
  "gr-control-http-types",
  "gr-control-prompts",
+ "gr-control-socket",
  "gr-control-state",
  "gr-control-store",
  "gr-control-transfers",
@@ -1168,6 +1171,16 @@ dependencies = [
  "gr-control-store",
  "gr-nonzero-duration",
  "gr-ssh-server",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "gr-control-socket"
+version = "0.1.0"
+dependencies = [
+ "axum",
  "thiserror",
  "tokio",
  "tracing",

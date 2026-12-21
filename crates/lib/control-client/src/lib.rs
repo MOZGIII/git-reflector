@@ -3,10 +3,6 @@
 /// Why a request to the control API failed.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The platform has no socket the API is served on yet.
-    #[error("the control API isn't supported on this platform yet")]
-    Unsupported,
-
     /// The socket couldn't be connected to.
     #[error("connecting to {}: {error}; is the reflector running?", path.display())]
     Connect {
@@ -95,14 +91,13 @@ impl Client {
 
     /// Sends `method` for `path` with `body` as JSON, if there is one, and returns the answer,
     /// whose body is still to be read.
-    #[cfg(unix)]
     async fn request_with(
         &self,
         method: hyper::Method,
         path: &str,
         body: Option<String>,
     ) -> Result<hyper::Response<hyper::body::Incoming>, Error> {
-        let stream = tokio::net::UnixStream::connect(&self.socket)
+        let stream = gr_control_socket::connect(&self.socket)
             .await
             .map_err(|error| Error::Connect {
                 path: self.socket.clone(),
@@ -132,17 +127,6 @@ impl Client {
             hyper::header::HeaderValue::from_static("git-reflector"),
         );
         Ok(sender.send_request(request).await?)
-    }
-
-    /// Sends `method` for `path`, which this platform has no socket for yet.
-    #[cfg(not(unix))]
-    async fn request_with(
-        &self,
-        _method: hyper::Method,
-        _path: &str,
-        _body: Option<String>,
-    ) -> Result<hyper::Response<hyper::body::Incoming>, Error> {
-        Err(Error::Unsupported)
     }
 
     /// The answer `response`, if it is a success, or the error it carries.

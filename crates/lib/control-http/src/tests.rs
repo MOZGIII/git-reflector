@@ -1,4 +1,4 @@
-//! Tests of the API over a real Unix socket.
+//! Tests of the API over a real local socket.
 
 use gr_ssh_server::Activity as _;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
@@ -20,14 +20,13 @@ struct Served {
 
 impl Served {
     /// Serves a fresh API on a socket of its own, named after the test.
-    fn start(name: &str) -> Self {
+    async fn start(name: &str) -> Self {
         let dir =
             std::env::temp_dir().join(format!("gr-control-http-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("control.sock");
-        let listener = tokio::net::UnixListener::bind(&path).unwrap();
-        let uid = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&path).unwrap());
+        let listener = gr_control_socket::Listener::bind(&path).await.unwrap();
         let store = std::sync::Arc::new(gr_control_store::Store::new(
             gr_control_state::InstanceId("test".to_owned()),
         ));
@@ -49,7 +48,10 @@ impl Served {
             },
             store,
         };
-        let task = tokio::spawn(super::serve_unix(listener, uid, api.clone(), "1.2.3"));
+        let task = tokio::spawn({
+            let api = api.clone();
+            async move { super::serve(listener, api, "1.2.3").await }
+        });
         Self {
             path,
             dir,
@@ -66,7 +68,7 @@ impl Served {
     /// Sends `method` for `path` with `body` as JSON, if there is one, and returns the status
     /// line and the body.
     async fn request_with(&self, method: &str, path: &str, body: Option<&str>) -> (String, String) {
-        let mut stream = tokio::net::UnixStream::connect(&self.path).await.unwrap();
+        let mut stream = gr_control_socket::connect(&self.path).await.unwrap();
         let entity = body.map_or_else(String::new, |body| {
             format!(
                 "Content-Type: application/json\r\nContent-Length: {}\r\n",
@@ -211,7 +213,7 @@ fn error_code(body: &str) -> gr_control_http_types::ErrorCode {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_state_is_served_as_a_snapshot() {
-    let served = Served::start("state");
+    let served = Served::start("state").await;
     let (_terminate, _running) = served.start_transfer("alice");
     let (status, body) = served.request("GET", "/state").await;
     assert_eq!(status, "HTTP/1.1 200 OK");
@@ -226,9 +228,9 @@ async fn the_state_is_served_as_a_snapshot() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_stream_is_a_snapshot_and_then_every_change() {
-    let served = Served::start("stream");
+    let served = Served::start("stream").await;
     let (_terminate, first) = served.start_transfer("alice");
-    let mut stream = tokio::net::UnixStream::connect(&served.path).await.unwrap();
+    let mut stream = gr_control_socket::connect(&served.path).await.unwrap();
     stream
         .write_all(b"GET /state/stream HTTP/1.1\r\nHost: x\r\n\r\n")
         .await
@@ -276,7 +278,7 @@ async fn the_stream_is_a_snapshot_and_then_every_change() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_transfer_is_terminated_by_its_name() {
-    let served = Served::start("terminate");
+    let served = Served::start("terminate").await;
     let (first, _running_first) = served.start_transfer("alice");
     let (second, _running_second) = served.start_transfer("bob");
     let (status, body) = served.request("DELETE", "/transfers/2").await;
@@ -301,7 +303,7 @@ async fn a_transfer_is_terminated_by_its_name() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn other_paths_and_methods_are_refused_as_json() {
-    let served = Served::start("refused");
+    let served = Served::start("refused").await;
     for path in ["/", "/state/", "/transfers", "/transfers/1/x", "/stats"] {
         let (status, body) = served.request("GET", path).await;
         assert_eq!(status, "HTTP/1.1 404 Not Found", "{path}");
@@ -327,7 +329,7 @@ async fn other_paths_and_methods_are_refused_as_json() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_description_names_every_path_and_the_messages() {
-    let served = Served::start("openapi");
+    let served = Served::start("openapi").await;
     let (status, body) = served.request("GET", "/openapi.json").await;
     assert_eq!(status, "HTTP/1.1 200 OK");
     let description: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -399,7 +401,7 @@ async fn the_description_names_every_path_and_the_messages() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unknown_key_is_in_the_state_until_it_is_forgotten() {
     use gr_ssh_server::UnknownKeys as _;
-    let served = Served::start("unknown-keys");
+    let served = Served::start("unknown-keys").await;
     let key = ssh_key::PublicKey::new(
         ssh_key::public::KeyData::Ed25519(ssh_key::public::Ed25519PublicKey([7; 32])),
         "",
@@ -438,7 +440,7 @@ async fn an_unknown_key_is_in_the_state_until_it_is_forgotten() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_prompt_is_asked_only_while_a_stream_answers_prompts_and_is_answered_by_name() {
     use gr_ssh_server::Confirmations as _;
-    let served = Served::start("prompts");
+    let served = Served::start("prompts").await;
     let transfer = gr_ssh_server::activity::Transfer {
         identity: "alice",
         peer: std::net::SocketAddr::from(([192, 0, 2, 7], 50000)),
@@ -446,7 +448,7 @@ async fn a_prompt_is_asked_only_while_a_stream_answers_prompts_and_is_answered_b
         repository: "git@github.com:org/repo.git",
     };
     // A stream that doesn't say it answers prompts is nobody to ask.
-    let mut plain = tokio::net::UnixStream::connect(&served.path).await.unwrap();
+    let mut plain = gr_control_socket::connect(&served.path).await.unwrap();
     plain
         .write_all(b"GET /state/stream HTTP/1.1\r\nHost: x\r\n\r\n")
         .await
@@ -458,7 +460,7 @@ async fn a_prompt_is_asked_only_while_a_stream_answers_prompts_and_is_answered_b
         gr_ssh_server::confirmations::Answer::NobodyToAsk
     );
 
-    let mut answering = tokio::net::UnixStream::connect(&served.path).await.unwrap();
+    let mut answering = gr_control_socket::connect(&served.path).await.unwrap();
     answering
         .write_all(b"GET /state/stream?prompts=true HTTP/1.1\r\nHost: x\r\n\r\n")
         .await
@@ -520,8 +522,8 @@ async fn a_prompt_is_asked_only_while_a_stream_answers_prompts_and_is_answered_b
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_metrics_are_served_as_they_are_rendered() {
-    let served = Served::start("metrics");
-    let mut stream = tokio::net::UnixStream::connect(&served.path).await.unwrap();
+    let served = Served::start("metrics").await;
+    let mut stream = gr_control_socket::connect(&served.path).await.unwrap();
     stream
         .write_all(b"GET /metrics HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
         .await
@@ -538,7 +540,7 @@ async fn the_metrics_are_served_as_they_are_rendered() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn changes_to_the_settings_are_asked_for_and_answered_with_their_revision() {
-    let served = Served::start("settings");
+    let served = Served::start("settings").await;
     let rule = "{\"identities\":[\"alice\"],\"url\":\"git@github.com:org/*\",\"allow\":\"ro\",\
                 \"upstream_credential\":\"me\"}";
     let key = "{\"key\":\"ssh-ed25519 AAAA\"}";
@@ -578,7 +580,7 @@ async fn changes_to_the_settings_are_asked_for_and_answered_with_their_revision(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_that_is_not_made_says_why() {
-    let served = Served::start("settings-refused");
+    let served = Served::start("settings-refused").await;
     let key = Some("{\"key\":\"ssh-ed25519 AAAA\"}");
     for (method, path, body, status, code) in [
         (

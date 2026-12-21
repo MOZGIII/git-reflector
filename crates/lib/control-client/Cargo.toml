@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 gr-control-http-types = { workspace = true }
+gr-control-socket = { workspace = true }
 gr-control-state = { workspace = true }
 
 http-body-util = { workspace = true }
@@ -13,7 +14,7 @@ hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["net", "rt"] }
+tokio = { workspace = true, features = ["rt"] }
 
 [lints]
 workspace = true

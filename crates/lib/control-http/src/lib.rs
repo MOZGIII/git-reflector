@@ -678,62 +678,9 @@ pub fn router(api: Api, version: &str) -> axum::Router {
         .with_state(api)
 }
 
-/// A Unix socket that takes the connections of one user only.
-#[cfg(unix)]
-#[derive(Debug)]
-pub struct SameUserListener {
-    /// The socket.
-    listener: tokio::net::UnixListener,
-
-    /// The user whose connections are taken.
-    uid: u32,
-}
-
-#[cfg(unix)]
-impl SameUserListener {
-    /// `listener`, for the connections of the user `uid` only.
-    pub fn new(listener: tokio::net::UnixListener, uid: u32) -> Self {
-        Self { listener, uid }
-    }
-}
-
-#[cfg(unix)]
-impl axum::serve::Listener for SameUserListener {
-    type Io = tokio::net::UnixStream;
-    type Addr = tokio::net::unix::SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        loop {
-            let (stream, addr) = match self.listener.accept().await {
-                Ok(accepted) => accepted,
-                Err(error) => {
-                    tracing::warn!("accepting a control connection: {error}");
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    continue;
-                }
-            };
-            match stream.peer_cred() {
-                Ok(peer) if peer.uid() == self.uid => return (stream, addr),
-                Ok(peer) => tracing::warn!(
-                    "turned away a control connection from user {}, who isn't the reflector's",
-                    peer.uid()
-                ),
-                Err(error) => {
-                    tracing::warn!("turned away a control connection of an unknown user: {error}");
-                }
-            }
-        }
-    }
-
-    fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        self.listener.local_addr()
-    }
-}
-
-/// Serves the API on `listener`, to the user `uid` only, until the future is dropped.
-#[cfg(unix)]
-pub async fn serve_unix(listener: tokio::net::UnixListener, uid: u32, api: Api, version: &str) {
-    let served = axum::serve(SameUserListener::new(listener, uid), router(api, version)).await;
+/// Serves the API on `listener`, until the future is dropped.
+pub async fn serve(listener: gr_control_socket::Listener, api: Api, version: &str) {
+    let served = axum::serve(listener, router(api, version)).await;
     if let Err(error) = served {
         tracing::error!("the control API stopped: {error}");
     }
