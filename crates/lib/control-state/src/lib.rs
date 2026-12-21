@@ -1,0 +1,265 @@
+//! The reflector's state as its control API shows it: one document, the changes that can
+//! happen to it, and the messages that carry both to a client.
+//!
+//! The reflector owns the document. Each change to it has a revision, one more than the change
+//! before. A client is sent a snapshot, the whole document at some revision, and after it
+//! every change in order, and so holds the document as the reflector has it: applying the
+//! changes to the snapshot with [`State::apply`] gives the reflector's state at each revision.
+//! A client that sees a revision skipped has lost a change, and asks for a new snapshot.
+
+#[cfg(test)]
+mod tests;
+
+/// The reflector's state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct State {
+    /// The transfers in progress.
+    pub transfers: std::collections::BTreeMap<TransferId, Transfer>,
+}
+
+/// Names a transfer among those of one run of the reflector. In JSON it is a string, which a
+/// client keeps as it is and doesn't read into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TransferId(pub u64);
+
+impl serde::Serialize for TransferId {
+    fn serialize<Serializer: serde::Serializer>(
+        &self,
+        serializer: Serializer,
+    ) -> Result<Serializer::Ok, Serializer::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TransferId {
+    fn deserialize<Deserializer: serde::Deserializer<'de>>(
+        deserializer: Deserializer,
+    ) -> Result<Self, Deserializer::Error> {
+        let text = <std::borrow::Cow<'de, str> as serde::Deserialize>::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+impl std::fmt::Display for TransferId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::str::FromStr for TransferId {
+    type Err = std::num::ParseIntError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        s.parse().map(Self)
+    }
+}
+
+/// A request the policy allowed, while the reflector relays it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Transfer {
+    /// The identity that asked.
+    pub identity: String,
+
+    /// The client's address.
+    pub peer: std::net::SocketAddr,
+
+    /// The git service asked for, as the program git runs for it: `git-upload-pack` for a
+    /// fetch, `git-receive-pack` for a push.
+    pub service: String,
+
+    /// The upstream repository, as the policy spells it.
+    pub repository: String,
+
+    /// When the transfer started, in seconds of Unix time.
+    pub started_at: u64,
+
+    /// How much of its data has gone either way so far.
+    pub relayed: Relayed,
+}
+
+/// How much of a transfer's data has gone either way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Relayed {
+    /// The bytes sent on to the upstream.
+    pub bytes_to_upstream: u64,
+
+    /// The bytes sent on to the client.
+    pub bytes_to_client: u64,
+}
+
+/// How a transfer ended.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum Ending {
+    /// The upstream ran it to the end.
+    Finished {
+        /// The exit status the upstream gave.
+        exit_status: u32,
+    },
+
+    /// The reflector stopped it: a push the rule's limits don't allow.
+    Denied {
+        /// Why.
+        reason: String,
+    },
+
+    /// It failed on the way.
+    Failed {
+        /// Why.
+        reason: String,
+    },
+
+    /// It was terminated through the control API.
+    Terminated,
+}
+
+/// A change to the [`State`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Change {
+    /// A transfer started. The state gains it, under `id`.
+    TransferStarted {
+        /// The new transfer's name.
+        id: TransferId,
+
+        /// The transfer.
+        transfer: Transfer,
+    },
+
+    /// More of a transfer's data has gone on. The transfer's `relayed` becomes `relayed`.
+    TransferProgressed {
+        /// The transfer.
+        id: TransferId,
+
+        /// How much has gone either way in all.
+        relayed: Relayed,
+    },
+
+    /// A transfer ended. The state loses it.
+    TransferEnded {
+        /// The transfer.
+        id: TransferId,
+
+        /// How much went either way in all.
+        relayed: Relayed,
+
+        /// How it ended.
+        ending: Ending,
+    },
+}
+
+/// A [`Change`] that doesn't fit the [`State`] it was applied to. With the reflector's changes
+/// applied in order from a snapshot this doesn't happen; it shows a client that some were lost.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ApplyError {
+    /// A transfer that is there already was to start.
+    #[error("transfer {0} started twice")]
+    TransferExists(TransferId),
+
+    /// A transfer that isn't there was to progress or end.
+    #[error("there is no transfer {0}")]
+    NoTransfer(TransferId),
+}
+
+impl State {
+    /// Makes `change` to the state. A change that doesn't fit leaves the state as it was.
+    pub fn apply(&mut self, change: &Change) -> Result<(), ApplyError> {
+        match change {
+            Change::TransferStarted { id, transfer } => match self.transfers.entry(*id) {
+                std::collections::btree_map::Entry::Occupied(_) => {
+                    return Err(ApplyError::TransferExists(*id));
+                }
+                std::collections::btree_map::Entry::Vacant(place) => {
+                    place.insert(transfer.clone());
+                }
+            },
+            Change::TransferProgressed { id, relayed } => {
+                let transfer = self
+                    .transfers
+                    .get_mut(id)
+                    .ok_or(ApplyError::NoTransfer(*id))?;
+                transfer.relayed = *relayed;
+            }
+            Change::TransferEnded { id, .. } => {
+                self.transfers
+                    .remove(id)
+                    .ok_or(ApplyError::NoTransfer(*id))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Counts the changes to a [`State`]: the state at revision `n` is the one `n` changes made.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(transparent)]
+pub struct Revision(pub u64);
+
+impl Revision {
+    /// The revision one change on from this one.
+    #[must_use]
+    pub fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+}
+
+impl std::fmt::Display for Revision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// Names one run of the reflector. Revisions and transfer names of two runs have nothing to do
+/// with each other, so a client that sees another instance drops what it held.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct InstanceId(pub String);
+
+/// The whole [`State`] at one revision.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Snapshot {
+    /// The run of the reflector the state is of.
+    pub instance: InstanceId,
+
+    /// The revision the state is at.
+    pub revision: Revision,
+
+    /// The state.
+    pub state: State,
+}
+
+/// A [`Change`], with the revision it takes the state to.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Revised {
+    /// The state's revision once the change is made.
+    pub revision: Revision,
+
+    /// The change.
+    #[serde(flatten)]
+    pub change: Change,
+}
+
+/// One message of the stream that keeps a client's state in step: a snapshot first, and then
+/// the changes after it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Message {
+    /// The whole state.
+    Snapshot(Snapshot),
+
+    /// A change to it.
+    #[serde(untagged)]
+    Change(Revised),
+}

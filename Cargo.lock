@@ -1006,6 +1006,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-control-state"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "gr-git-push-inspection"
 version = "0.1.0"
 dependencies = [

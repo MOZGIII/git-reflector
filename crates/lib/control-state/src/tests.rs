@@ -1,0 +1,154 @@
+//! Tests of how changes apply, and of the messages as JSON.
+
+/// A transfer by `identity`.
+fn transfer(identity: &str) -> super::Transfer {
+    super::Transfer {
+        identity: identity.to_owned(),
+        peer: "192.0.2.7:50000".parse().unwrap(),
+        service: "git-upload-pack".to_owned(),
+        repository: "git@github.com:org/repo.git".to_owned(),
+        started_at: 1_800_000_000,
+        relayed: super::Relayed::default(),
+    }
+}
+
+/// The changes of two transfers' lives, interleaved.
+fn changes() -> Vec<super::Change> {
+    let relayed = |bytes_to_upstream, bytes_to_client| super::Relayed {
+        bytes_to_upstream,
+        bytes_to_client,
+    };
+    vec![
+        super::Change::TransferStarted {
+            id: super::TransferId(1),
+            transfer: transfer("alice"),
+        },
+        super::Change::TransferStarted {
+            id: super::TransferId(2),
+            transfer: transfer("bob"),
+        },
+        super::Change::TransferProgressed {
+            id: super::TransferId(1),
+            relayed: relayed(10, 2000),
+        },
+        super::Change::TransferEnded {
+            id: super::TransferId(2),
+            relayed: relayed(0, 0),
+            ending: super::Ending::Terminated,
+        },
+        super::Change::TransferEnded {
+            id: super::TransferId(1),
+            relayed: relayed(10, 5000),
+            ending: super::Ending::Finished { exit_status: 0 },
+        },
+    ]
+}
+
+#[test]
+fn changes_apply_in_order() {
+    let mut state = super::State::default();
+    let changes = changes();
+    state.apply(&changes[0]).unwrap();
+    state.apply(&changes[1]).unwrap();
+    assert_eq!(state.transfers.len(), 2);
+    state.apply(&changes[2]).unwrap();
+    let first = &state.transfers[&super::TransferId(1)];
+    assert_eq!(first.relayed.bytes_to_client, 2000);
+    assert_eq!(first.identity, "alice");
+    state.apply(&changes[3]).unwrap();
+    assert_eq!(
+        state.transfers.keys().copied().collect::<Vec<_>>(),
+        [super::TransferId(1)]
+    );
+    state.apply(&changes[4]).unwrap();
+    assert_eq!(state, super::State::default());
+}
+
+#[test]
+fn a_change_that_does_not_fit_changes_nothing() {
+    let mut state = super::State::default();
+    let changes = changes();
+    // A change whose transfer isn't there: the client lost the one that started it.
+    assert_eq!(
+        state.apply(&changes[2]),
+        Err(super::ApplyError::NoTransfer(super::TransferId(1)))
+    );
+    assert_eq!(
+        state.apply(&changes[4]),
+        Err(super::ApplyError::NoTransfer(super::TransferId(1)))
+    );
+    state.apply(&changes[0]).unwrap();
+    let before = state.clone();
+    assert_eq!(
+        state.apply(&changes[0]),
+        Err(super::ApplyError::TransferExists(super::TransferId(1)))
+    );
+    assert_eq!(state, before);
+}
+
+#[test]
+fn a_snapshot_is_one_json_object_with_its_type() {
+    let mut state = super::State::default();
+    state.apply(&changes()[0]).unwrap();
+    let message = super::Message::Snapshot(super::Snapshot {
+        instance: super::InstanceId("a1b2".to_owned()),
+        revision: super::Revision(1),
+        state,
+    });
+    let json = serde_json::to_string(&message).unwrap();
+    assert_eq!(
+        json,
+        "{\"type\":\"snapshot\",\"instance\":\"a1b2\",\"revision\":1,\"state\":{\"transfers\":\
+         {\"1\":{\"identity\":\"alice\",\"peer\":\"192.0.2.7:50000\",\
+         \"service\":\"git-upload-pack\",\"repository\":\"git@github.com:org/repo.git\",\
+         \"started_at\":1800000000,\"relayed\":{\"bytes_to_upstream\":0,\"bytes_to_client\":0}}}}}"
+    );
+    assert_eq!(
+        serde_json::from_str::<super::Message>(&json).unwrap(),
+        message
+    );
+}
+
+#[test]
+fn a_change_is_one_json_object_with_its_type_and_revision() {
+    let changes = changes();
+    let lines: Vec<String> = changes
+        .iter()
+        .zip(1..)
+        .map(|(change, revision)| {
+            serde_json::to_string(&super::Message::Change(super::Revised {
+                revision: super::Revision(revision),
+                change: change.clone(),
+            }))
+            .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        lines[2],
+        "{\"revision\":3,\"type\":\"transfer_progressed\",\"id\":\"1\",\
+         \"relayed\":{\"bytes_to_upstream\":10,\"bytes_to_client\":2000}}"
+    );
+    assert_eq!(
+        lines[3],
+        "{\"revision\":4,\"type\":\"transfer_ended\",\"id\":\"2\",\
+         \"relayed\":{\"bytes_to_upstream\":0,\"bytes_to_client\":0},\
+         \"ending\":{\"outcome\":\"terminated\"}}"
+    );
+    assert!(
+        lines[4].ends_with("\"ending\":{\"outcome\":\"finished\",\"exit_status\":0}}"),
+        "{}",
+        lines[4]
+    );
+    // Each line reads back as the change it was.
+    for ((line, change), revision) in lines.iter().zip(&changes).zip(1..) {
+        let message: super::Message = serde_json::from_str(line).unwrap();
+        assert_eq!(
+            message,
+            super::Message::Change(super::Revised {
+                revision: super::Revision(revision),
+                change: change.clone(),
+            }),
+            "{line}"
+        );
+    }
+}
