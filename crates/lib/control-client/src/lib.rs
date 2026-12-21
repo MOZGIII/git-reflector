@@ -85,11 +85,22 @@ impl Client {
     }
 
     /// Sends `method` for `path` and returns the answer, whose body is still to be read.
-    #[cfg(unix)]
     async fn request(
         &self,
         method: hyper::Method,
         path: &str,
+    ) -> Result<hyper::Response<hyper::body::Incoming>, Error> {
+        self.request_with(method, path, None).await
+    }
+
+    /// Sends `method` for `path` with `body` as JSON, if there is one, and returns the answer,
+    /// whose body is still to be read.
+    #[cfg(unix)]
+    async fn request_with(
+        &self,
+        method: hyper::Method,
+        path: &str,
+        body: Option<String>,
     ) -> Result<hyper::Response<hyper::body::Incoming>, Error> {
         let stream = tokio::net::UnixStream::connect(&self.socket)
             .await
@@ -101,7 +112,16 @@ impl Client {
             hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream)).await?;
         // The connection is driven for as long as the answer's body is read, and ends with it.
         tokio::spawn(connection);
-        let mut request = hyper::Request::new(http_body_util::Empty::<hyper::body::Bytes>::new());
+        let has_body = body.is_some();
+        let mut request = hyper::Request::new(http_body_util::Full::<hyper::body::Bytes>::from(
+            body.unwrap_or_default(),
+        ));
+        if has_body {
+            request.headers_mut().insert(
+                hyper::header::CONTENT_TYPE,
+                hyper::header::HeaderValue::from_static("application/json"),
+            );
+        }
         *request.method_mut() = method;
         // The method and the path are this client's own, and so are well formed.
         if let Ok(uri) = path.parse() {
@@ -116,10 +136,11 @@ impl Client {
 
     /// Sends `method` for `path`, which this platform has no socket for yet.
     #[cfg(not(unix))]
-    async fn request(
+    async fn request_with(
         &self,
         _method: hyper::Method,
         _path: &str,
+        _body: Option<String>,
     ) -> Result<hyper::Response<hyper::body::Incoming>, Error> {
         Err(Error::Unsupported)
     }
@@ -154,11 +175,19 @@ impl Client {
         serde_json::from_slice(&body).map_err(|error| Error::Answer { status, error })
     }
 
-    /// The reflector's state, and then every change to it.
-    pub async fn follow_state(&self) -> Result<StateStream, Error> {
-        let response = self
-            .request(hyper::Method::GET, gr_control_http_types::STATE_STREAM_PATH)
-            .await?;
+    /// The reflector's state, and then every change to it. With `answers_prompts`, requests
+    /// that are to be confirmed wait for an answer for as long as the stream is open.
+    pub async fn follow_state(&self, answers_prompts: bool) -> Result<StateStream, Error> {
+        let path = if answers_prompts {
+            format!(
+                "{}?{}",
+                gr_control_http_types::STATE_STREAM_PATH,
+                gr_control_http_types::ANSWERS_PROMPTS_QUERY
+            )
+        } else {
+            gr_control_http_types::STATE_STREAM_PATH.to_owned()
+        };
+        let response = self.request(hyper::Method::GET, &path).await?;
         let response = Self::success(response).await?;
         Ok(StateStream {
             body: response.into_body(),
@@ -171,6 +200,22 @@ impl Client {
     pub async fn terminate_transfer(&self, id: gr_control_state::TransferId) -> Result<(), Error> {
         let path = gr_control_http_types::TRANSFER_PATH.replace("{id}", &id.to_string());
         let response = self.request(hyper::Method::DELETE, &path).await?;
+        Self::success(response).await.map(|_| ())
+    }
+
+    /// Answers the prompt `id`: its request goes ahead if `answer` allows it.
+    pub async fn answer_prompt(
+        &self,
+        id: gr_control_state::PromptId,
+        answer: gr_control_http_types::PromptAnswer,
+    ) -> Result<(), Error> {
+        let path = gr_control_http_types::PROMPT_PATH.replace("{id}", &id.to_string());
+        // The body is plain data, which always makes JSON.
+        let body = serde_json::to_string(&gr_control_http_types::AnswerPrompt { answer })
+            .unwrap_or_default();
+        let response = self
+            .request_with(hyper::Method::POST, &path, Some(body))
+            .await?;
         Self::success(response).await.map(|_| ())
     }
 }

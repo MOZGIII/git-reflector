@@ -665,6 +665,7 @@ fn parse_access(
         url,
         permission,
         upstream_credential: credential,
+        confirm: raw.confirm.unwrap_or(false),
     })
 }
 

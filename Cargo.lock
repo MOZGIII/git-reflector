@@ -162,6 +162,7 @@ checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
 dependencies = [
  "axum-core",
  "bytes",
+ "form_urlencoded",
  "futures-util",
  "http",
  "http-body",
@@ -177,6 +178,7 @@ dependencies = [
  "serde_core",
  "serde_json",
  "serde_path_to_error",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tower",
@@ -797,6 +799,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
+name = "form_urlencoded"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
+dependencies = [
+ "percent-encoding",
+]
+
+[[package]]
 name = "futures"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -929,6 +940,7 @@ dependencies = [
  "gr-config-bringup",
  "gr-config-loader",
  "gr-control-client",
+ "gr-control-http-types",
  "gr-control-state",
  "gr-nonzero-duration",
  "gr-policy",
@@ -1088,10 +1100,12 @@ name = "gr-control-bringup"
 version = "0.1.0"
 dependencies = [
  "gr-control-http",
+ "gr-control-prompts",
  "gr-control-state",
  "gr-control-store",
  "gr-control-transfers",
  "gr-control-unknown-keys",
+ "gr-nonzero-duration",
  "rand",
  "thiserror",
  "tokio",
@@ -1121,10 +1135,12 @@ dependencies = [
  "envfury",
  "futures",
  "gr-control-http-types",
+ "gr-control-prompts",
  "gr-control-state",
  "gr-control-store",
  "gr-control-transfers",
  "gr-control-unknown-keys",
+ "gr-nonzero-duration",
  "gr-ssh-server",
  "schemars",
  "serde",
@@ -1142,6 +1158,19 @@ dependencies = [
  "gr-control-state",
  "schemars",
  "serde",
+]
+
+[[package]]
+name = "gr-control-prompts"
+version = "0.1.0"
+dependencies = [
+ "gr-control-state",
+ "gr-control-store",
+ "gr-nonzero-duration",
+ "gr-ssh-server",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1407,6 +1436,7 @@ dependencies = [
  "futures",
  "gr-audit-log",
  "gr-config-loader",
+ "gr-control-prompts",
  "gr-control-state",
  "gr-control-store",
  "gr-control-transfers",
@@ -2732,6 +2762,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "serde_urlencoded"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3491c14715ca2294c4d6a88f15e84739788c1d030eed8c110436aafdaa2f3fd"
+dependencies = [
+ "form_urlencoded",
+ "itoa",
+ "ryu",
+ "serde",
 ]
 
 [[package]]

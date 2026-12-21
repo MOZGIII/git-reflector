@@ -326,6 +326,86 @@ async fn a_key_that_belongs_to_no_identity_is_in_the_state() {
     alice.vanish().await;
 }
 
+/// A rule for alice that wants every request for `/srv/confirmed` confirmed.
+const CONFIRMED_RULE: &str = r#"
+[[repositories]]
+identities = ["alice"]
+url = "{upstream}/srv/confirmed"
+allow = "rw"
+upstream_credential = "up"
+confirm = true
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_is_to_be_confirmed_is_refused_with_nobody_to_ask() {
+    let scenario = pushing(CONFIRMED_RULE).await;
+    let alice = scenario.alice().await;
+    let output = alice
+        .run("git-receive-pack '/up/confirmed'", gr_testkit::pkt::FLUSH)
+        .await;
+    assert_eq!(output.exit_status, Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("nobody is there to ask"), "{stderr}");
+    let entry = scenario.reflector.audit.wait_for(0).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit_log::Outcome::Deny { reason, .. } if reason.contains("nobody is there to ask")),
+        "{entry:?}"
+    );
+    // The upstream never heard of it, and nothing was a transfer or a prompt.
+    assert_eq!(scenario.reflector.state.snapshot().revision.0, 0);
+    // A repository the rule isn't for needs no confirming.
+    let other = alice
+        .run("git-receive-pack '/up/repo'", gr_testkit::pkt::FLUSH)
+        .await;
+    assert_eq!(other.exit_status, Some(0), "{other:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_is_to_be_confirmed_waits_for_its_answer() {
+    let scenario = pushing(CONFIRMED_RULE).await;
+    let reflector = &scenario.reflector;
+    let alice = scenario.alice().await;
+    let _answerer = reflector.prompts.answerer();
+    for (allow, exit_status, told) in [(true, 0, ""), (false, 1, "was denied")] {
+        let pushing = alice.run("git-receive-pack '/up/confirmed'", gr_testkit::pkt::FLUSH);
+        let answering = async {
+            let asked = async {
+                loop {
+                    let state = reflector.state.snapshot().state;
+                    if let Some((id, prompt)) = state.prompts.into_iter().next() {
+                        return (id, prompt);
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            };
+            let (id, prompt) = tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), asked)
+                .await
+                .expect("the request never asked");
+            assert_eq!(prompt.identity, "alice");
+            assert_eq!(prompt.service, "git-receive-pack");
+            assert!(prompt.repository.ends_with("/srv/confirmed"), "{prompt:?}");
+            // While it waits, it is no transfer, and the upstream hasn't heard of it.
+            assert!(reflector.state.snapshot().state.transfers.is_empty());
+            reflector.prompts.answer(id, allow).unwrap();
+        };
+        let (output, ()) = tokio::join!(pushing, answering);
+        assert_eq!(output.exit_status, Some(exit_status), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(told), "{stderr}");
+        assert!(reflector.state.snapshot().state.prompts.is_empty());
+    }
+    let allowed = reflector.audit.wait_for(0).await;
+    assert!(
+        matches!(&allowed.outcome, gr_audit_log::Outcome::Allow { .. }),
+        "{allowed:?}"
+    );
+    let denied = reflector.audit.wait_for(1).await;
+    assert!(
+        matches!(&denied.outcome, gr_audit_log::Outcome::Deny { reason, .. } if reason.contains("was denied")),
+        "{denied:?}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_empty_git_protocol_is_refused() {
     let scenario = pushing("").await;

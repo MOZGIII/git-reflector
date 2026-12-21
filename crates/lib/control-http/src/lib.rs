@@ -21,6 +21,9 @@ pub struct Api {
 
     /// The unknown keys kept.
     pub unknown_keys: std::sync::Arc<gr_control_unknown_keys::UnknownKeys>,
+
+    /// The prompts that wait for an answer.
+    pub prompts: gr_control_prompts::Prompts,
 }
 
 /// Changes the reflector's settings, a layer at a time. A change that is made is in the state
@@ -227,13 +230,16 @@ fn line(message: &gr_control_state::Message) -> String {
 /// leaves or falls too far behind.
 async fn state_stream(
     axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Query(query): axum::extract::Query<gr_control_http_types::StreamQuery>,
 ) -> axum::response::Response {
+    // A client that answers prompts counts as one for as long as its stream is open.
+    let answerer = query.prompts.then(|| api.prompts.answerer());
     let gr_control_store::Following { snapshot, changes } = api.store.follow();
     let first = line(&gr_control_state::Message::Snapshot(snapshot));
-    let rest = futures::stream::unfold(changes, |mut changes| async move {
+    let rest = futures::stream::unfold((changes, answerer), |(mut changes, answerer)| async move {
         let revised = changes.recv().await?;
         let message = gr_control_state::Message::Change((*revised).clone());
-        Some((line(&message), changes))
+        Some((line(&message), (changes, answerer)))
     });
     let lines = futures::StreamExt::map(
         futures::StreamExt::chain(futures::stream::once(std::future::ready(first)), rest),
@@ -269,6 +275,42 @@ async fn terminate_transfer(
             axum::http::StatusCode::NOT_FOUND,
             gr_control_http_types::ErrorCode::NoSuchTransfer,
             format!("there is no transfer {id} in progress"),
+        ),
+    }
+}
+
+/// What a prompt's path names.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+struct PromptPath {
+    /// The prompt's name, as the state has it.
+    id: String,
+}
+
+/// `POST` [`gr_control_http_types::PROMPT_PATH`]: answers the prompt.
+async fn answer_prompt(
+    axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Path(PromptPath { id }): axum::extract::Path<PromptPath>,
+    body: Result<
+        axum::Json<gr_control_http_types::AnswerPrompt>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> axum::response::Response {
+    let answer = match body {
+        Ok(axum::Json(body)) => body.answer,
+        Err(rejection) => return invalid_body(&rejection),
+    };
+    let allow = answer == gr_control_http_types::PromptAnswer::Allow;
+    // A name that isn't one the reflector gives is the name of no prompt.
+    let answered = id
+        .parse::<gr_control_state::PromptId>()
+        .ok()
+        .and_then(|id| api.prompts.answer(id, allow).ok());
+    match answered {
+        Some(()) => axum::response::IntoResponse::into_response(axum::http::StatusCode::NO_CONTENT),
+        None => error(
+            axum::http::StatusCode::NOT_FOUND,
+            gr_control_http_types::ErrorCode::NoSuchPrompt,
+            format!("there is no prompt {id} waiting"),
         ),
     }
 }
@@ -372,6 +414,32 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                     })
                     .response_with::<404, axum::Json<gr_control_http_types::ErrorResponse>, _>(
                         |response| response.description("No transfer of that name is in progress."),
+                    )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::PROMPT_PATH,
+            aide::axum::routing::post_with(answer_prompt, |operation| {
+                operation
+                    .id("answerPrompt")
+                    .summary("Answer a prompt")
+                    .description(
+                        "Says whether a request that waits to be confirmed may go ahead. The \
+                         first answer to a prompt is its answer; the state loses the prompt, \
+                         with a `prompt_closed` change that has what became of it.",
+                    )
+                    .response_with::<204, (), _>(|response| {
+                        response.description("The prompt has its answer.")
+                    })
+                    .response_with::<400, axum::Json<gr_control_http_types::ErrorResponse>, _>(
+                        |response| response.description("The body isn't an answer."),
+                    )
+                    .response_with::<404, axum::Json<gr_control_http_types::ErrorResponse>, _>(
+                        |response| {
+                            response.description(
+                                "No prompt of that name waits: it was answered, or it timed out.",
+                            )
+                        },
                     )
             }),
         )

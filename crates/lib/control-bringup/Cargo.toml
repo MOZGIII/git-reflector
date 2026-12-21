@@ -6,10 +6,12 @@ publish = false
 
 [dependencies]
 gr-control-http = { workspace = true }
+gr-control-prompts = { workspace = true }
 gr-control-state = { workspace = true }
 gr-control-store = { workspace = true }
 gr-control-transfers = { workspace = true }
 gr-control-unknown-keys = { workspace = true }
+gr-nonzero-duration = { workspace = true }
 
 rand = { workspace = true }
 thiserror = { workspace = true }

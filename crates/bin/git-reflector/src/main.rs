@@ -162,13 +162,37 @@ enum ControlCommand {
 
     /// Prints the reflector's state and then every change to it, a JSON message to a line,
     /// until the reflector stops.
-    Follow,
+    Follow {
+        /// Says that prompts get their answers while this runs: requests that are to be
+        /// confirmed then wait for `control answer`, and aren't refused at once.
+        #[arg(long)]
+        prompts: bool,
+    },
+
+    /// Answers a prompt: a request that waits to be confirmed.
+    Answer {
+        /// The prompt's name, as the state has it.
+        id: gr_control_state::PromptId,
+
+        /// Whether the request goes ahead.
+        answer: PromptAnswer,
+    },
 
     /// Cuts a transfer in progress off.
     Terminate {
         /// The transfer's name, as the state has it.
         id: gr_control_state::TransferId,
     },
+}
+
+/// An answer to a prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum PromptAnswer {
+    /// The request goes ahead.
+    Allow,
+
+    /// The request is refused.
+    Deny,
 }
 
 /// What to do with the service.
@@ -550,8 +574,15 @@ fn control(
                 let snapshot = client.state().await?;
                 print(&gr_control_state::Message::Snapshot(snapshot))?;
             }
-            ControlCommand::Follow => {
-                let mut stream = client.follow_state().await?;
+            ControlCommand::Answer { id, answer } => {
+                let answer = match answer {
+                    PromptAnswer::Allow => gr_control_http_types::PromptAnswer::Allow,
+                    PromptAnswer::Deny => gr_control_http_types::PromptAnswer::Deny,
+                };
+                client.answer_prompt(id, answer).await?;
+            }
+            ControlCommand::Follow { prompts } => {
+                let mut stream = client.follow_state(prompts).await?;
                 while let Some(message) = stream.next().await {
                     print(&message?)?;
                 }

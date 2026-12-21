@@ -11,6 +11,12 @@ pub const STATE_STREAM_PATH: &str = "/state/stream";
 /// The path of one transfer: the transfers' path, then the transfer's name.
 pub const TRANSFER_PATH: &str = "/transfers/{id}";
 
+/// The path of one prompt: the prompts' path, then the prompt's name.
+pub const PROMPT_PATH: &str = "/prompts/{id}";
+
+/// The query of the state's stream that says its client answers prompts.
+pub const ANSWERS_PROMPTS_QUERY: &str = "prompts=true";
+
 /// The path of one unknown key: the unknown keys' path, then the key's name.
 pub const UNKNOWN_KEY_PATH: &str = "/unknown-keys/{id}";
 
@@ -74,6 +80,9 @@ pub enum ErrorCode {
     /// No unknown key of that name is kept.
     NoSuchUnknownKey,
 
+    /// No prompt of that name waits for an answer.
+    NoSuchPrompt,
+
     /// The request's body isn't what the path takes.
     InvalidBody,
 
@@ -110,4 +119,46 @@ pub struct Applied {
     /// The revision of the state that has the change. A client that follows the state has it
     /// once its copy is at this revision.
     pub revision: gr_control_state::Revision,
+}
+
+/// The body of a request that answers a prompt.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct AnswerPrompt {
+    /// The answer.
+    pub answer: PromptAnswer,
+}
+
+/// An answer to a prompt.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptAnswer {
+    /// The request goes ahead.
+    Allow,
+
+    /// The request is refused.
+    Deny,
+}
+
+/// The query of the state's stream.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+pub struct StreamQuery {
+    /// Whether the client answers prompts. For as long as a stream that says so is open,
+    /// requests that are to be confirmed wait for an answer; with none, they are refused at
+    /// once.
+    #[serde(default)]
+    pub prompts: bool,
 }

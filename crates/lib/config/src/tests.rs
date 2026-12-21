@@ -411,6 +411,7 @@ fn a_layer_adds_keys_and_puts_its_rules_first() {
         upstream_credential: "me".to_owned(),
         push_refs: None,
         allow_delete: None,
+        confirm: Some(true),
     };
     let layer = crate::file::Layer {
         identities: [

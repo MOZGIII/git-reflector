@@ -27,6 +27,105 @@ pub struct State {
     /// longest out.
     #[serde(default)]
     pub unknown_keys: std::collections::BTreeMap<UnknownKeyId, UnknownKey>,
+
+    /// The requests that wait for someone to say whether they may go ahead.
+    #[serde(default)]
+    pub prompts: std::collections::BTreeMap<PromptId, Prompt>,
+}
+
+/// Names a prompt among those of one run of the reflector. In JSON it is a string, which a
+/// client keeps as it is and doesn't read into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PromptId(pub u64);
+
+impl serde::Serialize for PromptId {
+    fn serialize<Serializer: serde::Serializer>(
+        &self,
+        serializer: Serializer,
+    ) -> Result<Serializer::Ok, Serializer::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PromptId {
+    fn deserialize<Deserializer: serde::Deserializer<'de>>(
+        deserializer: Deserializer,
+    ) -> Result<Self, Deserializer::Error> {
+        let text = <std::borrow::Cow<'de, str> as serde::Deserialize>::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+impl schemars::JsonSchema for PromptId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "PromptId".into()
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "description": "Names a prompt among those of one run of the reflector. A client \
+                            keeps it as it is and doesn't read into it.",
+        })
+    }
+}
+
+impl std::fmt::Display for PromptId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::str::FromStr for PromptId {
+    type Err = std::num::ParseIntError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        s.parse().map(Self)
+    }
+}
+
+/// A request that a rule allows if someone confirms it, while it waits for the answer.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct Prompt {
+    /// The identity that asked.
+    pub identity: String,
+
+    /// The client's address.
+    pub peer: std::net::SocketAddr,
+
+    /// The git service asked for, as the program git runs for it: `git-upload-pack` for a
+    /// fetch, `git-receive-pack` for a push.
+    pub service: String,
+
+    /// The upstream repository, as the policy spells it.
+    pub repository: String,
+
+    /// When the request began to wait, in seconds of Unix time.
+    pub asked_at: u64,
+
+    /// When the request stops waiting and is refused, in seconds of Unix time.
+    pub expires_at: u64,
+}
+
+/// What became of a prompt.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptOutcome {
+    /// Someone allowed the request, and it goes ahead.
+    Allowed,
+
+    /// Someone denied the request.
+    Denied,
+
+    /// Nobody answered in time, and the request was refused.
+    Unanswered,
+
+    /// The request no longer waits: the reflector stops, or cut it off.
+    Withdrawn,
 }
 
 /// Names an unknown key among those of one run of the reflector. In JSON it is a string, which
@@ -206,6 +305,11 @@ pub struct RepositoryRule {
     /// Whether a push may delete refs; it may not if absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_delete: Option<bool>,
+
+    /// Whether someone is asked before a request the rule allows goes ahead; nobody is if
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
 }
 
 /// What an access rule allows.
@@ -392,6 +496,25 @@ pub enum Change {
         id: UnknownKeyId,
     },
 
+    /// A request began to wait for someone to confirm it. The state gains the prompt, under
+    /// `id`.
+    PromptOpened {
+        /// The new prompt's name.
+        id: PromptId,
+
+        /// The prompt.
+        prompt: Prompt,
+    },
+
+    /// A prompt got its answer, or stopped waiting for one. The state loses it.
+    PromptClosed {
+        /// The prompt.
+        id: PromptId,
+
+        /// What became of it.
+        outcome: PromptOutcome,
+    },
+
     /// A transfer ended. The state loses it.
     TransferEnded {
         /// The transfer.
@@ -420,6 +543,14 @@ pub enum ApplyError {
     /// An unknown key that isn't there was to be forgotten.
     #[error("there is no unknown key {0}")]
     NoUnknownKey(UnknownKeyId),
+
+    /// A prompt that is there already was to open.
+    #[error("prompt {0} opened twice")]
+    PromptExists(PromptId),
+
+    /// A prompt that isn't there was to close.
+    #[error("there is no prompt {0}")]
+    NoPrompt(PromptId),
 }
 
 impl State {
@@ -451,6 +582,17 @@ impl State {
                 self.unknown_keys
                     .remove(id)
                     .ok_or(ApplyError::NoUnknownKey(*id))?;
+            }
+            Change::PromptOpened { id, prompt } => match self.prompts.entry(*id) {
+                std::collections::btree_map::Entry::Occupied(_) => {
+                    return Err(ApplyError::PromptExists(*id));
+                }
+                std::collections::btree_map::Entry::Vacant(place) => {
+                    place.insert(prompt.clone());
+                }
+            },
+            Change::PromptClosed { id, .. } => {
+                self.prompts.remove(id).ok_or(ApplyError::NoPrompt(*id))?;
             }
             Change::TransferEnded { id, .. } => {
                 self.transfers

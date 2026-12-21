@@ -41,6 +41,9 @@ pub struct OpenSession<Log> {
 
     /// What is told of the transfers.
     pub activity: std::sync::Arc<dyn crate::Activity>,
+
+    /// What is asked before a request goes ahead that a rule wants confirmed.
+    pub confirmations: std::sync::Arc<dyn crate::Confirmations>,
 }
 
 impl<Log: gr_audit_log::Log> OpenSession<Log> {
@@ -97,6 +100,7 @@ impl<Log: gr_audit_log::Log> OpenSession<Log> {
             audit,
             metrics,
             activity,
+            confirmations,
         } = self;
         let params = std::sync::Arc::clone(&params.borrow());
         let command = String::from_utf8_lossy(command).into_owned();
@@ -122,6 +126,7 @@ impl<Log: gr_audit_log::Log> OpenSession<Log> {
             audit,
             metrics,
             activity,
+            confirmations,
         };
         relays.spawn(crate::relay::handle(request));
     }

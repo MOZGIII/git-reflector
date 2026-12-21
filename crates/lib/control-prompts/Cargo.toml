@@ -1,0 +1,21 @@
+[package]
+name = "gr-control-prompts"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-control-state = { workspace = true }
+gr-control-store = { workspace = true }
+gr-nonzero-duration = { workspace = true }
+gr-ssh-server = { workspace = true }
+
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

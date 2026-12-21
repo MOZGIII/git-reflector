@@ -222,6 +222,13 @@ fingerprint, how often and when it was offered, and from where: the last 32, so 
 decide whether one should belong to an identity. Adding such a key to an identity, in either
 layer, takes it off that list.
 
+And it holds the prompts: requests that wait for someone to say whether they may go ahead. An
+access rule with `confirm = true` allows what it allows only once that is confirmed. Such a
+request waits, for a minute at most, as a prompt in the state with who asks for what, and goes
+ahead or is refused by the first answer. It waits only while a client is there that answers
+prompts, which a client says by opening the stream with `?prompts=true`; with none, and with no
+control API at all, the request is refused at once.
+
 The settings are layers, one over the other. The `config` layer is the configuration file, and
 changes when the file does. The `runtime` layer is what requests to the API put there, and lasts
 until it is emptied or the reflector stops. A layer adds to the ones below: an identity gets its
@@ -234,6 +241,8 @@ checked with everything else, and one the settings wouldn't be valid with isn't 
 | `GET /state` | The state as it is now, as one JSON snapshot |
 | `GET /state/stream` | A snapshot, then every change, a JSON message to a line, for as long as the connection stays open |
 | `DELETE /transfers/{id}` | Cuts a transfer off; the client is told, and the audit log records it as an error |
+| `GET /state/stream?prompts=true` | The same stream, from a client that answers prompts |
+| `POST /prompts/{id}` | Answers a prompt, with `{"answer": "allow"}` or `{"answer": "deny"}` |
 | `DELETE /unknown-keys/{id}` | Stops keeping an unknown key; offered again, it is kept again |
 | `POST /layers/{layer}/identities/{identity}/keys` | Adds a public key to an identity in a layer; in `config` this writes the configuration file |
 | `DELETE /layers/runtime/identities/{identity}` | Takes an identity out of the runtime layer |
@@ -250,8 +259,8 @@ snapshot; a client 1024 changes behind is dropped for that. The `instance` in a 
 one run of the reflector, and revisions and transfer names mean nothing across runs.
 
 [`api/control.openapi.json`](api/control.openapi.json) is the same description, for clients not
-built from this code. `git-reflector control state`, `control follow` and
-`control terminate <id>` use the API and print JSON, and `curl --unix-socket control.sock
+built from this code. `git-reflector control state`, `control follow [--prompts]`,
+`control terminate <id>` and `control answer <id> allow|deny` use the API and print JSON, and `curl --unix-socket control.sock
 http://localhost/state` reads it with no client at all.
 
 ## Running as a service

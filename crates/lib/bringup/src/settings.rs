@@ -67,6 +67,7 @@ pub fn view(
                     upstream_credential: rule.upstream_credential.clone(),
                     push_refs: rule.push_refs.clone(),
                     allow_delete: rule.allow_delete,
+                    confirm: rule.confirm,
                 },
             })
             .collect::<Vec<_>>()
@@ -290,6 +291,7 @@ impl gr_control_http::Settings for Late {
                                 upstream_credential: rule.upstream_credential,
                                 push_refs: rule.push_refs,
                                 allow_delete: rule.allow_delete,
+                                confirm: rule.confirm,
                             };
                             runtime.repositories.insert(0, rule);
                             Ok(())

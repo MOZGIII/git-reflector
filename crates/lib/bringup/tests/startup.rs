@@ -113,7 +113,10 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
     )
     .unwrap();
     // The test kit's standard configuration, with the files a real one names before it.
-    let rules = gr_testkit::Scenario::config(&upstream, &alice_key, "");
+    // What alice asks of `/up/confirmed` is to be confirmed; the rest isn't.
+    let confirmed = "[[repositories]]\nidentities = [\"alice\"]\nurl = \"{upstream}/srv/confirmed\"\n\
+                     allow = \"ro\"\nupstream_credential = \"up\"\nconfirm = true\n";
+    let rules = gr_testkit::Scenario::config(&upstream, &alice_key, confirmed);
     let config = |audit_log: &str| {
         // The control API has a socket on Unix only, so far.
         let control = if cfg!(unix) {
@@ -235,11 +238,53 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
             serde_json::json!({"name": "runtime", "source": "runtime", "items": 0})
         );
         assert_eq!(at_first["identities"]["alice"][0]["layer"], "config");
-        assert_eq!(at_first["repositories"].as_array().unwrap().len(), 1);
-        let upstream_url = at_first["repositories"][0]["url"]
+        assert_eq!(at_first["repositories"].as_array().unwrap().len(), 2);
+        assert_eq!(at_first["repositories"][0]["confirm"], true);
+        assert!(at_first["repositories"][1].get("confirm").is_none());
+        let upstream_url = at_first["repositories"][1]["url"]
             .as_str()
             .unwrap()
             .to_owned();
+
+        // A request that is to be confirmed is refused while no client answers prompts.
+        let confirmed_fetch = "git-upload-pack '/up/confirmed'";
+        let unasked = alice.run(confirmed_fetch, b"").await;
+        assert_eq!(unasked.exit_status, Some(1), "{unasked:?}");
+        assert!(String::from_utf8_lossy(&unasked.stderr).contains("nobody is there to ask"));
+        // With a stream open that says it answers them, the request waits, and goes ahead
+        // once it is allowed.
+        let mut answering = tokio::net::UnixStream::connect(&socket).await.unwrap();
+        tokio::io::AsyncWriteExt::write_all(
+            &mut answering,
+            b"GET /state/stream?prompts=true HTTP/1.1\r\nHost: x\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        let mut head = [0_u8; 16];
+        tokio::io::AsyncReadExt::read_exact(&mut answering, &mut head)
+            .await
+            .unwrap();
+        let asking = alice.run(confirmed_fetch, b"");
+        let allowing = async {
+            let prompt = loop {
+                let (_, state) = unix_http(&socket, "GET", "/state", None).await;
+                let state: serde_json::Value = serde_json::from_str(&state).unwrap();
+                let prompts = state["state"]["prompts"].as_object().unwrap();
+                if let Some((id, prompt)) = prompts.iter().next() {
+                    assert_eq!(prompt["identity"], "alice");
+                    assert_eq!(prompt["service"], "git-upload-pack");
+                    break id.clone();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            };
+            let answer = Some(serde_json::json!({"answer": "allow"}));
+            let path = format!("/prompts/{prompt}");
+            let (status, body) = unix_http(&socket, "POST", &path, answer).await;
+            assert_eq!(status, "204 No Content", "{body}");
+        };
+        let (asked, ()) = tokio::join!(asking, allowing);
+        assert_eq!(asked.exit_status, Some(0), "{asked:?}");
+        drop(answering);
 
         // A guest the file doesn't know can't log in.
         let guest_key = gr_testkit::keys::generate();
@@ -290,6 +335,7 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         // The runtime layer's rule is tried before the file's.
         assert_eq!(with_guest["repositories"][0]["layer"], "runtime");
         assert_eq!(with_guest["repositories"][1]["layer"], "config");
+        assert_eq!(with_guest["repositories"][2]["layer"], "config");
         let (_, state) = unix_http(&socket, "GET", "/state", None).await;
         assert!(
             serde_json::from_str::<serde_json::Value>(&state).unwrap()["revision"]
@@ -363,7 +409,7 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         let after_reset = settings(&socket).await;
         assert_eq!(after_reset["layers"][1]["items"], 0);
         assert!(after_reset["identities"].get("guest").is_none());
-        assert_eq!(after_reset["repositories"].as_array().unwrap().len(), 1);
+        assert_eq!(after_reset["repositories"].as_array().unwrap().len(), 2);
         // The connection that was open through all of it still works.
         let output = alice.run(fetch, b"").await;
         assert_eq!(output.exit_status, Some(0), "{output:?}");

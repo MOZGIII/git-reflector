@@ -155,6 +155,7 @@ impl<Credential> Policy<Credential> {
                     url: rule.url.clone(),
                     permission: rule.permission.clone(),
                     upstream_credential: map(&rule.upstream_credential),
+                    confirm: rule.confirm,
                 })
                 .collect(),
         }
@@ -289,12 +290,14 @@ mod tests {
                         allow_delete: false,
                     }),
                     upstream_credential: "me",
+                    confirm: false,
                 },
                 crate::access::Rule {
                     identities: vec![id("alice"), id("bob")].try_into().unwrap(),
                     url: "git@github.com:myorg/*".parse().unwrap(),
                     permission: crate::access::Permission::Read,
                     upstream_credential: "deploy",
+                    confirm: false,
                 },
             ],
         }

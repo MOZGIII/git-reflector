@@ -310,6 +310,8 @@ echo "== limits"
 cp "$W/reflector/config.toml.orig" "$W/reflector/limits.toml"
 sed -i '0,/^listen = /s//metrics_listen = "127.0.0.1:9464"\ncontrol_socket = "control.sock"\nlisten = /' "$W/reflector/limits.toml"
 printf '\n[limits]\nconnections = 2\nconnections_per_identity = 1\nlogin_timeout_seconds = 2\n' >> "$W/reflector/limits.toml"
+# What bob asks of backend is to be confirmed through the control API.
+printf '\n[[repositories]]\nidentities = ["bob"]\nurl = "ssh://up@127.0.0.1:2201/srv/git/myorg/backend"\nallow = "ro"\nupstream_credential = "fallback"\nconfirm = true\n' >> "$W/reflector/limits.toml"
 "$BIN" -c "$W/reflector/config.toml" host-key "[127.0.0.1]:2224" >> "$W/client_known_hosts"
 "$BIN" -c "$W/reflector/limits.toml" serve --listen 127.0.0.1:2224 > "$W/limits.log" 2>&1 &
 LIMITED=$!; PIDS+=("$LIMITED")
@@ -394,6 +396,30 @@ if head -1 "$W/follow.out" | grep -q '^{"type":"snapshot",' && grep -q '"type":"
   && grep '"type":"transfer_ended"' "$W/follow.out" | grep -q '"ending":{"outcome":"terminated"}'; then
   ok "a follower saw the snapshot, the start and the terminated end"
 else bad "the followed stream"; sed 's/^/       /' "$W/follow.out"; fi
+# A request that is to be confirmed: refused while nobody answers prompts, and then asked.
+expect_deny "a request to be confirmed is refused with nobody to ask" "nobody is there to ask" lsr bob /up/myorg/backend.git
+control follow --prompts > "$W/answering.out" 2>&1 &
+ANSWERING=$!; PIDS+=("$ANSWERING")
+for _ in $(seq 50); do grep -q '"type":"snapshot"' "$W/answering.out" 2>/dev/null && break; sleep 0.1; done
+# Runs bob's fetch in the background and answers its prompt with $1.
+confirmed_fetch() {
+  lsr bob /up/myorg/backend.git > "$W/confirmed.out" 2> "$W/confirmed.err" &
+  local fetch=$! prompt=
+  for _ in $(seq 50); do
+    prompt=$(control state 2>/dev/null | sed -n 's/.*"prompts":{"\([0-9]*\)":.*/\1/p')
+    [ -n "$prompt" ] && break; sleep 0.1
+  done
+  [ -n "$prompt" ] && control answer "$prompt" "$1"
+  wait "$fetch" 2>/dev/null || true
+  [ -n "$prompt" ]
+}
+if confirmed_fetch allow && grep -q refs/heads/main "$W/confirmed.out"; then ok "a request that is allowed when asked goes ahead"
+else bad "the allowed request"; cat "$W/confirmed.err"; fi
+if confirmed_fetch deny && grep -q "was denied" "$W/confirmed.err" && ! grep -q refs/heads/main "$W/confirmed.out"; then ok "a request that is denied when asked is refused"
+else bad "the denied request"; cat "$W/confirmed.err"; fi
+if grep -q '"type":"prompt_opened"' "$W/answering.out" && grep -q '"outcome":"allowed"' "$W/answering.out" && grep -q '"outcome":"denied"' "$W/answering.out"; then
+  ok "a follower saw the prompts open and close"
+else bad "the prompts on the stream"; sed 's/^/       /' "$W/answering.out"; fi
 kill -TERM "$LIMITED"; exits_within "$LIMITED" 10 || true
 if exits_within "$FOLLOW" 5; then ok "the followed stream ends with the reflector"; else bad "the follower outlived the reflector"; fi
 if [ -e "$SOCKET" ]; then bad "the control socket outlived the reflector"; else ok "the control socket is removed"; fi

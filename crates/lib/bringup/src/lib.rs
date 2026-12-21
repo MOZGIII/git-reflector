@@ -396,6 +396,12 @@ pub async fn start(
         }
         None => std::sync::Arc::new(()),
     };
+    // Without the control API there is nobody to ask, and a rule that wants its requests
+    // confirmed allows none.
+    let confirmations: std::sync::Arc<dyn gr_ssh_server::Confirmations> = match &control {
+        Some(control) => std::sync::Arc::new(control.prompts.clone()),
+        None => std::sync::Arc::new(()),
+    };
     let audit_log = gr_audit_log_bringup::start(config.audit_log.clone());
     let server = gr_ssh_server_bringup::start(
         params,
@@ -407,6 +413,7 @@ pub async fn start(
             metrics: server_metrics,
             activity,
             unknown_keys,
+            confirmations,
         },
         shutdown,
     )

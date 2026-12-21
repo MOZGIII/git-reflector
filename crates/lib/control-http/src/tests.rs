@@ -39,6 +39,10 @@ impl Served {
             unknown_keys: std::sync::Arc::new(gr_control_unknown_keys::UnknownKeys::new(
                 std::sync::Arc::clone(&store),
             )),
+            prompts: gr_control_prompts::Prompts::new(
+                std::sync::Arc::clone(&store),
+                gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap(),
+            ),
             store,
         };
         let task = tokio::spawn(super::serve_unix(listener, uid, api.clone(), "1.2.3"));
@@ -336,6 +340,7 @@ async fn the_description_names_every_path_and_the_messages() {
             "/layers/{layer}/identities/{identity}",
             "/layers/{layer}/identities/{identity}/keys",
             "/layers/{layer}/repositories",
+            "/prompts/{id}",
             "/reset",
             "/state",
             "/state/stream",
@@ -423,6 +428,89 @@ async fn an_unknown_key_is_in_the_state_until_it_is_forgotten() {
             gr_control_http_types::ErrorCode::NoSuchUnknownKey
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_is_asked_only_while_a_stream_answers_prompts_and_is_answered_by_name() {
+    use gr_ssh_server::Confirmations as _;
+    let served = Served::start("prompts");
+    let transfer = gr_ssh_server::activity::Transfer {
+        identity: "alice",
+        peer: std::net::SocketAddr::from(([192, 0, 2, 7], 50000)),
+        service: gr_ssh_server::command::GitService::ReceivePack,
+        repository: "git@github.com:org/repo.git",
+    };
+    // A stream that doesn't say it answers prompts is nobody to ask.
+    let mut plain = tokio::net::UnixStream::connect(&served.path).await.unwrap();
+    plain
+        .write_all(b"GET /state/stream HTTP/1.1\r\nHost: x\r\n\r\n")
+        .await
+        .unwrap();
+    let mut first = [0_u8; 16];
+    plain.read_exact(&mut first).await.unwrap();
+    assert_eq!(
+        served.api.prompts.confirm(&transfer).await,
+        gr_ssh_server::confirmations::Answer::NobodyToAsk
+    );
+
+    let mut answering = tokio::net::UnixStream::connect(&served.path).await.unwrap();
+    answering
+        .write_all(b"GET /state/stream?prompts=true HTTP/1.1\r\nHost: x\r\n\r\n")
+        .await
+        .unwrap();
+    answering.read_exact(&mut first).await.unwrap();
+    for (answer, expected) in [
+        ("allow", gr_ssh_server::confirmations::Answer::Allowed),
+        ("deny", gr_ssh_server::confirmations::Answer::Denied),
+    ] {
+        let asking = served.api.prompts.confirm(&transfer);
+        let answered = async {
+            let id = loop {
+                if let Some(id) = served.api.store.snapshot().state.prompts.keys().next() {
+                    break *id;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            };
+            let body = format!("{{\"answer\":\"{answer}\"}}");
+            let path = format!("/prompts/{id}");
+            let (status, text) = served.request_with("POST", &path, Some(&body)).await;
+            assert_eq!(status, "HTTP/1.1 204 No Content", "{text}");
+            // Answered, it is no prompt any more.
+            let (status, text) = served.request_with("POST", &path, Some(&body)).await;
+            assert_eq!(status, "HTTP/1.1 404 Not Found");
+            assert_eq!(
+                error_code(&text),
+                gr_control_http_types::ErrorCode::NoSuchPrompt
+            );
+        };
+        let (got, ()) = tokio::join!(asking, answered);
+        assert_eq!(got, expected);
+    }
+    let (status, text) = served
+        .request_with("POST", "/prompts/1", Some("{\"answer\":\"maybe\"}"))
+        .await;
+    assert_eq!(status, "HTTP/1.1 400 Bad Request");
+    assert_eq!(
+        error_code(&text),
+        gr_control_http_types::ErrorCode::InvalidBody
+    );
+
+    // Once the stream that answers is gone, there is nobody to ask again. Its end shows when
+    // something is next written to it, which each question that is withdrawn does.
+    drop(answering);
+    let gone = async {
+        loop {
+            let asking = served.api.prompts.confirm(&transfer);
+            let asked = tokio::time::timeout(std::time::Duration::from_millis(20), asking).await;
+            if asked == Ok(gr_ssh_server::confirmations::Answer::NobodyToAsk) {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), gone)
+        .await
+        .expect("the answerer outlived its stream");
+    drop(plain);
 }
 
 #[tokio::test(flavor = "multi_thread")]

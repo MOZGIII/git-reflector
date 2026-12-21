@@ -102,7 +102,7 @@ fn a_snapshot_is_one_json_object_with_its_type() {
          {\"1\":{\"identity\":\"alice\",\"peer\":\"192.0.2.7:50000\",\
          \"service\":\"git-upload-pack\",\"repository\":\"git@github.com:org/repo.git\",\
          \"started_at\":1800000000,\"relayed\":{\"bytes_to_upstream\":0,\"bytes_to_client\":0}}},\
-         \"settings\":{\"layers\":[],\"identities\":{},\"repositories\":[]},\"unknown_keys\":{}}}"
+         \"settings\":{\"layers\":[],\"identities\":{},\"repositories\":[]},\"unknown_keys\":{},\"prompts\":{}}}"
     );
     assert_eq!(
         serde_json::from_str::<super::Message>(&json).unwrap(),
@@ -188,6 +188,7 @@ fn settings_change_as_a_whole() {
                 upstream_credential: "me".to_owned(),
                 push_refs: None,
                 allow_delete: None,
+                confirm: None,
             },
         }],
     };
@@ -266,5 +267,50 @@ fn unknown_keys_come_are_seen_again_and_go() {
     assert_eq!(
         state.apply(&forgotten),
         Err(super::ApplyError::NoUnknownKey(id))
+    );
+}
+
+#[test]
+fn a_prompt_opens_and_closes() {
+    let id = super::PromptId(3);
+    let opened = super::Change::PromptOpened {
+        id,
+        prompt: super::Prompt {
+            identity: "alice".to_owned(),
+            peer: "192.0.2.7:50000".parse().unwrap(),
+            service: "git-receive-pack".to_owned(),
+            repository: "git@github.com:org/repo.git".to_owned(),
+            asked_at: 1_800_000_000,
+            expires_at: 1_800_000_060,
+        },
+    };
+    let closed = super::Change::PromptClosed {
+        id,
+        outcome: super::PromptOutcome::Allowed,
+    };
+    let mut state = super::State::default();
+    assert_eq!(state.apply(&closed), Err(super::ApplyError::NoPrompt(id)));
+    state.apply(&opened).unwrap();
+    assert_eq!(state.prompts[&id].identity, "alice");
+    assert_eq!(
+        state.apply(&opened),
+        Err(super::ApplyError::PromptExists(id))
+    );
+    state.apply(&closed).unwrap();
+    assert!(state.prompts.is_empty());
+    assert_eq!(
+        serde_json::to_string(&closed).unwrap(),
+        "{\"type\":\"prompt_closed\",\"id\":\"3\",\"outcome\":\"allowed\"}"
+    );
+    let json = serde_json::to_string(&opened).unwrap();
+    assert!(
+        json.starts_with(
+            "{\"type\":\"prompt_opened\",\"id\":\"3\",\"prompt\":{\"identity\":\"alice\""
+        ),
+        "{json}"
+    );
+    assert_eq!(
+        serde_json::from_str::<super::Change>(&json).unwrap(),
+        opened
     );
 }

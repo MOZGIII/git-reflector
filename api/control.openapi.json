@@ -36,6 +36,19 @@
         "summary": "The state, then every change to it",
         "description": "A response that stays open, with one JSON message to a line: first a snapshot of the whole state at some revision, then every change, each with the revision it takes the state to, one more than the one before. Applying the changes to the snapshot in order gives the reflector's state. The response ends when the reflector stops, or when the client has fallen too far behind; a client that sees it end, or sees a revision skipped, asks again and starts from the new snapshot.",
         "operationId": "followState",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "prompts",
+            "description": "Whether the client answers prompts. For as long as a stream that says so is open,\nrequests that are to be confirmed wait for an answer; with none, they are refused at\nonce.",
+            "schema": {
+              "description": "Whether the client answers prompts. For as long as a stream that says so is open,\nrequests that are to be confirmed wait for an answer; with none, they are refused at\nonce.",
+              "type": "boolean",
+              "default": false
+            },
+            "style": "form"
+          }
+        ],
         "responses": {
           "200": {
             "description": "`application/x-ndjson`: lines of the `Message` schema, a snapshot and then changes."
@@ -67,6 +80,82 @@
           },
           "404": {
             "description": "No transfer of that name is in progress.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/prompts/{id}": {
+      "post": {
+        "summary": "Answer a prompt",
+        "description": "Says whether a request that waits to be confirmed may go ahead. The first answer to a prompt is its answer; the state loses the prompt, with a `prompt_closed` change that has what became of it.",
+        "operationId": "answerPrompt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "description": "The prompt's name, as the state has it.",
+            "required": true,
+            "schema": {
+              "description": "The prompt's name, as the state has it.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "description": "The body of a request that answers a prompt.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerPrompt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "The body isn't an answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Expected request with `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Failed to deserialize the JSON body into the target type",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The prompt has its answer."
+          },
+          "404": {
+            "description": "No prompt of that name waits: it was answered, or it timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -590,6 +679,23 @@
           "key"
         ]
       },
+      "AnswerPrompt": {
+        "description": "The body of a request that answers a prompt.",
+        "type": "object",
+        "properties": {
+          "answer": {
+            "description": "The answer.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PromptAnswer"
+              }
+            ]
+          }
+        },
+        "required": [
+          "answer"
+        ]
+      },
       "Applied": {
         "description": "The answer to a change to the settings that was made.",
         "type": "object",
@@ -725,6 +831,11 @@
             "description": "No unknown key of that name is kept.",
             "type": "string",
             "const": "no_such_unknown_key"
+          },
+          {
+            "description": "No prompt of that name waits for an answer.",
+            "type": "string",
+            "const": "no_such_prompt"
           },
           {
             "description": "The request's body isn't what the path takes.",
@@ -900,6 +1011,13 @@
               "null"
             ]
           },
+          "confirm": {
+            "description": "Whether someone is asked before a request the rule allows goes ahead; nobody is if\nabsent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "identities": {
             "description": "The identities the rule is for.",
             "type": "array",
@@ -984,6 +1102,105 @@
           }
         ]
       },
+      "Prompt": {
+        "description": "A request that a rule allows if someone confirms it, while it waits for the answer.",
+        "type": "object",
+        "properties": {
+          "asked_at": {
+            "description": "When the request began to wait, in seconds of Unix time.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "expires_at": {
+            "description": "When the request stops waiting and is refused, in seconds of Unix time.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "identity": {
+            "description": "The identity that asked.",
+            "type": "string"
+          },
+          "peer": {
+            "description": "The client's address.",
+            "type": "string"
+          },
+          "repository": {
+            "description": "The upstream repository, as the policy spells it.",
+            "type": "string"
+          },
+          "service": {
+            "description": "The git service asked for, as the program git runs for it: `git-upload-pack` for a\nfetch, `git-receive-pack` for a push.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identity",
+          "peer",
+          "service",
+          "repository",
+          "asked_at",
+          "expires_at"
+        ]
+      },
+      "PromptAnswer": {
+        "description": "An answer to a prompt.",
+        "oneOf": [
+          {
+            "description": "The request goes ahead.",
+            "type": "string",
+            "const": "allow"
+          },
+          {
+            "description": "The request is refused.",
+            "type": "string",
+            "const": "deny"
+          }
+        ]
+      },
+      "PromptId": {
+        "description": "Names a prompt among those of one run of the reflector. A client keeps it as it is and doesn't read into it.",
+        "type": "string"
+      },
+      "PromptOutcome": {
+        "description": "What became of a prompt.",
+        "oneOf": [
+          {
+            "description": "Someone allowed the request, and it goes ahead.",
+            "type": "string",
+            "const": "allowed"
+          },
+          {
+            "description": "Someone denied the request.",
+            "type": "string",
+            "const": "denied"
+          },
+          {
+            "description": "Nobody answered in time, and the request was refused.",
+            "type": "string",
+            "const": "unanswered"
+          },
+          {
+            "description": "The request no longer waits: the reflector stops, or cut it off.",
+            "type": "string",
+            "const": "withdrawn"
+          }
+        ]
+      },
+      "PromptPath": {
+        "description": "What a prompt's path names.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The prompt's name, as the state has it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
       "Relayed": {
         "description": "How much of a transfer's data has gone either way.",
         "type": "object",
@@ -1020,6 +1237,13 @@
           },
           "allow_delete": {
             "description": "Whether a push may delete refs; it may not if absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "confirm": {
+            "description": "Whether someone is asked before a request the rule allows goes ahead; nobody is if\nabsent.",
             "type": [
               "boolean",
               "null"
@@ -1210,6 +1434,68 @@
             ]
           },
           {
+            "description": "A request began to wait for someone to confirm it. The state gains the prompt, under\n`id`.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "The new prompt's name.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PromptId"
+                  }
+                ]
+              },
+              "prompt": {
+                "description": "The prompt.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/Prompt"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "const": "prompt_opened"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "prompt"
+            ]
+          },
+          {
+            "description": "A prompt got its answer, or stopped waiting for one. The state loses it.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "The prompt.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PromptId"
+                  }
+                ]
+              },
+              "outcome": {
+                "description": "What became of it.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PromptOutcome"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "const": "prompt_closed"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "outcome"
+            ]
+          },
+          {
             "description": "A transfer ended. The state loses it.",
             "type": "object",
             "properties": {
@@ -1334,6 +1620,14 @@
         "description": "The reflector's state.",
         "type": "object",
         "properties": {
+          "prompts": {
+            "description": "The requests that wait for someone to say whether they may go ahead.",
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Prompt"
+            },
+            "default": {}
+          },
           "settings": {
             "description": "The settings the reflector runs from.",
             "allOf": [
@@ -1366,6 +1660,17 @@
         "required": [
           "transfers"
         ]
+      },
+      "StreamQuery": {
+        "description": "The query of the state's stream.",
+        "type": "object",
+        "properties": {
+          "prompts": {
+            "description": "Whether the client answers prompts. For as long as a stream that says so is open,\nrequests that are to be confirmed wait for an answer; with none, they are refused at\nonce.",
+            "type": "boolean",
+            "default": false
+          }
+        }
       },
       "Transfer": {
         "description": "A request the policy allowed, while the reflector relays it.",

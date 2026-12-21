@@ -253,6 +253,11 @@ pub struct Repository {
     /// Whether a push may delete refs; it may not if absent.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub allow_delete: Option<bool>,
+
+    /// Whether someone is asked, through the control API, before a request the rule allows
+    /// goes ahead; nobody is if absent.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub confirm: Option<bool>,
 }
 
 /// What an access rule allows.

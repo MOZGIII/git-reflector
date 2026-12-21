@@ -16,6 +16,9 @@ pub struct Rule<Credential> {
 
     /// The credential to reach the upstream with.
     pub upstream_credential: Credential,
+
+    /// Whether someone is asked before a request the rule allows goes ahead.
+    pub confirm: bool,
 }
 
 /// What an access rule allows.

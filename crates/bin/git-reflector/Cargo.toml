@@ -10,6 +10,7 @@ gr-client-git-config = { workspace = true }
 gr-config-bringup = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-control-client = { workspace = true }
+gr-control-http-types = { workspace = true }
 gr-control-state = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }

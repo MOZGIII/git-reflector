@@ -37,6 +37,9 @@ pub struct Request<Log> {
 
     /// What is told of the request, if it becomes a transfer.
     pub activity: std::sync::Arc<dyn crate::Activity>,
+
+    /// What is asked before the request goes ahead, if its rule wants it confirmed.
+    pub confirmations: std::sync::Arc<dyn crate::Confirmations>,
 }
 
 /// How long the client gets to acknowledge the end of its channel, and how long any last
@@ -78,6 +81,15 @@ const UPSTREAM_VANISHED_REASON: &str = "the upstream ended the request without a
 /// Why a request in progress was cut off with the server.
 const ABORTED_REASON: &str = "the reflector is shutting down; the request was cut off";
 
+/// Why a request that was to be confirmed didn't go ahead: the answer was no.
+const UNCONFIRMED_DENIED: &str = "the request was to be confirmed, and was denied";
+
+/// Why a request that was to be confirmed didn't go ahead: no answer came in time.
+const UNCONFIRMED_UNANSWERED: &str = "the request was to be confirmed, and nobody answered";
+
+/// Why a request that was to be confirmed didn't go ahead: there was nobody to ask.
+const UNCONFIRMED_NOBODY: &str = "the request needs to be confirmed, and nobody is there to ask";
+
 /// Why a request in progress was cut off on its own.
 const TERMINATED_REASON: &str = "the request was terminated";
 
@@ -91,6 +103,9 @@ struct Plan {
 
     /// The credentials to log in to the upstream with, in order.
     credentials: std::sync::Arc<crate::CredentialChain>,
+
+    /// Whether someone is asked before the request goes ahead.
+    confirm: bool,
 }
 
 /// A git service the policy lets a request run, with what the policy holds it to.
@@ -240,6 +255,7 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
         audit,
         metrics,
         activity,
+        confirmations,
     } = request;
     let mut records = Records {
         audit: &audit,
@@ -271,17 +287,39 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
     }
     match decide(&params.policy, &identity, &command) {
         Ok((plan, asked, rule)) => {
-            let authorized = AuthorizedRequest {
-                received,
-                asked,
-                rule,
-            };
             let repository = plan.repo.exact_spelling();
             let transfer = crate::activity::Transfer {
                 identity: identity.as_ref(),
                 peer,
                 service: plan.service.service(),
                 repository: &repository,
+            };
+            if plan.confirm {
+                // The request waits here for its answer, or for the server to stop.
+                let answer = tokio::select! {
+                    answer = confirmations.confirm(&transfer) => Some(answer),
+                    () = records.terminate.cancelled() => None,
+                };
+                let refused = match answer {
+                    Some(crate::confirmations::Answer::Allowed) => None,
+                    Some(crate::confirmations::Answer::Denied) => Some(UNCONFIRMED_DENIED),
+                    Some(crate::confirmations::Answer::Unanswered) => Some(UNCONFIRMED_UNANSWERED),
+                    Some(crate::confirmations::Answer::NobodyToAsk) => Some(UNCONFIRMED_NOBODY),
+                    None => Some(records.cut_off_reason()),
+                };
+                if let Some(reason) = refused {
+                    let reached = gr_audit_log::Reached::Repository(asked);
+                    records
+                        .record(received.denied(reached, reason.to_owned()))
+                        .await;
+                    crate::refuse(&client, format!("access denied: {reason}")).await;
+                    return;
+                }
+            }
+            let authorized = AuthorizedRequest {
+                received,
+                asked,
+                rule,
             };
             records.transfer =
                 Some(activity.transfer_started(&transfer, records.terminate.clone()));
@@ -379,6 +417,7 @@ fn decide(
         service,
         repo,
         credentials: std::sync::Arc::clone(credential),
+        confirm: access_rule.confirm,
     };
     Ok((plan, asked, rule))
 }

@@ -70,8 +70,9 @@ impl Scenario {
     }
 
     /// The standard configuration: alice may fetch from and push to every repository under
-    /// `/srv/` on `upstream`, as `/up/...`, with `rules` added at the end. The upstream's host
-    /// key is pinned, and the reflector logs in to it with the key file `upstream_key`.
+    /// `/srv/` on `upstream`, as `/up/...`, with `rules` ahead of that rule; `{upstream}` in
+    /// them stands for the upstream's URL up to its path. The upstream's host key is pinned,
+    /// and the reflector logs in to it with the key file `upstream_key`.
     pub fn config(upstream: &FakeUpstream, alice_key: &ssh_key::PrivateKey, rules: &str) -> String {
         let port = upstream.addr.port();
         indoc::formatdoc!(
@@ -95,6 +96,7 @@ impl Scenario {
             "#,
             alice = keys::line(alice_key.public_key()),
             host_key = keys::line(&upstream.host_key),
+            rules = rules.replace("{upstream}", &format!("ssh://git@127.0.0.1:{port}")),
         )
     }
 

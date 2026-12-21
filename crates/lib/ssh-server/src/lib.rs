@@ -4,6 +4,7 @@
 pub mod activity;
 mod channel;
 pub mod command;
+pub mod confirmations;
 mod identity_slots;
 pub mod metrics;
 mod relay;
@@ -15,6 +16,7 @@ use self::identity_slots::{IdentitySlot, IdentitySlots};
 
 pub use self::activity::Activity;
 pub use self::command::Command;
+pub use self::confirmations::Confirmations;
 pub use self::metrics::Metrics;
 pub use self::unknown_keys::UnknownKeys;
 
@@ -127,7 +129,7 @@ impl ShutdownTokens {
     }
 }
 
-/// Where the server reports what it does.
+/// Where the server reports what it does, and whom it asks.
 #[derive(Debug, Clone)]
 pub struct Reports<Log> {
     /// Gets an entry for each request.
@@ -141,6 +143,9 @@ pub struct Reports<Log> {
 
     /// Is told of each key that belongs to no identity.
     pub unknown_keys: std::sync::Arc<dyn UnknownKeys>,
+
+    /// Is asked before a request goes ahead that a rule wants confirmed.
+    pub confirmations: std::sync::Arc<dyn Confirmations>,
 }
 
 /// Serves clients on `listener` until `shutdown` says to stop, then waits for every connection
@@ -160,6 +165,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
         metrics,
         activity,
         unknown_keys,
+        confirmations,
     } = reports;
     let configs = SessionConfigs::new(&host_keys);
 
@@ -202,6 +208,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
             metrics: std::sync::Arc::clone(&metrics),
             activity: std::sync::Arc::clone(&activity),
             unknown_keys: std::sync::Arc::clone(&unknown_keys),
+            confirmations: std::sync::Arc::clone(&confirmations),
             identity_slots: identity_slots.clone(),
             login: LoginState::Pending(logged_in),
         };
@@ -396,6 +403,9 @@ struct Connection<Log> {
     /// What is told of the keys that belong to no identity.
     unknown_keys: std::sync::Arc<dyn UnknownKeys>,
 
+    /// What is asked before a request goes ahead that a rule wants confirmed.
+    confirmations: std::sync::Arc<dyn Confirmations>,
+
     /// The server's count of connections per identity.
     identity_slots: IdentitySlots,
 
@@ -545,6 +555,7 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
             audit: self.audit.clone(),
             metrics: std::sync::Arc::clone(&self.metrics),
             activity: std::sync::Arc::clone(&self.activity),
+            confirmations: std::sync::Arc::clone(&self.confirmations),
         };
         reply.accept().await;
         tokio::spawn(open_session.run());
