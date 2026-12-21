@@ -35,7 +35,8 @@ On top of the guide:
   names, not `mitsein::vec1::Vec1` or `mitsein::prelude::Vec1`.
 - `unsafe` lives in a crate of its own. The workspace denies it; where a platform leaves no
   other way, a small crate that does nothing else holds it behind functions that are safe to
-  call, with each block's reasoning beside it: `gr-windows-sid`, `gr-launchd-sockets`. A crate
+  call, with each block's reasoning beside it: `gr-windows-sid`, `gr-windows-service-host`,
+  `gr-launchd-sockets`. A crate
   that does the work never has any.
 - Nothing is specific to VMs. The reflector serves clients, which log in as identities; a client
   can be another host, a container, a VM or a CI job.

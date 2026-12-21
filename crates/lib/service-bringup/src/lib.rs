@@ -1,5 +1,6 @@
-//! Bringup for the reflector as a service of the user's own service manager: installing it,
-//! removing it, and showing its status, through systemd on Linux and launchd on macOS.
+//! Bringup for the reflector as a service: installing it, removing it, and showing its status.
+//! On Linux and macOS it is a service of the user's own, through systemd and launchd; on
+//! Windows it is a service of the system, through the service control manager's `sc`.
 
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,10 @@ pub enum Error {
     /// The platform has no service manager the reflector supports.
     #[error("running as a service isn't supported on this platform")]
     Unsupported,
+
+    /// The service manager can't hand the reflector its sockets.
+    #[error("socket activation isn't supported with this platform's service manager")]
+    SocketActivationUnsupported,
 
     /// The home or configuration directory the service goes in is unknown.
     #[error("no home directory to put the service in")]
@@ -137,13 +142,18 @@ enum Host {
         /// The user's numeric ID, which names their launchd domain.
         user_id: u32,
     },
+
+    /// The Windows service control manager, with the directory the service logs in.
+    Windows {
+        /// The directory of the service's log file.
+        logs_dir: std::path::PathBuf,
+    },
 }
 
 impl Host {
     /// This machine, for the current user.
     fn current() -> Result<Self, Error> {
         let manager = gr_service_definition::ServiceManager::current().ok_or(Error::Unsupported)?;
-        let home = dirs::home_dir().ok_or(Error::NoServiceDir)?;
         Ok(match manager {
             gr_service_definition::ServiceManager::Systemd => Self::Systemd {
                 units_dir: dirs::config_dir()
@@ -151,8 +161,13 @@ impl Host {
                     .join("systemd/user"),
             },
             gr_service_definition::ServiceManager::Launchd => Self::Launchd {
-                home,
+                home: dirs::home_dir().ok_or(Error::NoServiceDir)?,
                 user_id: user_id()?,
+            },
+            gr_service_definition::ServiceManager::Windows => Self::Windows {
+                logs_dir: dirs::data_local_dir()
+                    .ok_or(Error::NoServiceDir)?
+                    .join(gr_service_definition::NAME),
             },
         })
     }
@@ -309,6 +324,67 @@ fn apply(
                 }
                 Action::Status => {
                     let _ = run_command(say, execute, "launchctl", &["print", &target]);
+                }
+            }
+        }
+        Host::Windows { logs_dir } => {
+            let name = gr_service_definition::NAME;
+            match action {
+                Action::Install { .. } => {
+                    let service = definition(false)?;
+                    if service.sockets.is_some() {
+                        return Err(Error::SocketActivationUnsupported);
+                    }
+                    let log = logs_dir.join(format!("{name}.log"));
+                    std::fs::create_dir_all(logs_dir).map_err(|error| FileError {
+                        path: logs_dir.clone(),
+                        error,
+                    })?;
+                    let command_line = service.windows_command_line(&log);
+                    // `sc` takes each setting as a name that ends in `=` and then its value.
+                    let settings = ["binPath=", &command_line, "start=", "auto"];
+                    // A service that is there is stopped and changed: one that was deleted
+                    // while it ran would hold its name until it is gone.
+                    if run_command(say, execute, "sc", &["query", name]).is_ok() {
+                        // `net stop` waits for the stop, which `sc stop` doesn't; a service
+                        // that isn't running is fine to change all the same.
+                        let _ = run_command(say, execute, "net", &["stop", name]);
+                        let mut args = vec!["config", name];
+                        args.extend(settings);
+                        run_command(say, execute, "sc", &args)?;
+                    } else {
+                        let mut args = vec!["create", name];
+                        args.extend(settings);
+                        run_command(say, execute, "sc", &args)?;
+                    }
+                    let description = "git-reflector: a git proxy for git over SSH";
+                    run_command(say, execute, "sc", &["description", name, description])?;
+                    // A reflector that ends badly is started again, whether it went without
+                    // a word or said it stopped with an error.
+                    let restarts = "restart/5000/restart/5000/restart/60000";
+                    let failure = ["failure", name, "reset=", "86400", "actions=", restarts];
+                    run_command(say, execute, "sc", &failure)?;
+                    run_command(say, execute, "sc", &["failureflag", name, "1"])?;
+                    run_command(say, execute, "sc", &["start", name])?;
+                    say(format!("installed the service {name}"));
+                    say(format!("logs: {}", log.display()));
+                    say(
+                        "the service runs as the system: key files work, and keys in your SSH \
+                         agent and `git-reflector control` from your account don't reach it. To \
+                         run it as yourself, set its log-on account in services.msc."
+                            .to_owned(),
+                    );
+                }
+                Action::Uninstall => {
+                    // A service that isn't running, or isn't there, is fine to remove.
+                    let _ = run_command(say, execute, "net", &["stop", name]);
+                    let _ = run_command(say, execute, "sc", &["delete", name]);
+                    say(format!("removed the service {name}"));
+                }
+                Action::Status => {
+                    // `query` exits non-zero for a service that isn't there, which is still
+                    // an answer.
+                    let _ = run_command(say, execute, "sc", &["query", name]);
                 }
             }
         }

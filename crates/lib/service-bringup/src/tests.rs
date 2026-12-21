@@ -392,3 +392,88 @@ fn launchd_uninstall_and_status() {
     applied.result.unwrap();
     assert_eq!(applied.commands, ["launchctl print gui/501/git-reflector"]);
 }
+
+#[test]
+fn windows_install_creates_the_service_and_starts_it() {
+    let dir = TempDir::new("windows-install");
+    let logs_dir = dir.path().join("logs");
+    let host = super::Host::Windows {
+        logs_dir: logs_dir.clone(),
+    };
+    let install = super::Action::Install {
+        socket_activation: false,
+    };
+    let log = logs_dir.join("git-reflector.log");
+    let command_line = definition().windows_command_line(&log);
+    // There is no service yet, so the query fails.
+    let applied = apply(&host, install, &|command| {
+        command == "sc query git-reflector"
+    });
+    applied.result.unwrap();
+    // The agent socket of this login is nothing to a service of the system.
+    assert_eq!(applied.pass_agent, [false]);
+    assert_eq!(
+        applied.commands,
+        [
+            "sc query git-reflector".to_owned(),
+            format!("sc create git-reflector binPath= {command_line} start= auto"),
+            "sc description git-reflector git-reflector: a git proxy for git over SSH".to_owned(),
+            "sc failure git-reflector reset= 86400 actions= restart/5000/restart/5000/restart/60000"
+                .to_owned(),
+            "sc failureflag git-reflector 1".to_owned(),
+            "sc start git-reflector".to_owned(),
+        ]
+    );
+    assert!(logs_dir.is_dir());
+    let line = format!("logs: {}", log.display());
+    assert!(applied.said.contains(&line), "{:?}", applied.said);
+
+    // A service that is there is stopped and changed, and not made anew.
+    let applied = apply(&host, install, &|_| false);
+    applied.result.unwrap();
+    assert_eq!(
+        applied.commands[..3],
+        [
+            "sc query git-reflector".to_owned(),
+            "net stop git-reflector".to_owned(),
+            format!("sc config git-reflector binPath= {command_line} start= auto"),
+        ]
+    );
+    assert_eq!(applied.commands.last().unwrap(), "sc start git-reflector");
+    // One that wasn't running is changed all the same.
+    let applied = apply(&host, install, &|command| command.starts_with("net stop"));
+    applied.result.unwrap();
+    // A step that fails ends the install there.
+    let applied = apply(&host, install, &|command| command.starts_with("sc config"));
+    assert!(matches!(applied.result, Err(super::Error::Command(_))));
+    assert_eq!(applied.commands.len(), 3);
+}
+
+#[test]
+fn windows_uninstall_status_and_socket_activation() {
+    let dir = TempDir::new("windows-uninstall");
+    let host = super::Host::Windows {
+        logs_dir: dir.path().join("logs"),
+    };
+    // A service that isn't running, or isn't there, is fine to remove.
+    let applied = apply(&host, super::Action::Uninstall, &|_| true);
+    applied.result.unwrap();
+    assert_eq!(
+        applied.commands,
+        ["net stop git-reflector", "sc delete git-reflector"]
+    );
+    let applied = apply(&host, super::Action::Status, &|_| true);
+    applied.result.unwrap();
+    assert_eq!(applied.commands, ["sc query git-reflector"]);
+    // The service manager hands a service no sockets.
+    let install = super::Action::Install {
+        socket_activation: true,
+    };
+    let applied = apply_definition(&host, install, &socket_activated_definition(), &|_| false);
+    assert!(matches!(
+        applied.result,
+        Err(super::Error::SocketActivationUnsupported)
+    ));
+    assert_eq!(applied.commands, [""; 0]);
+    assert!(!dir.path().join("logs").exists());
+}

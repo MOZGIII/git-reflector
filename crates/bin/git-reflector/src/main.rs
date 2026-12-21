@@ -21,6 +21,11 @@ struct Cli {
     #[arg(long, short, action = clap::ArgAction::Count, global = true)]
     verbose: u8,
 
+    /// A file to append the log to, in place of standard error, which a service has none of
+    /// that anybody reads.
+    #[arg(long, global = true)]
+    log_file: Option<std::path::PathBuf>,
+
     /// What to do; `serve` if left out.
     #[command(subcommand)]
     command: Option<Subcommand>,
@@ -34,6 +39,12 @@ enum Subcommand {
         /// The address to listen on, instead of the configured one.
         #[arg(long)]
         listen: Option<std::net::SocketAddr>,
+
+        /// Runs as the Windows service the service manager started this process as, and
+        /// stops when the service manager says so. `service install` puts it in the
+        /// service's command line; nothing else has a use for it.
+        #[arg(long, hide = true)]
+        windows_service: bool,
     },
 
     /// Writes a starter configuration, unless one exists, and generates the host keys.
@@ -316,6 +327,10 @@ enum ServeCommandError {
     #[error("starting the async runtime: {0}")]
     Runtime(std::io::Error),
 
+    /// The reflector couldn't run as a Windows service.
+    #[error(transparent)]
+    WindowsService(#[from] gr_windows_service_host::RunError),
+
     /// The reflector couldn't start, or didn't end well.
     #[error(transparent)]
     Run(#[from] gr_bringup::RunError),
@@ -444,9 +459,32 @@ fn main() -> std::process::ExitCode {
     let cli = <Cli as clap::Parser>::parse();
     let filter = tracing_subscriber::EnvFilter::try_from_env("GIT_REFLECTOR_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(log_filter(cli.verbose)));
+    let log = match &cli.log_file {
+        Some(path) => {
+            let opened = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path);
+            match opened {
+                Ok(file) => {
+                    tracing_subscriber::fmt::writer::BoxMakeWriter::new(std::sync::Mutex::new(file))
+                }
+                Err(error) => {
+                    eprintln!(
+                        "git-reflector: opening the log file {}: {error}",
+                        path.display()
+                    );
+                    return std::process::ExitCode::FAILURE;
+                }
+            }
+        }
+        None => tracing_subscriber::fmt::writer::BoxMakeWriter::new(std::io::stderr),
+    };
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_writer(std::io::stderr)
+        // A file keeps the colours as bytes nobody wants to read.
+        .with_ansi(cli.log_file.is_none())
+        .with_writer(log)
         .init();
     match run(cli) {
         Ok(code) => code,
@@ -474,9 +512,15 @@ fn log_filter(verbose: u8) -> &'static str {
 fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
     let config = cli.config;
     Ok(
-        match cli.command.unwrap_or(Subcommand::Serve { listen: None }) {
+        match cli.command.unwrap_or(Subcommand::Serve {
+            listen: None,
+            windows_service: false,
+        }) {
             Subcommand::Init => init(config)?,
-            Subcommand::Serve { listen } => serve(find_config(config)?, listen)?,
+            Subcommand::Serve {
+                listen,
+                windows_service,
+            } => serve(find_config(config)?, listen, windows_service)?,
             Subcommand::Validate => validate(&find_config(config)?)?,
             Subcommand::Check {
                 identity,
@@ -521,10 +565,13 @@ fn find_config(
     Ok(found.path)
 }
 
-/// The `serve` command: runs the reflector until it is told to stop.
+/// The `serve` command: runs the reflector until it is told to stop. With `as_windows_service`
+/// it runs as the Windows service this process was started as, and the service manager is what
+/// tells it to stop.
 fn serve(
     config_path: std::path::PathBuf,
     listen: Option<std::net::SocketAddr>,
+    as_windows_service: bool,
 ) -> Result<std::process::ExitCode, ServeCommandError> {
     // Absolute, so the paths resolved from it are too, as change notifications name them.
     let config_path = std::path::absolute(&config_path).map_err(ServeCommandError::ConfigPath)?;
@@ -536,15 +583,50 @@ fn serve(
     // What started the reflector may have handed it the sockets to serve on. They are taken
     // while the process has one thread, before the runtime starts its own.
     let sockets = gr_socket_activation::take()?;
-    let runtime = tokio::runtime::Runtime::new().map_err(ServeCommandError::Runtime)?;
-    runtime.block_on(gr_bringup::run(
-        config_path,
-        loaded,
-        listen,
-        env!("CARGO_PKG_VERSION"),
-        sockets,
-        SHUTDOWN_GRACE,
-    ))?;
+    // Runs the reflector until a stop signal, or until `stop` is cancelled.
+    let run = move |stop: tokio_util::sync::CancellationToken| {
+        let runtime = tokio::runtime::Runtime::new().map_err(ServeCommandError::Runtime)?;
+        let version = env!("CARGO_PKG_VERSION");
+        let ran = gr_bringup::run(
+            config_path,
+            loaded,
+            listen,
+            version,
+            sockets,
+            SHUTDOWN_GRACE,
+            stop,
+        );
+        runtime.block_on(ran)?;
+        Ok::<_, ServeCommandError>(())
+    };
+    if !as_windows_service {
+        // Nothing but a signal stops it.
+        run(tokio_util::sync::CancellationToken::new())?;
+        return Ok(std::process::ExitCode::SUCCESS);
+    }
+    gr_windows_service_host::run(
+        gr_service_definition::NAME,
+        SERVICE_STOP_TIMEOUT.get(),
+        move |stop_request| {
+            let stop = tokio_util::sync::CancellationToken::new();
+            // The request to stop comes on a thread of its own, which waits for nothing else.
+            std::thread::spawn({
+                let stop = stop.clone();
+                move || {
+                    stop_request.wait();
+                    stop.cancel();
+                }
+            });
+            match run(stop) {
+                Ok(()) => 0,
+                Err(error) => {
+                    // A service has nowhere to say it but the log.
+                    tracing::error!("{error}");
+                    1
+                }
+            }
+        },
+    )?;
     Ok(std::process::ExitCode::SUCCESS)
 }
 
@@ -669,6 +751,11 @@ fn control(
 /// How long transfers in progress get to finish after the first stop signal.
 const SHUTDOWN_GRACE: gr_nonzero_duration::NonZeroDuration =
     gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap();
+
+/// How long a service manager waits for the reflector to stop before it takes it for hung:
+/// the reflector's own grace period, and some time to spare.
+const SERVICE_STOP_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap();
 
 /// The `init` command: writes the starter configuration to `explicit`, or into the default
 /// directory unless it has a configuration already.
@@ -874,9 +961,7 @@ fn service(
         ServiceCommand::Uninstall => gr_service_bringup::Action::Uninstall,
         ServiceCommand::Status => gr_service_bringup::Action::Status,
     };
-    // The reflector's own grace period, and some time to spare.
-    let stop_timeout = SHUTDOWN_GRACE + std::time::Duration::from_secs(15);
-    gr_service_bringup::run(config_path, action, stop_timeout, &mut |line| {
+    gr_service_bringup::run(config_path, action, SERVICE_STOP_TIMEOUT, &mut |line| {
         println!("{line}");
     })?;
     Ok(std::process::ExitCode::SUCCESS)

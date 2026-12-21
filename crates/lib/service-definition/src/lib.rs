@@ -1,5 +1,6 @@
-//! The reflector as a service of the user's own service manager, in that manager's terms: the
-//! text of a systemd user unit on Linux, and of a launchd agent on macOS.
+//! The reflector as a service, in the service manager's terms: the text of a systemd user unit
+//! on Linux and of a launchd agent on macOS, which run it as a service of the user's own, and
+//! the command line of a Windows service.
 
 /// The service's name: the systemd unit's, and the launchd agent's label.
 pub const NAME: &str = "git-reflector";
@@ -12,6 +13,9 @@ pub enum ServiceManager {
 
     /// launchd, running agents in the user's session.
     Launchd,
+
+    /// The Windows service control manager, running services of the system.
+    Windows,
 }
 
 impl ServiceManager {
@@ -21,6 +25,8 @@ impl ServiceManager {
             Some(Self::Systemd)
         } else if cfg!(target_os = "macos") {
             Some(Self::Launchd)
+        } else if cfg!(windows) {
+            Some(Self::Windows)
         } else {
             None
         }
@@ -235,6 +241,22 @@ impl Definition {
 }
 
 impl Definition {
+    /// The command line of the Windows service, which logs to `log`: the binary and its
+    /// arguments, each quoted as Windows programs take theirs apart.
+    pub fn windows_command_line(&self, log: &std::path::Path) -> String {
+        let args = [
+            self.exe.display().to_string(),
+            "--config".to_owned(),
+            self.config.display().to_string(),
+            "--log-file".to_owned(),
+            log.display().to_string(),
+            "serve".to_owned(),
+            "--windows-service".to_owned(),
+        ];
+        let quoted: Vec<String> = args.iter().map(|arg| windows_quote(arg)).collect();
+        quoted.join(" ")
+    }
+
     /// The part of the launchd agent that has launchd listen for the service, if it is to:
     /// its `Sockets`, each under the name the reflector asks for it by.
     fn launchd_sockets(&self) -> String {
@@ -315,6 +337,36 @@ fn quote_for_systemd(text: &str, dollar: bool) -> String {
             c => quoted.push(c),
         }
     }
+    quoted.push('"');
+    quoted
+}
+
+/// `arg` as one argument of a Windows command line. One with a space, a tab or a `"` goes in
+/// double quotes, where a `"` gets a backslash before it, and backslashes that come right
+/// before a `"`, the closing one included, are doubled so that they stay backslashes.
+fn windows_quote(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        return arg.to_owned();
+    }
+    let mut quoted = String::with_capacity(arg.len() + 2);
+    quoted.push('"');
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                quoted.push_str(&"\\".repeat(backslashes * 2 + 1));
+                quoted.push('"');
+                backslashes = 0;
+            }
+            c => {
+                quoted.push_str(&"\\".repeat(backslashes));
+                quoted.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    quoted.push_str(&"\\".repeat(backslashes * 2));
     quoted.push('"');
     quoted
 }
@@ -521,6 +573,33 @@ mod tests {
         assert!(plist.contains("<key>ssh</key>"), "{plist}");
         assert!(!plist.contains("<key>metrics</key>"), "{plist}");
         assert!(!plist.contains("<key>control</key>"), "{plist}");
+    }
+
+    #[test]
+    fn the_windows_command_line_quotes_what_needs_it() {
+        for (arg, quoted) in [
+            ("plain", "plain"),
+            (r"C:\dir\file", r"C:\dir\file"),
+            ("", "\"\""),
+            ("two words", "\"two words\""),
+            (r"C:\Program Files\gr\", r#""C:\Program Files\gr\\""#),
+            (r#"say "hi""#, r#""say \"hi\"""#),
+            (r#"a\"b c"#, r#""a\\\"b c""#),
+        ] {
+            assert_eq!(super::windows_quote(arg), quoted, "{arg}");
+        }
+        let definition = super::Definition {
+            exe: r"C:\Program Files\git-reflector\git-reflector.exe".into(),
+            config: r"C:\Users\a b\AppData\Roaming\git-reflector\config.toml".into(),
+            agent_socket: None,
+            stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
+            sockets: None,
+        };
+        let log = std::path::Path::new(r"C:\Logs\git-reflector.log");
+        assert_eq!(
+            definition.windows_command_line(log),
+            r#""C:\Program Files\git-reflector\git-reflector.exe" --config "C:\Users\a b\AppData\Roaming\git-reflector\config.toml" --log-file C:\Logs\git-reflector.log serve --windows-service"#
+        );
     }
 
     #[test]

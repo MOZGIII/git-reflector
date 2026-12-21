@@ -280,9 +280,10 @@ http://localhost/state` reads it with no client at all.
 
 ## Running as a service
 
-`git-reflector service install` runs the reflector as a service of your own user, with the
-configuration it found or the one `--config` names, and starts it; `service status` and
-`service uninstall` do what they say. Running `install` again updates the service.
+`git-reflector service install` runs the reflector as a service, with the configuration it
+found or the one `--config` names, and starts it; `service status` and `service uninstall` do
+what they say. Running `install` again updates the service. On Linux and macOS it is a service
+of your own user; on Windows it is a service of the system.
 
 - **Linux:** a systemd user unit, `~/.config/systemd/user/git-reflector.service`, logging to the
   journal (`journalctl --user -u git-reflector`). A user service doesn't get your login's
@@ -291,7 +292,14 @@ configuration it found or the one `--config` names, and starts it; `service stat
   at logout unless lingering is on (`loginctl enable-linger`).
 - **macOS:** a launchd agent, `~/Library/LaunchAgents/git-reflector.plist`, logging to
   `~/Library/Logs/git-reflector.log`.
-- **Windows:** not supported yet.
+- **Windows:** a service named `git-reflector`, made with `sc` from a prompt that runs as an
+  administrator. It starts with the system, is started again if it ends badly, and stops
+  gracefully when the service manager says so, with transfers in progress given their time. It
+  logs to `git-reflector\git-reflector.log` in your local application data, by the `--log-file`
+  option, which any run of the reflector takes. The service runs as the system: key files work,
+  and keys in your SSH agent and `git-reflector control` from your own account don't reach it;
+  to run it as yourself, set its log-on account in `services.msc`. That side is built and
+  type-checked, and hasn't run on a Windows machine.
 
 ### Socket activation
 

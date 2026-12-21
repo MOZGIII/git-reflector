@@ -1,15 +1,25 @@
-//! Stop signals, Ctrl-C and SIGTERM, turned into a graceful stop and then a forced one.
+//! Stop signals, Ctrl-C and SIGTERM, and a stop asked for by other means, turned into a
+//! graceful stop and then a forced one.
 
-/// Turns stop signals into cancellations: the first one cancels `drain`, and a second one, or
+/// Turns a request to stop into cancellations: the first stop signal, or `stop` cancelled by
+/// whatever else asks the reflector to stop, cancels `drain`, and a stop signal after that, or
 /// `grace` later, cancels `abort`.
 pub async fn watch(
     drain: tokio_util::sync::CancellationToken,
     abort: tokio_util::sync::CancellationToken,
     grace: gr_nonzero_duration::NonZeroDuration,
+    stop: tokio_util::sync::CancellationToken,
 ) {
-    if let Err(error) = stop_signal().await {
-        tracing::warn!("listening for stop signals: {error}");
-        return;
+    let signalled = async {
+        if let Err(error) = stop_signal().await {
+            tracing::warn!("listening for stop signals: {error}");
+            // Without signals, a stop can still be asked for by other means.
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        () = signalled => {}
+        () = stop.cancelled() => {}
     }
     tracing::info!(
         "stopping gracefully; the stop is forced in {}s, or on another stop signal",
