@@ -118,4 +118,37 @@ impl gr_control_settings::Layers for LateLayers {
             shown(revision).map(Ok)
         })
     }
+
+    fn remove_identity_from_file<'a>(
+        &'a self,
+        identity: gr_policy::IdentityName,
+    ) -> gr_control_settings::ApplyFuture<'a> {
+        Box::pin(async move {
+            let reload = self.reload()?;
+            let _reloading = reload.reloading.lock().await;
+            let config_path = reload.config_path.clone();
+            let removed = tokio::task::spawn_blocking(move || {
+                gr_config_loader::edit::remove_identity_from_file(&config_path, &identity)
+            })
+            .await;
+            match removed {
+                Ok(Ok(true)) => {}
+                Ok(Ok(false)) => return Ok(Err(gr_control_settings::NotInLayer)),
+                Ok(Err(error @ gr_config_loader::edit::RemoveFromFileError::Io { .. })) => {
+                    return Err(gr_control_http::ApplyError::Failed(error.to_string()));
+                }
+                Ok(Err(error)) => {
+                    return Err(gr_control_http::ApplyError::Invalid(error.to_string()));
+                }
+                Err(error) => return Err(gr_control_http::ApplyError::Failed(error.to_string())),
+            }
+            // As with a key added to the file: the file is written, and goes in use over a
+            // runtime layer that no longer fits it.
+            let revision = reload
+                .apply_file()
+                .await
+                .map_err(|error| gr_control_http::ApplyError::Failed(error.to_string()))?;
+            shown(revision).map(Ok)
+        })
+    }
 }

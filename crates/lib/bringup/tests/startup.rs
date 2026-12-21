@@ -405,6 +405,19 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
             settings(&socket).await["identities"]["carol"][0]["layer"],
             "config"
         );
+        // An identity is taken out of the file's layer the same way, and one that a rule
+        // names is not: the file would no longer be valid.
+        let (status, body) =
+            unix_http(&socket, "DELETE", "/layers/config/identities/alice", None).await;
+        assert_eq!(status, "422 Unprocessable Entity", "{body}");
+        assert!(
+            std::fs::read_to_string(&config_path)
+                .unwrap()
+                .contains("alice")
+        );
+        let (status, body) =
+            unix_http(&socket, "DELETE", "/layers/config/identities/nobody", None).await;
+        assert_eq!(status, "404 Not Found", "{body}");
         // What the file's layer doesn't take through the API says so.
         let (status, body) = unix_http(&socket, "DELETE", "/layers/config", None).await;
         assert_eq!(status, "409 Conflict", "{body}");

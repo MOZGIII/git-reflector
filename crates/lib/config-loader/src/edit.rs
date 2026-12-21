@@ -132,6 +132,127 @@ pub enum AddToFileError {
     Invalid(crate::TextError),
 }
 
+/// Takes `identity`, with its keys, out of `identities` in `text`. Comments and layout
+/// elsewhere stay as they are. `None` if `text` has no such identity.
+pub fn remove_identity(
+    format: crate::Format,
+    text: &str,
+    identity: &gr_policy::IdentityName,
+) -> Result<Option<String>, Error> {
+    match format {
+        crate::Format::Toml => Ok(remove_toml(text, identity.as_str())?),
+        crate::Format::Jsonc => Ok(remove_jsonc(text, identity.as_str())?),
+        crate::Format::Yaml => Err(Error::Yaml),
+    }
+}
+
+/// [`remove_identity`] for TOML.
+fn remove_toml(text: &str, identity: &str) -> Result<Option<String>, ApplyError> {
+    let mut document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|error| ApplyError::Toml(Box::new(error)))?;
+    let Some(identities) = document.get_mut("identities") else {
+        return Ok(None);
+    };
+    let identities = identities
+        .as_table_like_mut()
+        .ok_or_else(|| ApplyError::Shape("identities".to_owned()))?;
+    Ok(identities.remove(identity).map(|_| document.to_string()))
+}
+
+/// [`remove_identity`] for JSONC.
+fn remove_jsonc(text: &str, identity: &str) -> Result<Option<String>, ApplyError> {
+    let root = jsonc_parser::cst::CstRootNode::parse(text, &crate::jsonc_options())
+        .map_err(|error| ApplyError::Jsonc(Box::new(error)))?;
+    let Some(config) = root.object_value() else {
+        return Ok(None);
+    };
+    let Some(identities) = config.object_value("identities") else {
+        return Ok(None);
+    };
+    let Some(entry) = identities.get(identity) else {
+        return Ok(None);
+    };
+    entry.remove();
+    Ok(Some(root.to_string()))
+}
+
+/// Why an identity wasn't taken out of the configuration file.
+#[derive(Debug, thiserror::Error)]
+pub enum RemoveFromFileError {
+    /// The configuration file couldn't be read or replaced.
+    #[error("{}: {error}", path.display())]
+    Io {
+        /// The file.
+        path: std::path::PathBuf,
+
+        /// What failed.
+        error: std::io::Error,
+    },
+
+    /// The file couldn't be edited.
+    #[error("taking {identity} out of the configuration: {error}")]
+    Edit {
+        /// The identity.
+        identity: gr_policy::IdentityName,
+
+        /// What failed.
+        error: Error,
+    },
+
+    /// The configuration as it is doesn't load.
+    #[error(transparent)]
+    Config(crate::TextError),
+
+    /// Without the identity the configuration wouldn't be valid, as when a rule names it.
+    #[error("without {identity} the configuration isn't valid: {error}")]
+    Invalid {
+        /// The identity.
+        identity: gr_policy::IdentityName,
+
+        /// Why it isn't.
+        error: crate::TextError,
+    },
+}
+
+/// Takes `identity`, with its keys, out of the configuration file at `config_path`, and says
+/// whether it was there. The rest of the file stays as it is, and nothing is written unless
+/// the result is a valid configuration.
+pub fn remove_identity_from_file(
+    config_path: &std::path::Path,
+    identity: &gr_policy::IdentityName,
+) -> Result<bool, RemoveFromFileError> {
+    let io = |error| RemoveFromFileError::Io {
+        path: config_path.to_owned(),
+        error,
+    };
+    // The file a symlink leads to is the one edited, so the link stays a link.
+    let target = std::fs::canonicalize(config_path).map_err(io)?;
+    // Held until the edit is in place, so two edits don't overwrite each other.
+    let _lock = gr_atomic_file::lock(&target).map_err(io)?;
+    let old = std::fs::read_to_string(&target).map_err(io)?;
+    let format = crate::Format::from_path(config_path).ok_or_else(|| {
+        RemoveFromFileError::Config(crate::TextError::UnknownFormat {
+            path: config_path.to_owned(),
+        })
+    })?;
+    crate::load_text(config_path, &old).map_err(RemoveFromFileError::Config)?;
+    let edited =
+        remove_identity(format, &old, identity).map_err(|error| RemoveFromFileError::Edit {
+            identity: identity.clone(),
+            error,
+        })?;
+    let Some(new) = edited else {
+        return Ok(false);
+    };
+    crate::load_text(config_path, &new).map_err(|error| RemoveFromFileError::Invalid {
+        identity: identity.clone(),
+        error,
+    })?;
+    gr_atomic_file::replace(&target, new.as_bytes()).map_err(io)?;
+    Ok(true)
+}
+
 /// Adds `key` to `identity` in the configuration file at `config_path`, creating the identity
 /// if needed, unless the identity has it already. The rest of the file stays as it is, and
 /// nothing is written unless the result is a valid configuration.
@@ -244,6 +365,65 @@ mod tests {
 
         let new = add(crate::Format::Jsonc, "{}", "bob");
         assert_eq!(keys(crate::Format::Jsonc, &new, "bob"), [KEY]);
+    }
+
+    #[test]
+    fn an_identity_is_taken_out_and_the_rest_stays() {
+        let bob = "bob".parse().unwrap();
+        let toml = indoc::indoc! {r#"
+            # The reflector.
+            listen = "127.0.0.1:2222" # here
+
+            [identities]
+            # who
+            alice = ["ssh-ed25519 AAAA alice"]
+            bob = ["ssh-ed25519 BBBB bob"] # him
+        "#};
+        let new = super::remove_identity(crate::Format::Toml, toml, &bob)
+            .unwrap()
+            .unwrap();
+        assert!(
+            new.contains("# The reflector.") && new.contains("# here") && new.contains("# who")
+        );
+        assert!(new.contains("alice = ") && !new.contains("bob"), "{new}");
+        // An identity that isn't there is none to take out.
+        assert_eq!(
+            super::remove_identity(crate::Format::Toml, &new, &bob).unwrap(),
+            None
+        );
+        assert_eq!(
+            super::remove_identity(crate::Format::Toml, "listen = \"127.0.0.1:1\"\n", &bob)
+                .unwrap(),
+            None
+        );
+
+        let jsonc = indoc::indoc! {r#"
+            // The reflector.
+            {
+              "identities": {
+                // who
+                "alice": ["ssh-ed25519 AAAA alice"],
+                "bob": ["ssh-ed25519 BBBB bob"],
+              },
+            }
+        "#};
+        let new = super::remove_identity(crate::Format::Jsonc, jsonc, &bob)
+            .unwrap()
+            .unwrap();
+        assert!(new.contains("// The reflector.") && new.contains("// who"));
+        assert_eq!(
+            keys(crate::Format::Jsonc, &new, "alice"),
+            ["ssh-ed25519 AAAA alice"]
+        );
+        assert!(!new.contains("bob"), "{new}");
+        assert_eq!(
+            super::remove_identity(crate::Format::Jsonc, &new, &bob).unwrap(),
+            None
+        );
+        assert!(matches!(
+            super::remove_identity(crate::Format::Yaml, "identities: {}", &bob),
+            Err(super::Error::Yaml)
+        ));
     }
 
     #[test]

@@ -198,8 +198,12 @@ enum ControlCommand {
         key: String,
     },
 
-    /// Takes an identity, with the keys the runtime layer has for it, out of the runtime layer.
+    /// Takes an identity, with the keys the layer has for it, out of a layer of the settings:
+    /// `runtime`, or `config`, which writes the configuration file.
     RemoveIdentity {
+        /// The layer.
+        layer: String,
+
         /// The identity.
         identity: String,
     },
@@ -704,12 +708,8 @@ fn control(
                 identity,
                 key,
             } => applied(client.add_identity_key(&layer, &identity, &key).await?)?,
-            ControlCommand::RemoveIdentity { identity } => {
-                applied(
-                    client
-                        .remove_identity(gr_control_http_types::RUNTIME_LAYER, &identity)
-                        .await?,
-                )?;
+            ControlCommand::RemoveIdentity { layer, identity } => {
+                applied(client.remove_identity(&layer, &identity).await?)?;
             }
             ControlCommand::AddRule {
                 identities,

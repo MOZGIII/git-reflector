@@ -259,7 +259,7 @@ checked with everything else, and one the settings wouldn't be valid with isn't 
 | `POST /prompts/{id}` | Answers a prompt, with `{"answer": "allow"}` or `{"answer": "deny"}` |
 | `DELETE /unknown-keys/{id}` | Stops keeping an unknown key; offered again, it is kept again |
 | `POST /layers/{layer}/identities/{identity}/keys` | Adds a public key to an identity in a layer; in `config` this writes the configuration file |
-| `DELETE /layers/runtime/identities/{identity}` | Takes an identity out of the runtime layer |
+| `DELETE /layers/{layer}/identities/{identity}` | Takes an identity out of a layer; in `config` this writes the configuration file, unless the file wouldn't be valid without the identity |
 | `POST /layers/runtime/repositories` | Adds an access rule to the runtime layer, ahead of its others |
 | `POST /layers/runtime/rewrites` | Adds a rewrite from a request path to an upstream URL to the runtime layer, ahead of its others |
 | `DELETE /layers/runtime` | Empties the runtime layer |
@@ -278,7 +278,7 @@ one run of the reflector, and revisions and transfer names mean nothing across r
 [`api/control.openapi.json`](api/control.openapi.json) is the same description, for clients not
 built from this code. The `git-reflector control` subcommands use the API and print JSON:
 `state`, `follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`,
-`add-key <layer> <identity> <key>`, `remove-identity <identity>`, `add-rule`,
+`add-key <layer> <identity> <key>`, `remove-identity <layer> <identity>`, `add-rule`,
 `add-rewrite <path> <url>`, `clear`, `reset`
 and `metrics [--json]`; and `curl --unix-socket control.sock
 http://localhost/state` reads it with no client at all.

@@ -112,6 +112,13 @@ pub trait Layers: std::fmt::Debug + Send + Sync {
         identity: gr_policy::IdentityName,
         key: ssh_key::PublicKey,
     ) -> ApplyFuture<'a>;
+
+    /// Takes `identity`, with its keys, out of the configuration file, and puts the file in
+    /// use.
+    fn remove_identity_from_file<'a>(
+        &'a self,
+        identity: gr_policy::IdentityName,
+    ) -> ApplyFuture<'a>;
 }
 
 /// A change to the runtime layer. It may find that the layer doesn't have what it was to
@@ -138,7 +145,7 @@ pub struct Settings<Layers> {
 }
 
 /// The answer to a change of a kind the configuration file's layer doesn't take yet.
-fn file_layer_takes_only_keys(what: &'static str) -> gr_control_http::ChangeLayerError {
+fn file_layer_does_not_take(what: &'static str) -> gr_control_http::ChangeLayerError {
     gr_control_http::ChangeLayerError::NotSupportedInLayer {
         layer: gr_control_http_types::CONFIG_LAYER.to_owned(),
         what,
@@ -209,7 +216,23 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
         Box::pin(async move {
             match layer {
                 gr_control_http_types::CONFIG_LAYER => {
-                    Err(file_layer_takes_only_keys("taking an identity out of it").into())
+                    let named = identity.parse().map_err(
+                        |error: gr_policy::identity_name::ParseError| {
+                            let invalid = gr_control_http::ApplyError::Invalid(error.to_string());
+                            gr_control_http::ChangeLayerError::from(invalid)
+                        },
+                    )?;
+                    let applied = self
+                        .layers
+                        .remove_identity_from_file(named)
+                        .await
+                        .map_err(gr_control_http::ChangeLayerError::from)?;
+                    applied.map_err(
+                        |NotInLayer| gr_control_http::RemoveIdentityError::NotInLayer {
+                            layer: layer.to_owned(),
+                            identity: identity.to_owned(),
+                        },
+                    )
                 }
                 gr_control_http_types::RUNTIME_LAYER => {
                     let change: RuntimeChange<'_> = Box::new(move |runtime| {
@@ -246,7 +269,7 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
         Box::pin(async move {
             match layer {
                 gr_control_http_types::CONFIG_LAYER => {
-                    Err(file_layer_takes_only_keys("adding an access rule to it"))
+                    Err(file_layer_does_not_take("adding an access rule to it"))
                 }
                 gr_control_http_types::RUNTIME_LAYER => Ok(self
                     .add_to_runtime(|runtime| runtime.repositories.insert(0, written_rule(rule)))
@@ -266,7 +289,7 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
         Box::pin(async move {
             match layer {
                 gr_control_http_types::CONFIG_LAYER => {
-                    Err(file_layer_takes_only_keys("adding a rewrite to it"))
+                    Err(file_layer_does_not_take("adding a rewrite to it"))
                 }
                 gr_control_http_types::RUNTIME_LAYER => Ok(self
                     .add_to_runtime(|runtime| {
@@ -290,9 +313,7 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
     ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
         Box::pin(async move {
             match layer {
-                gr_control_http_types::CONFIG_LAYER => {
-                    Err(file_layer_takes_only_keys("emptying it"))
-                }
+                gr_control_http_types::CONFIG_LAYER => Err(file_layer_does_not_take("emptying it")),
                 gr_control_http_types::RUNTIME_LAYER => Ok(self
                     .add_to_runtime(|runtime| *runtime = gr_config::file::Layer::default())
                     .await?),
