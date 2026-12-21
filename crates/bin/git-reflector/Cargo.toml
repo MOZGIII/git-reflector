@@ -15,6 +15,7 @@ gr-repo-url = { workspace = true }
 gr-service-bringup = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-server-bringup = { workspace = true }
+gr-starter-config = { workspace = true }
 
 clap = { workspace = true, features = ["derive", "env"] }
 ssh-key = { workspace = true, features = ["sha2"] }

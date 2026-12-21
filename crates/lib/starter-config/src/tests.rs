@@ -1,0 +1,35 @@
+//! Tests of the starter configuration.
+
+#[test]
+fn the_template_is_a_configuration_without_warnings() {
+    let file = gr_config_loader::Format::Toml
+        .parse(super::TEMPLATE)
+        .unwrap();
+    let bases = gr_config::PathBases {
+        dir: std::path::Path::new("/etc/x"),
+        home: None,
+    };
+    let config = gr_config::Config::check(file, bases).unwrap();
+    assert_eq!(config.warnings(), []);
+    assert_eq!(config.upstream_host_keys.len(), 3);
+    assert_eq!(config.policy.hosts.len(), 3);
+    assert_eq!(config.policy.rewrites.len(), 2);
+}
+
+#[test]
+fn the_file_name_is_a_toml_one_the_loader_looks_for() {
+    assert_eq!(
+        gr_config_loader::Format::from_path(std::path::Path::new(super::FILE_NAME)),
+        Some(gr_config_loader::Format::Toml)
+    );
+    assert!(gr_config_loader::FILE_NAMES.contains(&super::FILE_NAME));
+}
+
+#[test]
+fn writing_refuses_another_formats_extension() {
+    let path = std::path::Path::new("/nonexistent/config.yaml");
+    assert!(matches!(
+        super::write(path),
+        Err(super::WriteError::NotToml { .. })
+    ));
+}

@@ -244,7 +244,7 @@ enum InitCommandError {
 
     /// The starter configuration couldn't be written.
     #[error(transparent)]
-    StarterConfig(#[from] gr_config_bringup::WriteStarterConfigError),
+    StarterConfig(#[from] gr_starter_config::WriteError),
 
     /// The configuration couldn't be loaded.
     #[error(transparent)]
@@ -463,7 +463,7 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
     if config_path.exists() {
         println!("config already exists: {}", config_path.display());
     } else {
-        gr_config_bringup::write_starter_config(config_path)?;
+        gr_starter_config::write(config_path)?;
         println!("wrote a starter config: {}", config_path.display());
     }
     let config = gr_config_loader::load(config_path)?;

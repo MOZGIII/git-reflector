@@ -853,6 +853,7 @@ dependencies = [
  "gr-service-bringup",
  "gr-ssh-client",
  "gr-ssh-server-bringup",
+ "gr-starter-config",
  "ssh-key",
  "strum",
  "thiserror",
@@ -947,6 +948,7 @@ version = "0.1.0"
 dependencies = [
  "gr-config",
  "gr-config-loader",
+ "gr-starter-config",
  "thiserror",
 ]
 
@@ -1156,6 +1158,15 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "gr-starter-config"
+version = "0.1.0"
+dependencies = [
+ "gr-config",
+ "gr-config-loader",
+ "thiserror",
 ]
 
 [[package]]

@@ -1,0 +1,16 @@
+[package]
+name = "gr-starter-config"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-config-loader = { workspace = true }
+
+thiserror = { workspace = true }
+
+[dev-dependencies]
+gr-config = { workspace = true }
+
+[lints]
+workspace = true
