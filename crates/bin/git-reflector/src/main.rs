@@ -185,153 +185,6 @@ enum ControlCommand {
         id: gr_control_state::UnknownKeyId,
     },
 
-    /// Adds a public key to an identity in a layer of the settings, until the reflector stops
-    /// or the layer is cleared. `runtime` is the layer that takes changes; a key that is to
-    /// stay goes into the configuration file.
-    AddKey {
-        /// The layer.
-        layer: String,
-
-        /// The identity, which is made if the layer doesn't have it.
-        identity: String,
-
-        /// The public key, in OpenSSH form.
-        key: String,
-    },
-
-    /// Takes an identity, with the keys the layer has for it, out of a layer of the settings.
-    /// `runtime` is the layer that takes changes.
-    RemoveIdentity {
-        /// The layer.
-        layer: String,
-
-        /// The identity.
-        identity: String,
-    },
-
-    /// Adds an access rule to a layer of the settings, ahead of the layer's other rules. The
-    /// runtime layer is the one that takes changes, and its rules come before the
-    /// configuration file's.
-    AddRule {
-        /// The layer.
-        #[arg(long, default_value = gr_control_http_types::RUNTIME_LAYER)]
-        layer: String,
-
-        /// An identity the rule is for; repeat for more.
-        #[arg(long = "identity", required = true)]
-        identities: Vec<String>,
-
-        /// A pattern over the URLs of the repositories the rule is for.
-        #[arg(long)]
-        url: String,
-
-        /// What the rule allows.
-        #[arg(long)]
-        allow: RuleAllows,
-
-        /// The name of the upstream credential list the reflector logs in with.
-        #[arg(long)]
-        upstream_credential: String,
-
-        /// A glob over the refs a push may change; repeat for more. Any ref if left out.
-        #[arg(long = "push-ref")]
-        push_refs: Vec<String>,
-
-        /// Lets a push delete refs.
-        #[arg(long)]
-        allow_delete: bool,
-
-        /// Has someone asked before a request the rule allows goes ahead.
-        #[arg(long)]
-        confirm: bool,
-    },
-
-    /// Takes an access rule out of a layer of the settings, by the `id` that `control state`
-    /// shows for it.
-    RemoveRule {
-        /// The layer: `runtime` is the one that takes changes.
-        layer: String,
-
-        /// The rule's `id`.
-        id: String,
-    },
-
-    /// Adds a rewrite to a layer, ahead of its other rewrites. The runtime layer is the one
-    /// that takes changes, and its rewrites come before the configuration file's.
-    AddRewrite {
-        /// The layer.
-        #[arg(long, default_value = gr_control_http_types::RUNTIME_LAYER)]
-        layer: String,
-
-        /// The request path: `/name`, `/prefix/*`, or `/*`.
-        path: String,
-
-        /// A repository URL, or for a wildcard path a URL whose path is `*` or ends in `/*`.
-        url: String,
-    },
-
-    /// Takes a rewrite out of a layer of the settings, by the `id` that `control state` shows
-    /// for it.
-    RemoveRewrite {
-        /// The layer: `runtime` is the one that takes changes.
-        layer: String,
-
-        /// The rewrite's `id`.
-        id: String,
-    },
-
-    /// Sets what a layer knows about an upstream host, in place of what it knew. The runtime
-    /// layer is the one that takes changes, and its entry takes the place of the
-    /// configuration file's.
-    SetHost {
-        /// The layer.
-        #[arg(long, default_value = gr_control_http_types::RUNTIME_LAYER)]
-        layer: String,
-
-        /// The host's name or address, as repository URLs spell it, with a port if the entry
-        /// is for one port.
-        name: String,
-
-        /// Whether repository paths match regardless of case there.
-        #[arg(long)]
-        case: Option<HostCase>,
-
-        /// Whether `host:path` and `host:/path` are the same repository there.
-        #[arg(long)]
-        leading_slash: Option<PathPart>,
-
-        /// Whether `x` and `x.git` are the same repository there.
-        #[arg(long)]
-        git_suffix: Option<PathPart>,
-
-        /// An SSH host key of the host, in OpenSSH form; repeat for more.
-        #[arg(long = "key")]
-        keys: Vec<String>,
-    },
-
-    /// Sets a layer's list of upstream credentials of a name, in place of the list it had.
-    /// The runtime layer is the one that takes changes, and its list takes the place of the
-    /// configuration file's.
-    SetCredentials {
-        /// The layer.
-        #[arg(long, default_value = gr_control_http_types::RUNTIME_LAYER)]
-        layer: String,
-
-        /// The list's name, which access rules name it by.
-        name: String,
-
-        /// The credentials as JSON, as the state shows them: `[{"agent": "*"}]`, or
-        /// `[{"key_file": "deploy_key", "passphrase_env": "DEPLOY_PASSPHRASE"}]`.
-        credentials: String,
-    },
-
-    /// Empties the runtime layer of the settings.
-    Clear,
-
-    /// Puts the settings back to what the configuration file says: empties the runtime layer
-    /// and reads the file anew.
-    Reset,
-
     /// Answers a prompt: a request that waits to be confirmed.
     Answer {
         /// The prompt's name, as the state has it.
@@ -346,36 +199,6 @@ enum ControlCommand {
         /// The transfer's name, as the state has it.
         id: gr_control_state::TransferId,
     },
-}
-
-/// What an access rule allows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-enum RuleAllows {
-    /// Fetching only.
-    Ro,
-
-    /// Fetching and pushing.
-    Rw,
-}
-
-/// Whether the case of repository paths matters at a host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-enum HostCase {
-    /// It matters.
-    Sensitive,
-
-    /// It doesn't.
-    Insensitive,
-}
-
-/// Whether a part of a repository's path tells repositories apart at a host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-enum PathPart {
-    /// It does.
-    Significant,
-
-    /// It doesn't.
-    Ignored,
 }
 
 /// An answer to a prompt.
@@ -752,10 +575,6 @@ enum ControlCommandError {
     #[error(transparent)]
     Stream(#[from] gr_control_client::NextError),
 
-    /// The credentials given aren't the JSON a list of them is.
-    #[error("the credentials aren't a JSON list of credentials: {0}")]
-    Credentials(serde_json::Error),
-
     /// The output couldn't be written.
     #[error("writing the output: {0}")]
     Output(std::io::Error),
@@ -786,14 +605,6 @@ fn control(
             .and_then(|()| out.flush())
             .map_err(ControlCommandError::Output)
     };
-    // A change to the settings prints the revision of the state that has it.
-    let applied = |revision: gr_control_state::Revision| {
-        let mut out = std::io::stdout().lock();
-        // The answer is plain data, which always makes JSON.
-        let line =
-            serde_json::to_string(&gr_control_http_types::Applied { revision }).unwrap_or_default();
-        writeln!(out, "{line}").map_err(ControlCommandError::Output)
-    };
     runtime.block_on(async {
         match command {
             ControlCommand::State => {
@@ -815,89 +626,6 @@ fn control(
                     .map_err(ControlCommandError::Output)?;
             }
             ControlCommand::ForgetKey { id } => client.forget_unknown_key(id).await?,
-            ControlCommand::AddKey {
-                layer,
-                identity,
-                key,
-            } => applied(client.add_identity_key(&layer, &identity, &key).await?)?,
-            ControlCommand::RemoveIdentity { layer, identity } => {
-                applied(client.remove_identity(&layer, &identity).await?)?;
-            }
-            ControlCommand::RemoveRule { layer, id } => {
-                applied(client.remove_repository_rule(&layer, &id).await?)?;
-            }
-            ControlCommand::AddRule {
-                layer,
-                identities,
-                url,
-                allow,
-                upstream_credential,
-                push_refs,
-                allow_delete,
-                confirm,
-            } => {
-                let rule = gr_control_state::RepositoryRule {
-                    identities,
-                    url,
-                    allow: match allow {
-                        RuleAllows::Ro => gr_control_state::Permission::Ro,
-                        RuleAllows::Rw => gr_control_state::Permission::Rw,
-                    },
-                    upstream_credential,
-                    push_refs: (!push_refs.is_empty()).then_some(push_refs),
-                    allow_delete: allow_delete.then_some(true),
-                    confirm: confirm.then_some(true),
-                };
-                applied(client.add_repository_rule(&layer, &rule).await?)?;
-            }
-            ControlCommand::AddRewrite { layer, path, url } => {
-                applied(client.add_rewrite(&layer, &path, &url).await?)?;
-            }
-            ControlCommand::RemoveRewrite { layer, id } => {
-                applied(client.remove_rewrite(&layer, &id).await?)?;
-            }
-            ControlCommand::SetHost {
-                layer,
-                name,
-                case,
-                leading_slash,
-                git_suffix,
-                keys,
-            } => {
-                let part = |part| match part {
-                    PathPart::Significant => gr_control_state::Significance::Significant,
-                    PathPart::Ignored => gr_control_state::Significance::Ignored,
-                };
-                let host = gr_control_state::Host {
-                    case: case.map(|case| match case {
-                        HostCase::Sensitive => gr_control_state::Case::Sensitive,
-                        HostCase::Insensitive => gr_control_state::Case::Insensitive,
-                    }),
-                    leading_slash: leading_slash.map(part),
-                    git_suffix: git_suffix.map(part),
-                    keys,
-                };
-                applied(client.set_host(&layer, &name, &host).await?)?;
-            }
-            ControlCommand::SetCredentials {
-                layer,
-                name,
-                credentials,
-            } => {
-                let credentials: Vec<gr_control_state::Credential> =
-                    serde_json::from_str(&credentials).map_err(ControlCommandError::Credentials)?;
-                applied(
-                    client
-                        .set_upstream_credentials(&layer, &name, &credentials)
-                        .await?,
-                )?;
-            }
-            ControlCommand::Clear => applied(
-                client
-                    .clear_layer(gr_control_http_types::RUNTIME_LAYER)
-                    .await?,
-            )?,
-            ControlCommand::Reset => applied(client.reset_settings().await?)?,
             ControlCommand::Answer { id, answer } => {
                 let answer = match answer {
                     PromptAnswer::Allow => gr_control_http_types::PromptAnswer::Allow,

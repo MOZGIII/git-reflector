@@ -102,7 +102,7 @@ fn a_snapshot_is_one_json_object_with_its_type() {
          {\"1\":{\"identity\":\"alice\",\"peer\":\"192.0.2.7:50000\",\
          \"service\":\"git-upload-pack\",\"repository\":\"git@github.com:org/repo.git\",\
          \"started_at\":1800000000,\"relayed\":{\"bytes_to_upstream\":0,\"bytes_to_client\":0}}},\
-         \"settings\":{\"layers\":[],\"identities\":{},\"repositories\":[],\"rewrites\":[],\"hosts\":{},\"upstream_credentials\":{}},\"unknown_keys\":{},\"prompts\":{}}}"
+         \"settings\":{\"config_file\":\"\",\"identities\":{},\"repositories\":[],\"rewrites\":[],\"hosts\":{},\"upstream_credentials\":{}},\"unknown_keys\":{},\"prompts\":{}}}"
     );
     assert_eq!(
         serde_json::from_str::<super::Message>(&json).unwrap(),
@@ -157,42 +157,16 @@ fn a_change_is_one_json_object_with_its_type_and_revision() {
 #[test]
 fn settings_change_as_a_whole() {
     let settings = super::Settings {
-        layers: vec![
-            super::Layer {
-                name: "config".to_owned(),
-                source: super::LayerSource::File {
-                    path: "/etc/git-reflector/config.toml".to_owned(),
-                },
-                items: 1,
-                editable: true,
-            },
-            super::Layer {
-                name: "runtime".to_owned(),
-                source: super::LayerSource::Runtime,
-                items: 1,
-                editable: true,
-            },
-        ],
-        identities: [(
-            "alice".to_owned(),
-            vec![super::IdentityKey {
-                key: "ssh-ed25519 AAAA".to_owned(),
-                layer: "config".to_owned(),
-            }],
-        )]
-        .into(),
-        repositories: vec![super::LayeredRepositoryRule {
-            id: "0123456789abcdef".to_owned(),
-            layer: "runtime".to_owned(),
-            rule: super::RepositoryRule {
-                identities: vec!["alice".to_owned()],
-                url: "git@github.com:org/*".to_owned(),
-                allow: super::Permission::Ro,
-                upstream_credential: "me".to_owned(),
-                push_refs: None,
-                allow_delete: None,
-                confirm: None,
-            },
+        config_file: "/etc/git-reflector/config.toml".to_owned(),
+        identities: [("alice".to_owned(), vec!["ssh-ed25519 AAAA".to_owned()])].into(),
+        repositories: vec![super::RepositoryRule {
+            identities: vec!["alice".to_owned()],
+            url: "git@github.com:org/*".to_owned(),
+            allow: super::Permission::Ro,
+            upstream_credential: "me".to_owned(),
+            push_refs: None,
+            allow_delete: None,
+            confirm: None,
         }],
         rewrites: Vec::new(),
         hosts: std::collections::BTreeMap::new(),
@@ -214,11 +188,12 @@ fn settings_change_as_a_whole() {
     }))
     .unwrap();
     assert!(
-        json.starts_with("{\"revision\":2,\"type\":\"settings_changed\",\"settings\":{\"layers\":[{\"name\":\"config\",\"source\":\"file\",\"path\":\"/etc/git-reflector/config.toml\",\"items\":1,\"editable\":true},{\"name\":\"runtime\",\"source\":\"runtime\",\"items\":1,\"editable\":true}]"),
-        "{json}"
-    );
-    assert!(
-        json.contains("\"repositories\":[{\"id\":\"0123456789abcdef\",\"layer\":\"runtime\",\"identities\":[\"alice\"],\"url\":\"git@github.com:org/*\",\"allow\":\"ro\",\"upstream_credential\":\"me\"}]"),
+        json.starts_with(
+            "{\"revision\":2,\"type\":\"settings_changed\",\"settings\":{\"config_file\":\
+             \"/etc/git-reflector/config.toml\",\"identities\":{\"alice\":[\"ssh-ed25519 AAAA\"]},\
+             \"repositories\":[{\"identities\":[\"alice\"],\"url\":\"git@github.com:org/*\",\
+             \"allow\":\"ro\",\"upstream_credential\":\"me\"}]"
+        ),
         "{json}"
     );
     let read: super::Message = serde_json::from_str(&json).unwrap();

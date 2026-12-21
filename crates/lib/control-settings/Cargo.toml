@@ -6,11 +6,10 @@ publish = false
 
 [dependencies]
 gr-config = { workspace = true }
-gr-control-http = { workspace = true }
-gr-control-http-types = { workspace = true }
 gr-control-state = { workspace = true }
 
-futures = { workspace = true }
+[dev-dependencies]
+toml = { workspace = true }
 
 [lints]
 workspace = true

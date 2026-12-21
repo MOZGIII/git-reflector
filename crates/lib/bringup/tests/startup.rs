@@ -237,26 +237,21 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
             "{page}"
         );
 
-        // The settings are the configuration file's, each item from that layer.
+        // The settings in the state are the configuration file's.
         let at_first = settings(&socket).await;
-        assert_eq!(at_first["layers"][0]["name"], "config");
-        assert_eq!(at_first["layers"][0]["source"], "file");
-        assert_eq!(
-            at_first["layers"][0]["path"],
-            config_path.display().to_string()
-        );
-        assert_eq!(
-            at_first["layers"][1],
-            serde_json::json!({"name": "runtime", "source": "runtime", "items": 0, "editable": true})
-        );
-        assert_eq!(at_first["identities"]["alice"][0]["layer"], "config");
+        assert_eq!(at_first["config_file"], config_path.display().to_string());
+        assert_eq!(at_first["identities"]["alice"].as_array().unwrap().len(), 1);
         assert_eq!(at_first["repositories"].as_array().unwrap().len(), 2);
         assert_eq!(at_first["repositories"][0]["confirm"], true);
         assert!(at_first["repositories"][1].get("confirm").is_none());
-        let upstream_url = at_first["repositories"][1]["url"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        assert_eq!(at_first["rewrites"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            at_first["upstream_credentials"]["up"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
 
         // A request that is to be confirmed is refused while no client answers prompts.
         let confirmed_fetch = "git-upload-pack '/up/confirmed'";
@@ -308,307 +303,43 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         let unknown = state["state"]["unknown_keys"].as_object().unwrap();
         assert_eq!(unknown.len(), 1, "{unknown:?}");
         assert_eq!(unknown.values().next().unwrap()["key"], guest_line);
-        // The runtime layer gets the guest's key and a rule for it, and the guest fetches.
-        let keys_path = "/layers/runtime/identities/guest/keys";
-        let (status, body) = unix_http(
-            &socket,
-            "POST",
-            keys_path,
-            Some(serde_json::json!({"key": guest_line})),
-        )
-        .await;
-        assert_eq!(status, "200 OK", "{body}");
-        let rule = serde_json::json!({
-            "identities": ["guest"], "url": upstream_url, "allow": "ro", "upstream_credential": "up",
-        });
-        let (status, body) =
-            unix_http(&socket, "POST", "/layers/runtime/repositories", Some(rule)).await;
-        assert_eq!(status, "200 OK", "{body}");
-        let revision = serde_json::from_str::<serde_json::Value>(&body).unwrap()["revision"]
-            .as_u64()
-            .unwrap();
-        let guest = gr_testkit::Client::connect(started.addr, &guest_key).await;
-        let output = guest.run(fetch, b"").await;
-        assert_eq!(output.exit_status, Some(0), "{output:?}");
-        // Read-only, as the rule says.
-        let push = guest.run("git-receive-pack '/up/repo'", b"").await;
-        assert_eq!(push.exit_status, Some(1), "{push:?}");
-        guest.vanish().await;
-        // Now that the key belongs to an identity, it is no longer kept as unknown.
-        let (_, state) = unix_http(&socket, "GET", "/state", None).await;
-        let state: serde_json::Value = serde_json::from_str(&state).unwrap();
-        assert_eq!(state["state"]["unknown_keys"], serde_json::json!({}));
-        let with_guest = settings(&socket).await;
-        assert_eq!(with_guest["layers"][1]["items"], 2);
-        assert_eq!(
-            with_guest["identities"]["guest"],
-            serde_json::json!([{"key": guest_line, "layer": "runtime"}])
-        );
-        // The runtime layer's rule is tried before the file's.
-        assert_eq!(with_guest["repositories"][0]["layer"], "runtime");
-        assert_eq!(with_guest["repositories"][1]["layer"], "config");
-        assert_eq!(with_guest["repositories"][2]["layer"], "config");
-        let (_, state) = unix_http(&socket, "GET", "/state", None).await;
-        assert!(
-            serde_json::from_str::<serde_json::Value>(&state).unwrap()["revision"]
-                .as_u64()
-                .unwrap()
-                >= revision
-        );
-
-        // A change the settings wouldn't be valid with isn't made.
-        let bad_rule = serde_json::json!({
-            "identities": ["guest"], "url": upstream_url, "allow": "ro", "upstream_credential": "nope",
-        });
-        let (status, body) = unix_http(
-            &socket,
-            "POST",
-            "/layers/runtime/repositories",
-            Some(bad_rule),
-        )
-        .await;
-        assert_eq!(status, "422 Unprocessable Entity", "{body}");
-        assert!(body.contains("\"code\":\"invalid_settings\""), "{body}");
-        assert_eq!(settings(&socket).await, with_guest);
-
-        // The file changing leaves the runtime layer as it is.
-        std::fs::write(&config_path, config("audit-3.jsonl")).unwrap();
-        let reloaded = async {
-            loop {
-                let output = alice.run(fetch, b"").await;
-                assert_eq!(output.exit_status, Some(0), "{output:?}");
-                if dir.join("audit-3.jsonl").is_file() {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-        };
-        tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), reloaded)
-            .await
-            .expect("the reload never came");
-        assert!(gr_testkit::Client::logs_in(started.addr, &guest_key).await);
-
-        // The configuration file is its writer's. The API changes none of it, whatever is
-        // asked, and the state says so.
-        let carol_key = gr_testkit::keys::generate();
-        let carol_line = gr_testkit::keys::line(carol_key.public_key());
-        let rule = serde_json::json!({
-            "identities": ["carol"], "url": upstream_url, "allow": "ro", "upstream_credential": "up",
-        });
-        let as_written = std::fs::read_to_string(&config_path).unwrap();
-        let key = serde_json::json!({"key": carol_line});
-        let rewrite = serde_json::json!({"path": "/kept/*", "url": upstream_url});
-        let a_host = serde_json::json!({"case": "insensitive"});
-        let a_list = serde_json::json!([{"key_file": "upstream_key"}]);
-        for (method, path, body) in [
-            ("POST", "/layers/config/identities/carol/keys", Some(key)),
-            ("DELETE", "/layers/config/identities/alice", None),
-            ("POST", "/layers/config/repositories", Some(rule.clone())),
-            (
-                "DELETE",
-                "/layers/config/repositories/0123456789abcdef",
-                None,
-            ),
-            ("POST", "/layers/config/rewrites", Some(rewrite)),
-            ("DELETE", "/layers/config/rewrites/0123456789abcdef", None),
-            ("PUT", "/layers/config/hosts/git.example", Some(a_host)),
-            (
-                "PUT",
-                "/layers/config/upstream-credentials/kept",
-                Some(a_list),
-            ),
-            ("DELETE", "/layers/config", None),
+        // The API changes no settings: there is nothing to ask that of.
+        for (method, path) in [
+            ("POST", "/layers/runtime/identities/guest/keys"),
+            ("DELETE", "/layers/runtime"),
+            ("POST", "/reset"),
         ] {
-            let (status, answer) = unix_http(&socket, method, path, body).await;
-            assert_eq!(status, "403 Forbidden", "{method} {path}: {answer}");
-            assert!(
-                answer.contains("\"code\":\"layer_not_editable\""),
-                "{answer}"
-            );
+            let (status, body) = unix_http(&socket, method, path, None).await;
+            assert_eq!(status, "404 Not Found", "{method} {path}: {body}");
         }
-        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), as_written);
-        let layers = settings(&socket).await["layers"].clone();
-        assert_eq!(layers[0]["editable"], false);
-        assert_eq!(layers[1]["editable"], true);
-
-        // A key that goes into the file by other means, as `identities add` puts it there,
-        // is in use once the file is read.
-        let carol = "carol".parse().unwrap();
+        // The key goes into the file, as `identities add` puts it there, and the file is
+        // read again: the guest logs in, the key is no longer kept as unknown, and the state
+        // shows the file's settings as they are now.
+        let guest = "guest".parse().unwrap();
         let added = gr_config_loader::edit::add_identity_key_to_file(
             &config_path,
-            &carol,
-            carol_key.public_key(),
+            &guest,
+            guest_key.public_key(),
         );
         assert_eq!(added.unwrap(), gr_config_loader::edit::KeyAddition::Added);
         let known = async {
-            while !gr_testkit::Client::logs_in(started.addr, &carol_key).await {
+            loop {
+                let (_, state) = unix_http(&socket, "GET", "/state", None).await;
+                let state: serde_json::Value = serde_json::from_str(&state).unwrap();
+                let state = &state["state"];
+                if state["unknown_keys"] == serde_json::json!({})
+                    && state["settings"]["identities"]["guest"] == serde_json::json!([guest_line])
+                {
+                    break;
+                }
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
         };
         tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), known)
             .await
             .expect("the key in the file never came into use");
-        assert_eq!(
-            settings(&socket).await["identities"]["carol"][0]["layer"],
-            "config"
-        );
-
-        // In the runtime layer a rule goes in, and comes out by the name the state shows.
-        let (status, body) =
-            unix_http(&socket, "POST", "/layers/runtime/repositories", Some(rule)).await;
-        assert_eq!(status, "200 OK", "{body}");
-        let added = settings(&socket).await["repositories"][0].clone();
-        assert_eq!(added["layer"], "runtime");
-        let path = format!(
-            "/layers/runtime/repositories/{}",
-            added["id"].as_str().unwrap()
-        );
-        let (status, body) = unix_http(&socket, "DELETE", &path, None).await;
-        assert_eq!(status, "200 OK", "{body}");
-        // The layer's other rule, the guest's, stays, and the name that went is no rule's.
-        let (status, body) = unix_http(&socket, "DELETE", &path, None).await;
-        assert_eq!(status, "404 Not Found", "{body}");
-        assert_eq!(
-            settings(&socket).await["repositories"][0]["layer"],
-            "runtime"
-        );
-        // A reset puts the settings back to the file's: the guest is gone, carol stays.
-        let (status, body) = unix_http(&socket, "POST", "/reset", None).await;
-        assert_eq!(status, "200 OK", "{body}");
-        assert!(!gr_testkit::Client::logs_in(started.addr, &guest_key).await);
-        assert!(gr_testkit::Client::logs_in(started.addr, &carol_key).await);
-        let after_reset = settings(&socket).await;
-        assert_eq!(after_reset["layers"][1]["items"], 0);
-        assert!(after_reset["identities"].get("guest").is_none());
-        assert_eq!(after_reset["repositories"].as_array().unwrap().len(), 2);
+        assert!(gr_testkit::Client::logs_in(started.addr, &guest_key).await);
         // The connection that was open through all of it still works.
-        let output = alice.run(fetch, b"").await;
-        assert_eq!(output.exit_status, Some(0), "{output:?}");
-
-        // The runtime layer takes a list of upstream credentials and a host of its own. A
-        // credential is checked as one in the file is: it names an agent key or a key file.
-        let credentials_path = "/layers/runtime/upstream-credentials/tmp";
-        let neither = serde_json::json!([{"passphrase_env": "P"}]);
-        let (status, body) = unix_http(&socket, "PUT", credentials_path, Some(neither)).await;
-        assert_eq!(status, "422 Unprocessable Entity", "{body}");
-        assert_eq!(settings(&socket).await["layers"][1]["items"], 0);
-        let listed = serde_json::json!([{"key_file": "upstream_key"}]);
-        let (status, body) =
-            unix_http(&socket, "PUT", credentials_path, Some(listed.clone())).await;
-        assert_eq!(status, "200 OK", "{body}");
-        let host = serde_json::json!({"case": "insensitive", "git_suffix": "ignored"});
-        let (status, body) = unix_http(
-            &socket,
-            "PUT",
-            "/layers/runtime/hosts/git.example",
-            Some(host.clone()),
-        )
-        .await;
-        assert_eq!(status, "200 OK", "{body}");
-        let (status, body) = unix_http(
-            &socket,
-            "PUT",
-            "/layers/runtime/hosts/git.example",
-            Some(serde_json::json!({"cse": "insensitive"})),
-        )
-        .await;
-        assert_eq!(status, "400 Bad Request", "{body}");
-        let with_both = settings(&socket).await;
-        assert_eq!(with_both["upstream_credentials"]["tmp"]["layer"], "runtime");
-        assert_eq!(
-            with_both["upstream_credentials"]["tmp"]["credentials"],
-            listed
-        );
-        assert_eq!(with_both["upstream_credentials"]["up"]["layer"], "config");
-        assert_eq!(with_both["hosts"]["git.example"]["layer"], "runtime");
-        assert_eq!(
-            with_both["hosts"]["git.example"]["host"]["case"],
-            "insensitive"
-        );
-        assert_eq!(with_both["layers"][1]["items"], 2);
-        // A rule can use the runtime layer's list: carol fetches through it.
-        let rule = serde_json::json!({
-            "identities": ["carol"], "url": upstream_url, "allow": "ro", "upstream_credential": "tmp",
-        });
-        let (status, body) =
-            unix_http(&socket, "POST", "/layers/runtime/repositories", Some(rule)).await;
-        assert_eq!(status, "200 OK", "{body}");
-        let carol = gr_testkit::Client::connect(started.addr, &carol_key).await;
-        let output = carol.run(fetch, b"").await;
-        assert_eq!(output.exit_status, Some(0), "{output:?}");
-        carol.vanish().await;
-        let (status, body) = unix_http(&socket, "DELETE", "/layers/runtime", None).await;
-        assert_eq!(status, "200 OK", "{body}");
-
-        // A rewrite in the runtime layer gives the upstream's repositories another path.
-        let aliased = "git-upload-pack '/alias/repo'";
-        let unknown_path = alice.run(aliased, b"").await;
-        assert_eq!(unknown_path.exit_status, Some(1), "{unknown_path:?}");
-        let rewrite = serde_json::json!({"path": "/alias/*", "url": upstream_url});
-        let (status, body) =
-            unix_http(&socket, "POST", "/layers/runtime/rewrites", Some(rewrite)).await;
-        assert_eq!(status, "200 OK", "{body}");
-        let output = alice.run(aliased, b"").await;
-        assert_eq!(output.exit_status, Some(0), "{output:?}");
-        let with_alias = settings(&socket).await;
-        assert_eq!(with_alias["rewrites"][0]["layer"], "runtime");
-        assert_eq!(with_alias["rewrites"][0]["path"], "/alias/*");
-        assert_eq!(with_alias["rewrites"][1]["layer"], "config");
-        // Emptying the layer takes the path away again.
-        let (status, body) = unix_http(&socket, "DELETE", "/layers/runtime", None).await;
-        assert_eq!(status, "200 OK", "{body}");
-        let gone = alice.run(aliased, b"").await;
-        assert_eq!(gone.exit_status, Some(1), "{gone:?}");
-
-        // A single rewrite comes out of the runtime layer by the id the state shows for it.
-        for path in ["/brief/*", "/briefer/*"] {
-            let rewrite = serde_json::json!({"path": path, "url": upstream_url});
-            let (status, body) =
-                unix_http(&socket, "POST", "/layers/runtime/rewrites", Some(rewrite)).await;
-            assert_eq!(status, "200 OK", "{body}");
-        }
-        let both = settings(&socket).await;
-        assert_eq!(both["rewrites"][0]["path"], "/briefer/*");
-        assert_eq!(both["rewrites"][1]["path"], "/brief/*");
-        let brief_id = both["rewrites"][1]["id"].as_str().unwrap().to_owned();
-        assert_eq!(brief_id.len(), 16);
-        assert_ne!(both["rewrites"][0]["id"], both["rewrites"][1]["id"]);
-        let brief_path = format!("/layers/runtime/rewrites/{brief_id}");
-        let (status, body) = unix_http(&socket, "DELETE", &brief_path, None).await;
-        assert_eq!(status, "200 OK", "{body}");
-        let (status, body) = unix_http(&socket, "DELETE", &brief_path, None).await;
-        assert_eq!(status, "404 Not Found", "{body}");
-        assert!(body.contains("\"code\":\"not_in_layer\""), "{body}");
-        // The other one stays, and still gives its path.
-        let output = alice.run("git-upload-pack '/briefer/repo'", b"").await;
-        assert_eq!(output.exit_status, Some(0), "{output:?}");
-        let output = alice.run("git-upload-pack '/brief/repo'", b"").await;
-        assert_eq!(output.exit_status, Some(1), "{output:?}");
-        let (status, body) = unix_http(&socket, "DELETE", "/layers/runtime", None).await;
-        assert_eq!(status, "200 OK", "{body}");
-
-        // The file wins over the runtime layer. A runtime rule names carol; then the file
-        // drops carol, which the two together would not be valid with.
-        let rule = serde_json::json!({
-            "identities": ["carol"], "url": upstream_url, "allow": "ro", "upstream_credential": "up",
-        });
-        let (status, body) =
-            unix_http(&socket, "POST", "/layers/runtime/repositories", Some(rule)).await;
-        assert_eq!(status, "200 OK", "{body}");
-        assert_eq!(settings(&socket).await["layers"][1]["items"], 1);
-        std::fs::write(&config_path, config("audit-4.jsonl")).unwrap();
-        let revoked = async {
-            while gr_testkit::Client::logs_in(started.addr, &carol_key).await {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-        };
-        tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), revoked)
-            .await
-            .expect("the file's change was held back by the runtime layer");
-        // The runtime layer that no longer fitted is empty, and the file alone is in use.
-        let after = settings(&socket).await;
-        assert_eq!(after["layers"][1]["items"], 0);
-        assert!(after["identities"].get("carol").is_none());
         let output = alice.run(fetch, b"").await;
         assert_eq!(output.exit_status, Some(0), "{output:?}");
     }
@@ -707,7 +438,10 @@ async fn a_reflector_serves_on_the_sockets_it_is_handed() {
         page.contains("git_reflector_logins_total{result=\"accepted\"} 1"),
         "{page}"
     );
-    assert_eq!(settings(&socket).await["layers"][0]["name"], "config");
+    assert_eq!(
+        settings(&socket).await["config_file"],
+        config_path.display().to_string()
+    );
 
     alice.vanish().await;
     shutdown.drain.cancel();

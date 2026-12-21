@@ -183,47 +183,36 @@ pub struct UnknownKey {
     pub last_user: String,
 }
 
-/// The settings the reflector runs from: what its layers come to together, with the layer each
-/// item is from.
+/// The settings the reflector runs from, as its configuration file has them.
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 pub struct Settings {
-    /// The layers, lowest first. A layer above adds to the ones below, and its access rules
-    /// come before theirs.
-    pub layers: Vec<Layer>,
+    /// The configuration file they are read from. The reflector reads it again when it
+    /// changes, and never writes it.
+    #[serde(default)]
+    pub config_file: String,
 
-    /// The identities, by name, each with its keys.
-    pub identities: std::collections::BTreeMap<String, Vec<IdentityKey>>,
+    /// The identities, by name, each with its public keys in OpenSSH form.
+    pub identities: std::collections::BTreeMap<String, Vec<String>>,
 
     /// The access rules, in the order they are tried: the first that names the identity and
     /// the repository decides.
-    pub repositories: Vec<LayeredRepositoryRule>,
+    pub repositories: Vec<RepositoryRule>,
 
     /// The rewrites from request paths to upstream URLs, in the order they are tried: the
     /// first whose path matches decides.
     #[serde(default)]
-    pub rewrites: Vec<LayeredRewrite>,
+    pub rewrites: Vec<Rewrite>,
 
     /// What the reflector knows about upstream hosts, by name.
     #[serde(default)]
-    pub hosts: std::collections::BTreeMap<String, LayeredHost>,
+    pub hosts: std::collections::BTreeMap<String, Host>,
 
-    /// The lists of upstream credentials, by name. They name keys, and hold none.
+    /// The lists of upstream credentials, by name, each in the order its credentials are
+    /// tried. They name keys, and hold none.
     #[serde(default)]
-    pub upstream_credentials: std::collections::BTreeMap<String, LayeredCredentials>,
-}
-
-/// An upstream host, with the layer its entry is from.
-#[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-pub struct LayeredHost {
-    /// The name of the layer the entry is from.
-    pub layer: String,
-
-    /// What is known about the host.
-    pub host: Host,
+    pub upstream_credentials: std::collections::BTreeMap<String, Vec<Credential>>,
 }
 
 /// What the reflector knows about an upstream host.
@@ -277,18 +266,6 @@ pub enum Significance {
     Ignored,
 }
 
-/// A list of upstream credentials, with the layer it is from.
-#[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-pub struct LayeredCredentials {
-    /// The name of the layer the list is from.
-    pub layer: String,
-
-    /// The credentials, in the order they are tried.
-    pub credentials: Vec<Credential>,
-}
-
 /// One way the reflector logs in to an upstream: a key the SSH agent holds, or a key file. It
 /// names the key, and holds none.
 #[derive(
@@ -309,24 +286,6 @@ pub struct Credential {
     pub passphrase_env: Option<String>,
 }
 
-/// A rewrite, with the layer it is from.
-#[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-pub struct LayeredRewrite {
-    /// Names the rewrite within its layer, for a request that takes it out. It is made of
-    /// what the rewrite says, as an access rule's is, and a client keeps it as it is and
-    /// doesn't read into it.
-    pub id: String,
-
-    /// The name of the layer the rewrite is from.
-    pub layer: String,
-
-    /// The rewrite.
-    #[serde(flatten)]
-    pub rewrite: Rewrite,
-}
-
 /// A rewrite from the path a client asks for to an upstream repository's URL.
 #[derive(
     Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
@@ -337,79 +296,6 @@ pub struct Rewrite {
 
     /// A repository URL, or for a wildcard path a URL whose path is `*` or ends in `/*`.
     pub url: String,
-}
-
-/// A layer of the settings.
-#[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-pub struct Layer {
-    /// The layer's name, which requests name it by.
-    pub name: String,
-
-    /// What the layer is driven by.
-    #[serde(flatten)]
-    pub source: LayerSource,
-
-    /// How many keys and access rules the layer holds.
-    pub items: usize,
-
-    /// Whether requests to the control API may change the layer. The configuration file is
-    /// read and never written, so its layer isn't one they change.
-    #[serde(default = "editable")]
-    pub editable: bool,
-}
-
-/// What a layer is, of being editable, unless said otherwise.
-fn editable() -> bool {
-    true
-}
-
-/// What drives a layer of the settings.
-#[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-#[serde(tag = "source", rename_all = "snake_case")]
-pub enum LayerSource {
-    /// A configuration file: the layer is what the file says, and changes when the file does.
-    File {
-        /// The file.
-        path: String,
-    },
-
-    /// Requests to the control API: the layer lasts until it is cleared or the reflector stops.
-    Runtime,
-}
-
-/// A public key of an identity.
-#[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-pub struct IdentityKey {
-    /// The key, in OpenSSH form.
-    pub key: String,
-
-    /// The name of the layer the key is from.
-    pub layer: String,
-}
-
-/// An access rule, with the layer it is from.
-#[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-pub struct LayeredRepositoryRule {
-    /// Names the rule within its layer, for a request that takes it out. It is made of what
-    /// the rule says, so it stays the same as other rules come and go, and two rules of a
-    /// layer that say the same have the same one. A client keeps it as it is and doesn't
-    /// read into it.
-    pub id: String,
-
-    /// The name of the layer the rule is from.
-    pub layer: String,
-
-    /// The rule.
-    #[serde(flatten)]
-    pub rule: RepositoryRule,
 }
 
 /// An access rule: who may use which repositories how.

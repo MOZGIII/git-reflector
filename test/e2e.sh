@@ -392,37 +392,19 @@ else bad "the unknown key isn't in the state"; echo "       $STATE"; fi
 if control metrics 2>/dev/null | grep -q '^git_reflector_requests_total{service="git-upload-pack",decision="allow",identity="alice"} [1-9]'; then
   ok "the metrics are on the control socket too"
 else bad "the metrics over the control API"; fi
-# The stranger becomes a guest for a while: a key and a rule in the runtime layer.
-ADDED=$(control add-key runtime guest "$(cat "$W/stranger.pub")" 2>&1 || true)
-if grep -q '^{"revision":[0-9]*}$' <<<"$ADDED"; then ok "a key is added to the runtime layer"; else bad "adding a key"; echo "       $ADDED"; fi
-expect_ok "a rule is added to the runtime layer" control add-rule --identity guest \
-  --url ssh://up@127.0.0.1:2201/srv/git/myorg/docs --allow ro --upstream-credential fallback
-# A bare upload-pack with no request fails once it has advertised its refs.
-GUEST=$(lsr stranger /up/myorg/docs 2>&1 || true)
-if grep -q refs/heads/main <<<"$GUEST"; then ok "the guest fetches what its rule allows"; else bad "the guest's fetch"; echo "       $GUEST"; fi
-STATE=$(control state 2>&1 || true)
-if grep -q '"unknown_keys":{}' <<<"$STATE" && grep -q '"guest":\[{"key":"[^"]*","layer":"runtime"}\]' <<<"$STATE"; then
-  ok "the key is the guest's in the settings, and unknown no more"
-else bad "the settings with the guest"; echo "       $STATE"; fi
-expect_deny "a rule the settings wouldn't be valid with isn't added" "unknown upstream_credential" control add-rule \
-  --identity guest --url ssh://up@127.0.0.1:2201/srv/git/myorg/docs --allow ro --upstream-credential nope
-expect_ok "the settings are reset to the file's" control reset
-# The configuration file is its writer's: the API changes none of it.
-FILE_BEFORE=$(cat "$W/reflector/limits.toml")
-expect_deny "a rewrite isn't written to the configuration file" "isn't changed through the control API" control add-rewrite --layer config '/kept/*' 'ssh://up@127.0.0.1:2201/srv/git/*'
-expect_deny "nor a host" "isn't changed through the control API" control set-host --layer config kept.example --case insensitive
-expect_deny "nor a key" "isn't changed through the control API" control add-key config guest "$(cat "$W/stranger.pub")"
-if [ "$(cat "$W/reflector/limits.toml")" = "$FILE_BEFORE" ]; then ok "the file is as it was"; else bad "the file was written"; fi
-# A rewrite of the runtime layer comes out by its id.
-expect_ok "a rewrite is added to the runtime layer" control add-rewrite '/brief/*' 'ssh://up@127.0.0.1:2201/srv/git/*'
-STATE=$(control state 2>&1 || true)
-BRIEF_ID=$(sed -n 's/.*{"id":"\([0-9a-f]*\)","layer":"runtime","path":"\/brief\/\*".*/\1/p' <<<"$STATE")
-expect_ok "the rewrite is taken out by its id" control remove-rewrite runtime "$BRIEF_ID"
-expect_deny "a rewrite that is gone is none to take out" "has no rewrite" control remove-rewrite runtime "$BRIEF_ID"
-expect_deny "after the reset the guest is a stranger again" "Permission denied" lsr stranger /up/myorg/docs
 UNKNOWN=$(control state 2>/dev/null | sed -n 's/.*"unknown_keys":{"\([0-9]*\)":.*/\1/p')
 expect_ok "an unknown key is dismissed" control forget-key "$UNKNOWN"
 expect_ok "and is in the state no more" bash -c "'$BIN' -c '$W/reflector/limits.toml' control state | grep -q '\"unknown_keys\":{}'"
+# Offered again, it is kept again; and once the file gives it to an identity, it is unknown no more.
+expect_deny "the key is turned away again" "Permission denied" lsr stranger /up/myorg/backend.git
+expect_ok "and is in the state again" bash -c "'$BIN' -c '$W/reflector/limits.toml' control state | grep -q '\"last_user\":\"git\"'"
+expect_ok "the key is added to an identity in the configuration file" "$BIN" -c "$W/reflector/limits.toml" identities add guest "$W/stranger.pub"
+guest_known() { local state; state=$(control state 2>/dev/null) && grep -q '"unknown_keys":{}' <<<"$state" && grep -q '"guest":\["ssh-ed25519 ' <<<"$state"; }
+for _ in $(seq 100); do guest_known && break; sleep 0.1; done
+if guest_known; then ok "the reflector reads the file again: the key is the guest's in the settings, and unknown no more"
+else bad "the settings with the guest"; control state || true; fi
+# The API shows the settings and changes none.
+expect_deny "there is no command that changes the settings" "unrecognized subcommand" control reset
 expect_deny "a transfer that isn't there can't be terminated" "there is no transfer 999" control terminate 999
 if grep -q '"reason":"the request was terminated"' "$W/reflector/audit.jsonl"; then ok "the audit log records the termination"; else bad "no termination in the audit log"; fi
 for _ in $(seq 50); do grep -q '"type":"transfer_ended"' "$W/follow.out" && break; sleep 0.1; done

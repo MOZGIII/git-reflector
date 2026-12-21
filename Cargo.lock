@@ -1004,7 +1004,6 @@ dependencies = [
  "gr-config-reload",
  "gr-config-reload-bringup",
  "gr-control-bringup",
- "gr-control-http",
  "gr-control-settings",
  "gr-control-socket",
  "gr-control-state",
@@ -1159,7 +1158,6 @@ dependencies = [
  "serde",
  "serde_json",
  "ssh-key",
- "thiserror",
  "tokio",
  "tokio-util",
  "tracing",
@@ -1169,7 +1167,6 @@ dependencies = [
 name = "gr-control-http-types"
 version = "0.1.0"
 dependencies = [
- "gr-control-state",
  "schemars",
  "serde",
  "serde_json",
@@ -1192,11 +1189,9 @@ dependencies = [
 name = "gr-control-settings"
 version = "0.1.0"
 dependencies = [
- "futures",
  "gr-config",
- "gr-control-http",
- "gr-control-http-types",
  "gr-control-state",
+ "toml",
 ]
 
 [[package]]

@@ -232,8 +232,8 @@ the change before.
 
 It also holds the keys clients offered of late that belong to no identity, each with its
 fingerprint, how often and when it was offered, and from where: the last 32, so that someone can
-decide whether one should belong to an identity. Adding such a key to an identity, in either
-layer, takes it off that list.
+decide whether one should belong to an identity. Once the configuration file gives such a key
+to an identity, it is off that list.
 
 And it holds the prompts: requests that wait for someone to say whether they may go ahead. An
 access rule with `confirm = true` allows what it allows only once that is confirmed. Such a
@@ -247,21 +247,12 @@ doesn't show that its client still takes in what it is sent, so a prompt that no
 this of within five seconds is closed as `unseen`, and its request refused as with nobody to
 ask, without waiting out the minute.
 
-The settings are layers, one over the other. The `config` layer is the configuration file, and
-changes when the file does. The `runtime` layer is what requests to the API put there, and lasts
-until it is emptied or the reflector stops. A layer adds to the ones below: an identity gets its
-keys from every layer, a layer's access rules and rewrites are tried before those of the layers
-below, and a layer's entry for a host or a list of upstream credentials takes the place of the
-entry of that name below.
-The configuration file is its writer's: a running reflector reads it and never writes it. The
-API changes the runtime layer only, a request to change the `config` layer is refused, and the
-state shows that layer as not editable. What is to outlast the reflector goes into the file, by
-hand, by whatever manages it, or for a client's key with `git-reflector identities add`.
-
-The state shows what the layers come to, with the layer each key and rule is from. Each rule
-and each rewrite has an `id` made of what it says, which names it for as long as it says the
-same, whatever others come and go. A change is
-checked with everything else, and one the settings wouldn't be valid with isn't made.
+The settings in the state are what the configuration file says: the identities and their keys,
+the access rules, the rewrites, the upstream hosts and the lists of upstream credentials, which
+name keys and hold none. The API shows them and changes none of them. The reflector runs from
+its configuration file and nothing else, and reads it again when it changes; what is to change
+goes into the file, by hand, by whatever manages it, or for a client's key with
+`git-reflector identities add`.
 
 | Request | |
 |---|---|
@@ -272,21 +263,9 @@ checked with everything else, and one the settings wouldn't be valid with isn't 
 | `POST /prompts/{id}/seen` | Says this client has the prompt and can answer it |
 | `POST /prompts/{id}` | Answers a prompt, with `{"answer": "allow"}` or `{"answer": "deny"}` |
 | `DELETE /unknown-keys/{id}` | Stops keeping an unknown key; offered again, it is kept again |
-| `POST /layers/{layer}/identities/{identity}/keys` | Adds a public key to an identity in a layer |
-| `DELETE /layers/{layer}/identities/{identity}` | Takes an identity out of a layer |
-| `POST /layers/{layer}/repositories` | Adds an access rule to a layer, ahead of its others |
-| `DELETE /layers/{layer}/repositories/{id}` | Takes one access rule out of a layer, by the `id` the state shows for it |
-| `POST /layers/{layer}/rewrites` | Adds a rewrite from a request path to an upstream URL to a layer, ahead of its others |
-| `DELETE /layers/{layer}/rewrites/{id}` | Takes one rewrite out of a layer, by the `id` the state shows for it |
-| `PUT /layers/{layer}/hosts/{host}` | Sets what a layer knows about an upstream host, in place of its entry for it and of those of the layers below |
-| `PUT /layers/{layer}/upstream-credentials/{name}` | Sets a layer's list of upstream credentials of a name, in place of its own and of those of the layers below. A credential names an agent key or a key file on the reflector's host, and no key is sent |
-| `DELETE /layers/runtime` | Empties the runtime layer |
-| `POST /reset` | Puts the settings back to the configuration file's: empties the runtime layer and reads the file anew, with connections and transfers going on |
 | `GET /metrics` | The metrics, in the Prometheus text format, whether or not `metrics_listen` is set |
 | `GET /stats` | The same metrics as JSON: every sample with its name, labels and number |
 | `GET /openapi.json` | The API's description |
-
-A change to the settings answers with the revision that has it.
 
 A client that applies the stream's changes to its snapshot in order holds the reflector's state.
 One that sees a revision skipped, or the stream end, asks again and starts from the new
@@ -296,9 +275,6 @@ one run of the reflector, and revisions and transfer names mean nothing across r
 [`api/control.openapi.json`](api/control.openapi.json) is the same description, for clients not
 built from this code. The `git-reflector control` subcommands use the API and print JSON:
 `state`, `follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`,
-`add-key <layer> <identity> <key>`, `remove-identity <layer> <identity>`, `add-rule [--layer]`, `remove-rule <layer> <id>`,
-`add-rewrite [--layer] <path> <url>`, `remove-rewrite <layer> <id>`, `set-host [--layer] <name>`,
-`set-credentials [--layer] <name> <json>`, `clear`, `reset`
 and `metrics [--json]`; and `curl --unix-socket control.sock
 http://localhost/state` reads it with no client at all.
 

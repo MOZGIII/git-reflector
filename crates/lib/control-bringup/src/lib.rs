@@ -57,9 +57,6 @@ fn state() -> (
 /// What a control API works with, besides the socket it is served on.
 #[derive(Debug)]
 pub struct Parts {
-    /// What its requests to change the settings go to.
-    pub settings: std::sync::Arc<dyn gr_control_http::Settings>,
-
     /// The metrics it serves.
     pub metrics: gr_metrics_http::Page,
 
@@ -85,7 +82,6 @@ pub async fn start(
 /// already and isn't the reflector's to remove.
 pub fn start_on(listener: gr_control_socket::Listener, version: &str, parts: Parts) -> Started {
     let Parts {
-        settings,
         metrics,
         prompt_timeout,
     } = parts;
@@ -97,7 +93,6 @@ pub fn start_on(listener: gr_control_socket::Listener, version: &str, parts: Par
     let api = gr_control_http::Api {
         store: std::sync::Arc::clone(&store),
         transfers: transfers.clone(),
-        settings,
         unknown_keys: std::sync::Arc::clone(&unknown_keys),
         prompts: prompts.clone(),
         metrics,

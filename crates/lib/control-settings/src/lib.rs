@@ -1,460 +1,40 @@
-//! The settings as the control API shows and changes them: what the configuration file and
-//! the runtime layer come to, and what each request does to one layer or the other. Putting
-//! settings in use is somebody else's, behind [`Layers`].
+//! The settings as the control API shows them: what the configuration file says, in the
+//! state's terms. The reflector reads its settings from that file and from nowhere else.
 
-/// The settings that `file`, the configuration file at `config_path` as it is written, and
-/// `runtime` over it come to, with the layer each item is from.
+/// The settings that `file`, the configuration file at `config_path` as it is written, has.
 pub fn view(
     config_path: &std::path::Path,
     file: &gr_config::file::Config,
-    runtime: &gr_config::file::Layer,
 ) -> gr_control_state::Settings {
-    let keys = |identities: &std::collections::BTreeMap<String, Vec<String>>| {
-        identities.values().map(Vec::len).sum::<usize>()
-    };
-    let layers = vec![
-        gr_control_state::Layer {
-            name: gr_control_http_types::CONFIG_LAYER.to_owned(),
-            source: gr_control_state::LayerSource::File {
-                path: config_path.display().to_string(),
-            },
-            items: keys(&file.identities)
-                + file.repositories.len()
-                + file.rewrites.len()
-                + file.hosts.len()
-                + file.upstream_credentials.len(),
-            // The file is its writer's: the reflector reads it and never writes it.
-            editable: false,
-        },
-        gr_control_state::Layer {
-            name: gr_control_http_types::RUNTIME_LAYER.to_owned(),
-            source: gr_control_state::LayerSource::Runtime,
-            items: keys(&runtime.identities)
-                + runtime.repositories.len()
-                + runtime.rewrites.len()
-                + runtime.hosts.len()
-                + runtime.upstream_credentials.len(),
-            editable: true,
-        },
-    ];
-    let mut identities = std::collections::BTreeMap::<String, Vec<_>>::new();
-    for (layer, layer_identities) in [
-        (gr_control_http_types::CONFIG_LAYER, &file.identities),
-        (gr_control_http_types::RUNTIME_LAYER, &runtime.identities),
-    ] {
-        for (name, keys) in layer_identities {
-            let shown = identities.entry(name.clone()).or_default();
-            for key in keys {
-                // A key a lower layer has already is that layer's, as in the merge.
-                if !shown
-                    .iter()
-                    .any(|have: &gr_control_state::IdentityKey| &have.key == key)
-                {
-                    shown.push(gr_control_state::IdentityKey {
-                        key: key.clone(),
-                        layer: layer.to_owned(),
-                    });
-                }
-            }
-        }
-    }
-    let rules = |layer: &str, rules: &[gr_config::file::Repository]| {
-        rules
-            .iter()
-            .map(|rule| gr_control_state::LayeredRepositoryRule {
-                id: rule_id(rule),
-                layer: layer.to_owned(),
-                rule: gr_control_state::RepositoryRule {
-                    identities: rule.identities.clone(),
-                    url: rule.url.clone(),
-                    allow: match rule.allow {
-                        gr_config::file::Permission::Ro => gr_control_state::Permission::Ro,
-                        gr_config::file::Permission::Rw => gr_control_state::Permission::Rw,
-                    },
-                    upstream_credential: rule.upstream_credential.clone(),
-                    push_refs: rule.push_refs.clone(),
-                    allow_delete: rule.allow_delete,
-                    confirm: rule.confirm,
-                },
-            })
-            .collect::<Vec<_>>()
-    };
-    // The runtime layer's rules are tried first.
-    let mut repositories = rules(gr_control_http_types::RUNTIME_LAYER, &runtime.repositories);
-    repositories.extend(rules(
-        gr_control_http_types::CONFIG_LAYER,
-        &file.repositories,
-    ));
-    let shown_rewrites = |layer: &str, rewrites: &[gr_config::file::Rewrite]| {
-        rewrites
-            .iter()
-            .map(|rewrite| gr_control_state::LayeredRewrite {
-                id: rewrite_id(rewrite),
-                layer: layer.to_owned(),
-                rewrite: gr_control_state::Rewrite {
-                    path: rewrite.path.clone(),
-                    url: rewrite.url.clone(),
-                },
-            })
-            .collect::<Vec<_>>()
-    };
-    // The runtime layer's rewrites are tried first, as its rules are.
-    let mut rewrites = shown_rewrites(gr_control_http_types::RUNTIME_LAYER, &runtime.rewrites);
-    rewrites.extend(shown_rewrites(
-        gr_control_http_types::CONFIG_LAYER,
-        &file.rewrites,
-    ));
-    // A host or a list of the runtime layer takes the place of the file's of the same name.
-    let mut hosts = std::collections::BTreeMap::new();
-    let mut upstream_credentials = std::collections::BTreeMap::new();
-    for (layer, layer_hosts, layer_credentials) in [
-        (
-            gr_control_http_types::CONFIG_LAYER,
-            &file.hosts,
-            &file.upstream_credentials,
-        ),
-        (
-            gr_control_http_types::RUNTIME_LAYER,
-            &runtime.hosts,
-            &runtime.upstream_credentials,
-        ),
-    ] {
-        for (name, host) in layer_hosts {
-            let shown = gr_control_state::LayeredHost {
-                layer: layer.to_owned(),
-                host: shown_host(host),
-            };
-            hosts.insert(name.clone(), shown);
-        }
-        for (name, credentials) in layer_credentials {
-            let shown = gr_control_state::LayeredCredentials {
-                layer: layer.to_owned(),
-                credentials: credentials.iter().map(shown_credential).collect(),
-            };
-            upstream_credentials.insert(name.clone(), shown);
-        }
-    }
-    gr_control_state::Settings {
-        layers,
-        identities,
-        repositories,
-        rewrites,
-        hosts,
-        upstream_credentials,
-    }
-}
-
-/// Puts the reflector's layers in use.
-pub trait Layers: std::fmt::Debug + Send + Sync {
-    /// Makes `change` to the runtime layer and puts the configuration file with the result
-    /// over it in use, if the two are valid together; the runtime layer stays as it was
-    /// otherwise.
-    fn change_runtime<'a>(&'a self, change: RuntimeChange<'a>) -> ApplyFuture<'a>;
-}
-
-/// A change to the runtime layer. It may find that the layer doesn't have what it was to
-/// take out, which it says with what that was.
-pub type RuntimeChange<'a> =
-    Box<dyn FnOnce(&mut gr_config::file::Layer) -> Result<(), NotInLayer> + Send + 'a>;
-
-/// The layer doesn't have what a change was to take out of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NotInLayer;
-
-/// Settings on their way into use: the revision of the state that shows them, or why they
-/// didn't go in use.
-pub type ApplyFuture<'a> = futures::future::BoxFuture<
-    'a,
-    Result<Result<gr_control_state::Revision, NotInLayer>, gr_control_http::ApplyError>,
->;
-
-/// The control API's changes to the settings, each done to the layer it names.
-#[derive(Debug)]
-pub struct Settings<Layers> {
-    /// What puts the layers in use.
-    pub layers: Layers,
-}
-
-/// Says whether requests may change `layer`. The runtime layer is theirs to change; the
-/// configuration file is its writer's, and the reflector only reads it.
-fn changeable(layer: &str) -> Result<(), gr_control_http::ChangeLayerError> {
-    match layer {
-        gr_control_http_types::RUNTIME_LAYER => Ok(()),
-        gr_control_http_types::CONFIG_LAYER => Err(
-            gr_control_http::ChangeLayerError::LayerNotEditable(layer.to_owned()),
-        ),
-        other => Err(gr_control_http::ChangeLayerError::NoSuchLayer(
-            other.to_owned(),
-        )),
-    }
-}
-
-impl<Layers: self::Layers> Settings<Layers> {
-    /// Makes `change`, which takes nothing out, to the runtime layer.
-    async fn add_to_runtime(
-        &self,
-        change: impl FnOnce(&mut gr_config::file::Layer) + Send,
-    ) -> Result<gr_control_state::Revision, gr_control_http::ApplyError> {
-        let change: RuntimeChange<'_> = Box::new(move |runtime| {
-            change(runtime);
-            Ok(())
-        });
-        let applied = self.layers.change_runtime(change).await?;
-        // A change that takes nothing out always finds what it needs.
-        applied.map_err(|NotInLayer| {
-            gr_control_http::ApplyError::Failed("the runtime layer refused an addition".to_owned())
-        })
-    }
-}
-
-impl<Layers: self::Layers> Settings<Layers> {
-    /// Makes `change`, which takes something out, to the runtime layer, and says whether the
-    /// layer had it.
-    async fn take_from_runtime(
-        &self,
-        change: impl FnOnce(&mut gr_config::file::Layer) -> Option<()> + Send,
-    ) -> Result<Result<gr_control_state::Revision, NotInLayer>, gr_control_http::ChangeLayerError>
-    {
-        // What is to go is looked for in the layer as it is when the change is made, not as
-        // it was when the client read the state.
-        let change: RuntimeChange<'_> = Box::new(move |runtime| change(runtime).ok_or(NotInLayer));
-        Ok(self.layers.change_runtime(change).await?)
-    }
-}
-
-impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
-    fn add_identity_key<'a>(
-        &'a self,
-        layer: &'a str,
-        identity: &'a str,
-        key: &'a str,
-    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
-        Box::pin(async move {
-            changeable(layer)?;
-            let added = self.add_to_runtime(|runtime| {
-                let keys = runtime.identities.entry(identity.to_owned()).or_default();
-                let key = key.trim().to_owned();
-                if !keys.contains(&key) {
-                    keys.push(key);
-                }
-            });
-            Ok(added.await?)
-        })
-    }
-
-    fn remove_identity<'a>(
-        &'a self,
-        layer: &'a str,
-        identity: &'a str,
-    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::RemoveIdentityError> {
-        Box::pin(async move {
-            changeable(layer)?;
-            let removed = self
-                .take_from_runtime(|runtime| runtime.identities.remove(identity).map(|_| ()))
-                .await?;
-            removed.map_err(
-                |NotInLayer| gr_control_http::RemoveIdentityError::NotInLayer {
-                    layer: layer.to_owned(),
-                    identity: identity.to_owned(),
-                },
-            )
-        })
-    }
-
-    fn add_repository<'a>(
-        &'a self,
-        layer: &'a str,
-        rule: gr_control_state::RepositoryRule,
-    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
-        Box::pin(async move {
-            changeable(layer)?;
-            let added =
-                self.add_to_runtime(|runtime| runtime.repositories.insert(0, written_rule(rule)));
-            Ok(added.await?)
-        })
-    }
-
-    fn remove_repository<'a>(
-        &'a self,
-        layer: &'a str,
-        id: &'a str,
-    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::RemoveRepositoryError> {
-        Box::pin(async move {
-            changeable(layer)?;
-            let removed = self
-                .take_from_runtime(|runtime| {
-                    let rules = &mut runtime.repositories;
-                    let index = rules.iter().position(|rule| rule_id(rule) == id)?;
-                    rules.remove(index);
-                    Some(())
-                })
-                .await?;
-            removed.map_err(
-                |NotInLayer| gr_control_http::RemoveRepositoryError::NotInLayer {
-                    layer: layer.to_owned(),
-                    id: id.to_owned(),
-                },
-            )
-        })
-    }
-
-    fn add_rewrite<'a>(
-        &'a self,
-        layer: &'a str,
-        rewrite: gr_control_state::Rewrite,
-    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
-        Box::pin(async move {
-            changeable(layer)?;
-            let added =
-                self.add_to_runtime(|runtime| runtime.rewrites.insert(0, written_rewrite(rewrite)));
-            Ok(added.await?)
-        })
-    }
-
-    fn remove_rewrite<'a>(
-        &'a self,
-        layer: &'a str,
-        id: &'a str,
-    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::RemoveRewriteError> {
-        Box::pin(async move {
-            changeable(layer)?;
-            let removed = self
-                .take_from_runtime(|runtime| {
-                    let rewrites = &mut runtime.rewrites;
-                    let index = rewrites
-                        .iter()
-                        .position(|rewrite| rewrite_id(rewrite) == id)?;
-                    rewrites.remove(index);
-                    Some(())
-                })
-                .await?;
-            removed.map_err(
-                |NotInLayer| gr_control_http::RemoveRewriteError::NotInLayer {
-                    layer: layer.to_owned(),
-                    id: id.to_owned(),
-                },
-            )
-        })
-    }
-
-    fn set_host<'a>(
-        &'a self,
-        layer: &'a str,
-        name: &'a str,
-        host: gr_control_state::Host,
-    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
-        Box::pin(async move {
-            changeable(layer)?;
-            let set = self.add_to_runtime(|runtime| {
-                runtime.hosts.insert(name.to_owned(), written_host(host));
-            });
-            Ok(set.await?)
-        })
-    }
-
-    fn set_upstream_credentials<'a>(
-        &'a self,
-        layer: &'a str,
-        name: &'a str,
-        credentials: Vec<gr_control_state::Credential>,
-    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
-        Box::pin(async move {
-            changeable(layer)?;
-            let set = self.add_to_runtime(|runtime| {
-                let written = credentials.into_iter().map(written_credential).collect();
-                runtime
-                    .upstream_credentials
-                    .insert(name.to_owned(), written);
-            });
-            Ok(set.await?)
-        })
-    }
-
-    fn clear_layer<'a>(
-        &'a self,
-        layer: &'a str,
-    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
-        Box::pin(async move {
-            changeable(layer)?;
-            let emptied =
-                self.add_to_runtime(|runtime| *runtime = gr_config::file::Layer::default());
-            Ok(emptied.await?)
-        })
-    }
-
-    fn reset(&self) -> gr_control_http::SettingsFuture<'_, gr_control_http::ApplyError> {
-        // The configuration file is read anew whenever settings go in use, so emptying what
-        // isn't a file is the whole of it.
-        Box::pin(self.add_to_runtime(|runtime| *runtime = gr_config::file::Layer::default()))
-    }
-}
-
-/// What names `rule` within its layer: a number made of everything the rule says, written in
-/// hexadecimal. It is the same for a rule as long as the rule says the same, whatever comes
-/// and goes around it, and the same for two rules that say the same.
-pub fn rule_id(rule: &gr_config::file::Repository) -> String {
-    let flag = |flag: Option<bool>| match flag {
-        None => "-",
-        Some(false) => "false",
-        Some(true) => "true",
-    };
-    let allow = match rule.allow {
-        gr_config::file::Permission::Ro => "ro",
-        gr_config::file::Permission::Rw => "rw",
-    };
-    // The rule's parts in a fixed order, with how many of each list there are.
-    let mut parts = vec![
-        rule.url.clone(),
-        allow.to_owned(),
-        rule.upstream_credential.clone(),
-        flag(rule.allow_delete).to_owned(),
-        flag(rule.confirm).to_owned(),
-        rule.identities.len().to_string(),
-    ];
-    parts.extend(rule.identities.iter().cloned());
-    match &rule.push_refs {
-        None => parts.push("-".to_owned()),
-        Some(push_refs) => {
-            parts.push(push_refs.len().to_string());
-            parts.extend(push_refs.iter().cloned());
-        }
-    }
-    id_of(&parts)
-}
-
-/// What names `rewrite` within its layer: a number made of what the rewrite says, as
-/// [`rule_id`] is of a rule.
-pub fn rewrite_id(rewrite: &gr_config::file::Rewrite) -> String {
-    id_of(&[rewrite.path.clone(), rewrite.url.clone()])
-}
-
-/// A number made of `parts`, written in hexadecimal: FNV-1a over them, each with its length
-/// before it, so that no two lists that differ run together into the same bytes.
-fn id_of(parts: &[String]) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for part in parts {
-        let length = u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes();
-        for byte in length.iter().chain(part.as_bytes()) {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-    format!("{hash:016x}")
-}
-
-/// `rule` as a configuration file writes one.
-fn written_rule(rule: gr_control_state::RepositoryRule) -> gr_config::file::Repository {
-    gr_config::file::Repository {
-        identities: rule.identities,
-        url: rule.url,
+    let rule = |rule: &gr_config::file::Repository| gr_control_state::RepositoryRule {
+        identities: rule.identities.clone(),
+        url: rule.url.clone(),
         allow: match rule.allow {
-            gr_control_state::Permission::Ro => gr_config::file::Permission::Ro,
-            gr_control_state::Permission::Rw => gr_config::file::Permission::Rw,
+            gr_config::file::Permission::Ro => gr_control_state::Permission::Ro,
+            gr_config::file::Permission::Rw => gr_control_state::Permission::Rw,
         },
-        upstream_credential: rule.upstream_credential,
-        push_refs: rule.push_refs,
+        upstream_credential: rule.upstream_credential.clone(),
+        push_refs: rule.push_refs.clone(),
         allow_delete: rule.allow_delete,
         confirm: rule.confirm,
+    };
+    let rewrite = |rewrite: &gr_config::file::Rewrite| gr_control_state::Rewrite {
+        path: rewrite.path.clone(),
+        url: rewrite.url.clone(),
+    };
+    let hosts = file.hosts.iter();
+    let lists = file.upstream_credentials.iter();
+    gr_control_state::Settings {
+        config_file: config_path.display().to_string(),
+        identities: file.identities.clone(),
+        repositories: file.repositories.iter().map(rule).collect(),
+        rewrites: file.rewrites.iter().map(rewrite).collect(),
+        hosts: hosts
+            .map(|(name, host)| (name.clone(), shown_host(host)))
+            .collect(),
+        upstream_credentials: lists
+            .map(|(name, list)| (name.clone(), list.iter().map(shown_credential).collect()))
+            .collect(),
     }
 }
 
@@ -479,35 +59,6 @@ fn shown_host(host: &gr_config::file::Host) -> gr_control_state::Host {
     }
 }
 
-/// `host` as a configuration file writes one.
-fn written_host(host: gr_control_state::Host) -> gr_config::file::Host {
-    gr_config::file::Host {
-        case: host.case.map(|case| match case {
-            gr_control_state::Case::Sensitive => gr_config::file::Case::Sensitive,
-            gr_control_state::Case::Insensitive => gr_config::file::Case::Insensitive,
-        }),
-        leading_slash: host.leading_slash.map(|leading_slash| match leading_slash {
-            gr_control_state::Significance::Significant => {
-                gr_config::file::LeadingSlash::Significant
-            }
-            gr_control_state::Significance::Ignored => gr_config::file::LeadingSlash::Ignored,
-        }),
-        git_suffix: host.git_suffix.map(|git_suffix| match git_suffix {
-            gr_control_state::Significance::Significant => gr_config::file::GitSuffix::Significant,
-            gr_control_state::Significance::Ignored => gr_config::file::GitSuffix::Ignored,
-        }),
-        keys: host.keys,
-    }
-}
-
-/// `rewrite`, as the state shows one, as a configuration file's entry.
-fn written_rewrite(rewrite: gr_control_state::Rewrite) -> gr_config::file::Rewrite {
-    gr_config::file::Rewrite {
-        path: rewrite.path,
-        url: rewrite.url,
-    }
-}
-
 /// `credential`, a configuration file's entry, as the state shows one.
 fn shown_credential(credential: &gr_config::file::Credential) -> gr_control_state::Credential {
     gr_control_state::Credential {
@@ -517,79 +68,56 @@ fn shown_credential(credential: &gr_config::file::Credential) -> gr_control_stat
     }
 }
 
-/// `credential` as a configuration file writes one.
-fn written_credential(credential: gr_control_state::Credential) -> gr_config::file::Credential {
-    gr_config::file::Credential {
-        agent: credential.agent,
-        key_file: credential.key_file,
-        passphrase_env: credential.passphrase_env,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    /// A rule for alice, read-only.
-    fn rule() -> gr_config::file::Repository {
-        gr_config::file::Repository {
-            identities: vec!["alice".to_owned()],
-            url: "git@github.com:org/*".to_owned(),
-            allow: gr_config::file::Permission::Ro,
-            upstream_credential: "me".to_owned(),
-            push_refs: None,
-            allow_delete: None,
-            confirm: None,
-        }
-    }
-
     #[test]
-    fn a_rewrite_id_is_made_of_what_the_rewrite_says() {
-        let rewrite = |path: &str, url: &str| gr_config::file::Rewrite {
-            path: path.to_owned(),
-            url: url.to_owned(),
-        };
-        let id = super::rewrite_id(&rewrite("/gh/*", "git@github.com:*"));
-        assert_eq!(id.len(), 16);
-        assert_eq!(id, super::rewrite_id(&rewrite("/gh/*", "git@github.com:*")));
-        assert_ne!(
-            id,
-            super::rewrite_id(&rewrite("/gh/*", "git@github.com:org/*"))
-        );
-        // Where one part ends and the next begins is part of it.
-        assert_ne!(
-            super::rewrite_id(&rewrite("/ab", "c")),
-            super::rewrite_id(&rewrite("/a", "bc"))
-        );
-    }
+    fn the_view_is_what_the_file_says() {
+        let file: gr_config::file::Config = toml::from_str(
+            r#"
+            [identities]
+            alice = ["ssh-ed25519 AAAA alice"]
 
-    #[test]
-    fn a_rule_id_is_made_of_all_the_rule_says() {
-        let id = super::rule_id(&rule());
-        assert_eq!(id.len(), 16);
-        assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        // The same rule has the same one.
-        assert_eq!(super::rule_id(&rule()), id);
-        // A rule that differs in anything has another.
-        let changes: [fn(&mut gr_config::file::Repository); 9] = [
-            |rule| rule.identities.push("bob".to_owned()),
-            |rule| rule.identities = vec!["alic".to_owned(), "e".to_owned()],
-            |rule| rule.url.push('x'),
-            |rule| rule.allow = gr_config::file::Permission::Rw,
-            |rule| rule.upstream_credential = "you".to_owned(),
-            |rule| rule.push_refs = Some(Vec::new()),
-            |rule| rule.push_refs = Some(vec!["refs/heads/*".to_owned()]),
-            |rule| rule.allow_delete = Some(false),
-            |rule| rule.confirm = Some(true),
-        ];
-        let mut seen = std::collections::HashSet::from([id]);
-        for change in changes {
-            let mut changed = rule();
-            change(&mut changed);
-            assert!(seen.insert(super::rule_id(&changed)), "{changed:?}");
-        }
-        // What moves from one part to the next doesn't cancel out.
-        let mut moved = rule();
-        moved.url = "git@github.com:org/".to_owned();
-        moved.upstream_credential = "*me".to_owned();
-        assert!(seen.insert(super::rule_id(&moved)));
+            [upstream_credentials]
+            me = [{ agent = "*" }, { key_file = "k", passphrase_env = "P" }]
+
+            [hosts."git.example"]
+            case = "insensitive"
+            git_suffix = "ignored"
+
+            [[rewrites]]
+            path = "/gh/*"
+            url = "git@github.com:*"
+
+            [[repositories]]
+            identities = ["alice"]
+            url = "git@github.com:org/*"
+            allow = "rw"
+            upstream_credential = "me"
+            push_refs = ["refs/heads/*"]
+            confirm = true
+            "#,
+        )
+        .unwrap();
+        let settings = super::view(std::path::Path::new("/etc/gr/config.toml"), &file);
+        assert_eq!(settings.config_file, "/etc/gr/config.toml");
+        assert_eq!(settings.identities["alice"], ["ssh-ed25519 AAAA alice"]);
+        let rule = &settings.repositories[0];
+        assert_eq!(rule.allow, gr_control_state::Permission::Rw);
+        assert_eq!(
+            rule.push_refs.as_deref(),
+            Some(&["refs/heads/*".to_owned()][..])
+        );
+        assert_eq!((rule.allow_delete, rule.confirm), (None, Some(true)));
+        assert_eq!(settings.rewrites[0].path, "/gh/*");
+        let host = &settings.hosts["git.example"];
+        assert_eq!(host.case, Some(gr_control_state::Case::Insensitive));
+        assert_eq!(host.leading_slash, None);
+        assert_eq!(
+            host.git_suffix,
+            Some(gr_control_state::Significance::Ignored)
+        );
+        let list = &settings.upstream_credentials["me"];
+        assert_eq!(list[0].agent.as_deref(), Some("*"));
+        assert_eq!(list[1].passphrase_env.as_deref(), Some("P"));
     }
 }

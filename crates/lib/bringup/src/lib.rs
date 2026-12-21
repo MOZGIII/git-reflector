@@ -11,7 +11,7 @@ pub struct Loaded {
     /// What the server works from under it, with the files it names read in.
     pub params: gr_ssh_server::Params,
 
-    /// The configuration file as it is written, before any layer over it.
+    /// The configuration file as it is written, which the state shows the settings from.
     pub file: gr_config::file::Config,
 }
 
@@ -42,17 +42,8 @@ pub enum LoadWarning {
 /// Reads the configuration at `config_path` and the key files and `known_hosts` file it names,
 /// and makes the server's parameters from them.
 pub fn load(config_path: &std::path::Path) -> Result<(Loaded, Vec<LoadWarning>), LoadError> {
-    load_layered(config_path, &gr_config::file::Layer::default())
-}
-
-/// Reads the configuration at `config_path`, puts `layer` over it, checks the two together,
-/// reads the key files and `known_hosts` file they name, and makes the server's parameters.
-fn load_layered(
-    config_path: &std::path::Path,
-    layer: &gr_config::file::Layer,
-) -> Result<(Loaded, Vec<LoadWarning>), LoadError> {
     let file = gr_config_loader::read(config_path)?;
-    let config = gr_config_loader::check(config_path, file.clone().with_layer(layer))
+    let config = gr_config_loader::check(config_path, file.clone())
         .map_err(gr_config_loader::LoadError::from)?;
     let config_warnings = config.warnings();
     let (files, file_warnings) = gr_ssh_client_bringup::read_files(&config)?;
@@ -71,8 +62,6 @@ fn load_layered(
         warnings,
     ))
 }
-
-mod settings;
 
 /// The reloading of the configuration: what is loaded, and where it goes once it is loaded.
 struct ConfigReload {
@@ -93,9 +82,6 @@ struct ConfigReload {
 
     /// Held while a reload runs, so reloads finish in the order they started.
     reloading: tokio::sync::Mutex<()>,
-
-    /// What requests to the control API have added to the configuration: the runtime layer.
-    runtime: std::sync::Mutex<gr_config::file::Layer>,
 
     /// The reflector's state, which shows the settings, if the control API runs.
     state: Option<std::sync::Arc<gr_control_store::Store>>,
@@ -127,7 +113,7 @@ impl gr_config_reload::Reload for ConfigReload {
     /// or keeps what is in use if it fails to load.
     async fn reload(&self) {
         let _reloading = self.reloading.lock().await;
-        match self.apply_file().await {
+        match self.apply().await {
             Ok(_) => {
                 tracing::info!("reloaded the configuration");
                 self.reloaded(gr_config_reload::Outcome::Applied);
@@ -141,25 +127,12 @@ impl gr_config_reload::Reload for ConfigReload {
 }
 
 impl ConfigReload {
-    /// The runtime layer. A panic while it was held can't have left it half changed.
-    fn runtime(&self) -> std::sync::MutexGuard<'_, gr_config::file::Layer> {
-        self.runtime
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Loads the configuration file with `runtime` as the layer over it, and puts the two in
-    /// use: the server and the audit log get what they give, `runtime` becomes the runtime
-    /// layer, and the state shows the settings, at the revision this returns if there is a
-    /// state. If they don't load, what is in use stays. Called with `reloading` held.
-    async fn apply(
-        &self,
-        runtime: gr_config::file::Layer,
-    ) -> Result<Option<gr_control_state::Revision>, ApplyError> {
+    /// Loads the configuration file and puts it in use: the server and the audit log get
+    /// what it gives, and the state shows the settings, if there is a state. If it doesn't
+    /// load, what is in use stays. Called with `reloading` held.
+    async fn apply(&self) -> Result<(), ApplyError> {
         let config_path = self.config_path.clone();
-        let layer = runtime.clone();
-        let (loaded, warnings) =
-            tokio::task::spawn_blocking(move || load_layered(&config_path, &layer)).await??;
+        let (loaded, warnings) = tokio::task::spawn_blocking(move || load(&config_path)).await??;
         let Loaded {
             config: new,
             params,
@@ -192,58 +165,29 @@ impl ConfigReload {
         self.audit_path.send_replace(new.audit_log.clone());
         self.params.send_replace(std::sync::Arc::new(params));
         self.config.send_replace(std::sync::Arc::new(new));
-        let revision = self.show_settings(&file, &runtime);
-        *self.runtime() = runtime;
-        Ok(revision)
+        self.show_settings(&file);
+        Ok(())
     }
 
-    /// Puts the configuration file as it is now in use, with the runtime layer over it if the
-    /// two still go together. The file is what a person edits to take something away, so it
-    /// is not held back by what was added at runtime: a runtime layer that no longer fits the
-    /// file, as when one of its rules names an identity the file dropped, is emptied, and the
-    /// file alone goes in use. Called with `reloading` held.
-    async fn apply_file(&self) -> Result<Option<gr_control_state::Revision>, ApplyError> {
-        let runtime = self.runtime().clone();
-        let has_runtime = runtime != gr_config::file::Layer::default();
-        match self.apply(runtime).await {
-            Err(ApplyError::Load(with_runtime)) if has_runtime => {
-                let applied = self.apply(gr_config::file::Layer::default()).await?;
-                tracing::error!(
-                    "the runtime layer no longer fits the configuration file ({with_runtime}); \
-                     it was emptied, and the file alone is in use"
-                );
-                Ok(applied)
-            }
-            applied => applied,
-        }
-    }
-
-    /// Puts the settings that `file` and `runtime` come to in the state, if there is one.
-    fn show_settings(
-        &self,
-        file: &gr_config::file::Config,
-        runtime: &gr_config::file::Layer,
-    ) -> Option<gr_control_state::Revision> {
-        let state = self.state.as_ref()?;
+    /// Puts the settings that `file` has in the state, if there is one.
+    fn show_settings(&self, file: &gr_config::file::Config) {
+        let Some(state) = &self.state else {
+            return;
+        };
         if let Some(unknown_keys) = &self.unknown_keys {
             // A key that belongs to an identity now is no longer one to decide about.
             let known = file
                 .identities
                 .values()
-                .chain(runtime.identities.values())
                 .flatten()
                 .filter_map(|line| ssh_key::PublicKey::from_openssh(line.trim()).ok())
                 .map(|key| key.fingerprint(ssh_key::HashAlg::Sha256).to_string())
                 .collect();
             unknown_keys.forget_known(&known);
         }
-        let settings = gr_control_settings::view(&self.config_path, file, runtime);
-        match state.apply(gr_control_state::Change::SettingsChanged { settings }) {
-            Ok(revision) => Some(revision),
-            Err(error) => {
-                tracing::error!("the settings didn't fit the state: {error}");
-                None
-            }
+        let settings = gr_control_settings::view(&self.config_path, file);
+        if let Err(error) = state.apply(gr_control_state::Change::SettingsChanged { settings }) {
+            tracing::error!("the settings didn't fit the state: {error}");
         }
     }
 
@@ -422,14 +366,8 @@ pub async fn start(
         }
         _ => None,
     };
-    // The control API starts before there is anything to change the settings with, and is
-    // handed it once there is.
-    let late_layers = settings::LateLayers::default();
     let control_parts =
         |recorder: &std::sync::Arc<gr_metrics_prometheus::Recorder>| gr_control_bringup::Parts {
-            settings: std::sync::Arc::new(gr_control_settings::Settings {
-                layers: late_layers.clone(),
-            }),
             metrics: gr_metrics_bringup::page(std::sync::Arc::clone(recorder)),
             prompt_timeout: config.limits.confirm_timeout,
         };
@@ -514,24 +452,22 @@ pub async fn start(
         }
     };
     let (config, _) = tokio::sync::watch::channel(std::sync::Arc::new(config));
-    let reload = std::sync::Arc::new(ConfigReload {
+    let reload = ConfigReload {
         config_path,
         config,
         params: server.params,
         audit_path: audit_log.path,
         metrics: reload_metrics,
         reloading: tokio::sync::Mutex::default(),
-        runtime: std::sync::Mutex::default(),
         state: control
             .as_ref()
             .map(|control| std::sync::Arc::clone(&control.store)),
         unknown_keys: control
             .as_ref()
             .map(|control| std::sync::Arc::clone(&control.unknown_keys)),
-    });
-    reload.show_settings(&file, &gr_config::file::Layer::default());
-    late_layers.set(std::sync::Arc::clone(&reload));
-    let reload = gr_config_reload_bringup::start(settings::SharedReload(reload));
+    };
+    reload.show_settings(&file);
+    let reload = gr_config_reload_bringup::start(reload);
     Ok(Started {
         addr: server.addr,
         server: server.task,
