@@ -41,6 +41,9 @@ pub const LAYER_IDENTITY_PATH: &str = "/layers/{layer}/identities/{identity}";
 /// The path of a layer's access rules.
 pub const LAYER_REPOSITORIES_PATH: &str = "/layers/{layer}/repositories";
 
+/// The path of a layer's rewrites.
+pub const LAYER_REWRITES_PATH: &str = "/layers/{layer}/rewrites";
+
 /// The path that puts the settings back to what the configuration files say.
 pub const RESET_PATH: &str = "/reset";
 
@@ -234,6 +237,20 @@ impl From<gr_control_state::RepositoryRule> for AddRepositoryRule {
             confirm: rule.confirm,
         }
     }
+}
+
+/// The body of a request that adds a rewrite: what a [`gr_control_state::Rewrite`] holds and
+/// nothing else.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct AddRewrite {
+    /// The request path: `/name`, `/prefix/*`, or `/*`.
+    pub path: String,
+
+    /// A repository URL, or for a wildcard path a URL whose path is `*` or ends in `/*`.
+    pub url: String,
 }
 
 /// The reflector's metrics as data: every sample of the page at [`METRICS_PATH`].

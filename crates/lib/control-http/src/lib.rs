@@ -62,6 +62,13 @@ pub trait Settings: std::fmt::Debug + Send + Sync {
         rule: gr_control_state::RepositoryRule,
     ) -> SettingsFuture<'a, ChangeLayerError>;
 
+    /// Adds `rewrite` to `layer`, ahead of the rewrites the layer has.
+    fn add_rewrite<'a>(
+        &'a self,
+        layer: &'a str,
+        rewrite: gr_control_state::Rewrite,
+    ) -> SettingsFuture<'a, ChangeLayerError>;
+
     /// Empties `layer`.
     fn clear_layer<'a>(&'a self, layer: &'a str) -> SettingsFuture<'a, ChangeLayerError>;
 
@@ -259,6 +266,27 @@ async fn add_repository(
     match body {
         Ok(axum::Json(rule)) => {
             settings_answer(api.settings.add_repository(&path.layer, rule.into())).await
+        }
+        Err(rejection) => invalid_body(&rejection),
+    }
+}
+
+/// `POST` [`gr_control_http_types::LAYER_REWRITES_PATH`]: adds a rewrite to a layer.
+async fn add_rewrite(
+    axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Path(path): axum::extract::Path<LayerPath>,
+    body: Result<
+        axum::Json<gr_control_http_types::AddRewrite>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> axum::response::Response {
+    match body {
+        Ok(axum::Json(body)) => {
+            let rewrite = gr_control_state::Rewrite {
+                path: body.path,
+                url: body.url,
+            };
+            settings_answer(api.settings.add_rewrite(&path.layer, rewrite)).await
         }
         Err(rejection) => invalid_body(&rejection),
     }
@@ -620,6 +648,22 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                              A layer's rules come before those of the layers below it.",
                         )
                         .input::<axum::Json<gr_control_http_types::AddRepositoryRule>>(),
+                )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::LAYER_REWRITES_PATH,
+            aide::axum::routing::post_with(add_rewrite, |operation| {
+                settings_responses(
+                    operation
+                        .id("addRewrite")
+                        .summary("Adds a rewrite to a layer")
+                        .description(
+                            "Adds a rewrite from a request path to an upstream URL to a layer, \
+                             ahead of the rewrites the layer has. A layer's rewrites come \
+                             before those of the layers below it.",
+                        )
+                        .input::<axum::Json<gr_control_http_types::AddRewrite>>(),
                 )
             }),
         )

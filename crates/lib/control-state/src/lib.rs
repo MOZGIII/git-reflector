@@ -191,6 +191,36 @@ pub struct Settings {
     /// The access rules, in the order they are tried: the first that names the identity and
     /// the repository decides.
     pub repositories: Vec<LayeredRepositoryRule>,
+
+    /// The rewrites from request paths to upstream URLs, in the order they are tried: the
+    /// first whose path matches decides.
+    #[serde(default)]
+    pub rewrites: Vec<LayeredRewrite>,
+}
+
+/// A rewrite, with the layer it is from.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct LayeredRewrite {
+    /// The name of the layer the rewrite is from.
+    pub layer: String,
+
+    /// The rewrite.
+    #[serde(flatten)]
+    pub rewrite: Rewrite,
+}
+
+/// A rewrite from the path a client asks for to an upstream repository's URL.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct Rewrite {
+    /// The request path: `/name`, `/prefix/*`, or `/*`.
+    pub path: String,
+
+    /// A repository URL, or for a wildcard path a URL whose path is `*` or ends in `/*`.
+    pub url: String,
 }
 
 /// A layer of the settings.

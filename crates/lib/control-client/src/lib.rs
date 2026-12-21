@@ -307,6 +307,26 @@ impl Client {
             .await
     }
 
+    /// Adds a rewrite from the request path `path` to the upstream URL `url` to the layer
+    /// `layer` of the settings, ahead of the layer's other rewrites.
+    pub async fn add_rewrite(
+        &self,
+        layer: &str,
+        path: &str,
+        url: &str,
+    ) -> Result<gr_control_state::Revision, Error> {
+        let request_path =
+            gr_control_http_types::LAYER_REWRITES_PATH.replace("{layer}", &segment(layer));
+        // The body is plain data, which always makes JSON.
+        let body = serde_json::to_string(&gr_control_http_types::AddRewrite {
+            path: path.to_owned(),
+            url: url.to_owned(),
+        })
+        .unwrap_or_default();
+        self.change_settings(hyper::Method::POST, &request_path, Some(body))
+            .await
+    }
+
     /// Empties the layer `layer` of the settings.
     pub async fn clear_layer(&self, layer: &str) -> Result<gr_control_state::Revision, Error> {
         let path = gr_control_http_types::LAYER_PATH.replace("{layer}", &segment(layer));

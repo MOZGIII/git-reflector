@@ -197,6 +197,17 @@ impl super::Settings for FakeSettings {
         )))
     }
 
+    fn add_rewrite<'a>(
+        &'a self,
+        layer: &'a str,
+        rewrite: gr_control_state::Rewrite,
+    ) -> super::SettingsFuture<'a, super::ChangeLayerError> {
+        Box::pin(std::future::ready(self.change(
+            layer,
+            format!("add rewrite {} {}", rewrite.path, rewrite.url),
+        )))
+    }
+
     fn clear_layer<'a>(
         &'a self,
         layer: &'a str,
@@ -355,6 +366,7 @@ async fn the_description_names_every_path_and_the_messages() {
             "/layers/{layer}/identities/{identity}",
             "/layers/{layer}/identities/{identity}/keys",
             "/layers/{layer}/repositories",
+            "/layers/{layer}/rewrites",
             "/metrics",
             "/prompts/{id}",
             "/reset",
@@ -627,6 +639,12 @@ async fn changes_to_the_settings_are_asked_for_and_answered_with_their_revision(
             "/layers/runtime/repositories",
             Some(rule),
             "add rule git@github.com:org/* Ro",
+        ),
+        (
+            "POST",
+            "/layers/runtime/rewrites",
+            Some("{\"path\":\"/t/*\",\"url\":\"git@github.com:org/*\"}"),
+            "add rewrite /t/* git@github.com:org/*",
         ),
         ("DELETE", "/layers/runtime", None, "clear"),
         ("POST", "/reset", None, "reset"),

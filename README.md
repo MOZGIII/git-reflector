@@ -245,7 +245,8 @@ control API at all, the request is refused at once.
 The settings are layers, one over the other. The `config` layer is the configuration file, and
 changes when the file does. The `runtime` layer is what requests to the API put there, and lasts
 until it is emptied or the reflector stops. A layer adds to the ones below: an identity gets its
-keys from every layer, and a layer's access rules are tried before those of the layers below.
+keys from every layer, and a layer's access rules and rewrites are tried before those of the
+layers below.
 The state shows what the layers come to, with the layer each key and rule is from. A change is
 checked with everything else, and one the settings wouldn't be valid with isn't made.
 
@@ -260,6 +261,7 @@ checked with everything else, and one the settings wouldn't be valid with isn't 
 | `POST /layers/{layer}/identities/{identity}/keys` | Adds a public key to an identity in a layer; in `config` this writes the configuration file |
 | `DELETE /layers/runtime/identities/{identity}` | Takes an identity out of the runtime layer |
 | `POST /layers/runtime/repositories` | Adds an access rule to the runtime layer, ahead of its others |
+| `POST /layers/runtime/rewrites` | Adds a rewrite from a request path to an upstream URL to the runtime layer, ahead of its others |
 | `DELETE /layers/runtime` | Empties the runtime layer |
 | `POST /reset` | Puts the settings back to the configuration file's: empties the runtime layer and reads the file anew, with connections and transfers going on |
 | `GET /metrics` | The metrics, in the Prometheus text format, whether or not `metrics_listen` is set |
@@ -276,7 +278,8 @@ one run of the reflector, and revisions and transfer names mean nothing across r
 [`api/control.openapi.json`](api/control.openapi.json) is the same description, for clients not
 built from this code. The `git-reflector control` subcommands use the API and print JSON:
 `state`, `follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`,
-`add-key <layer> <identity> <key>`, `remove-identity <identity>`, `add-rule`, `clear`, `reset`
+`add-key <layer> <identity> <key>`, `remove-identity <identity>`, `add-rule`,
+`add-rewrite <path> <url>`, `clear`, `reset`
 and `metrics [--json]`; and `curl --unix-socket control.sock
 http://localhost/state` reads it with no client at all.
 

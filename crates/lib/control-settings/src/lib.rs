@@ -18,12 +18,12 @@ pub fn view(
             source: gr_control_state::LayerSource::File {
                 path: config_path.display().to_string(),
             },
-            items: keys(&file.identities) + file.repositories.len(),
+            items: keys(&file.identities) + file.repositories.len() + file.rewrites.len(),
         },
         gr_control_state::Layer {
             name: gr_control_http_types::RUNTIME_LAYER.to_owned(),
             source: gr_control_state::LayerSource::Runtime,
-            items: keys(&runtime.identities) + runtime.repositories.len(),
+            items: keys(&runtime.identities) + runtime.repositories.len() + runtime.rewrites.len(),
         },
     ];
     let mut identities = std::collections::BTreeMap::<String, Vec<_>>::new();
@@ -73,10 +73,29 @@ pub fn view(
         gr_control_http_types::CONFIG_LAYER,
         &file.repositories,
     ));
+    let shown_rewrites = |layer: &str, rewrites: &[gr_config::file::Rewrite]| {
+        rewrites
+            .iter()
+            .map(|rewrite| gr_control_state::LayeredRewrite {
+                layer: layer.to_owned(),
+                rewrite: gr_control_state::Rewrite {
+                    path: rewrite.path.clone(),
+                    url: rewrite.url.clone(),
+                },
+            })
+            .collect::<Vec<_>>()
+    };
+    // The runtime layer's rewrites are tried first, as its rules are.
+    let mut rewrites = shown_rewrites(gr_control_http_types::RUNTIME_LAYER, &runtime.rewrites);
+    rewrites.extend(shown_rewrites(
+        gr_control_http_types::CONFIG_LAYER,
+        &file.rewrites,
+    ));
     gr_control_state::Settings {
         layers,
         identities,
         repositories,
+        rewrites,
     }
 }
 
@@ -231,6 +250,32 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
                 }
                 gr_control_http_types::RUNTIME_LAYER => Ok(self
                     .add_to_runtime(|runtime| runtime.repositories.insert(0, written_rule(rule)))
+                    .await?),
+                other => Err(gr_control_http::ChangeLayerError::NoSuchLayer(
+                    other.to_owned(),
+                )),
+            }
+        })
+    }
+
+    fn add_rewrite<'a>(
+        &'a self,
+        layer: &'a str,
+        rewrite: gr_control_state::Rewrite,
+    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
+        Box::pin(async move {
+            match layer {
+                gr_control_http_types::CONFIG_LAYER => {
+                    Err(file_layer_takes_only_keys("adding a rewrite to it"))
+                }
+                gr_control_http_types::RUNTIME_LAYER => Ok(self
+                    .add_to_runtime(|runtime| {
+                        let rewrite = gr_config::file::Rewrite {
+                            path: rewrite.path,
+                            url: rewrite.url,
+                        };
+                        runtime.rewrites.insert(0, rewrite);
+                    })
                     .await?),
                 other => Err(gr_control_http::ChangeLayerError::NoSuchLayer(
                     other.to_owned(),

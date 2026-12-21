@@ -443,6 +443,10 @@ fn a_layer_adds_keys_and_puts_its_rules_first() {
         ]
         .into(),
         repositories: vec![rule.clone()],
+        rewrites: vec![crate::file::Rewrite {
+            path: "/tmp/*".to_owned(),
+            url: "git@github.com:myorg/*".to_owned(),
+        }],
     };
     let merged = base.clone().with_layer(&layer);
     let mut alice = own_keys.clone();
@@ -454,7 +458,9 @@ fn a_layer_adds_keys_and_puts_its_rules_first() {
     assert_eq!(merged.repositories[1..], base.repositories);
     // What a layer doesn't hold is the configuration's own.
     assert_eq!(merged.listen, base.listen);
-    assert_eq!(merged.rewrites, base.rewrites);
+    assert_eq!(merged.rewrites.len(), base.rewrites.len() + 1);
+    assert_eq!(merged.rewrites[0].path, "/tmp/*");
+    assert_eq!(merged.rewrites[1..], base.rewrites);
 
     // An empty layer changes nothing.
     assert_eq!(

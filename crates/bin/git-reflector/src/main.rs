@@ -236,6 +236,16 @@ enum ControlCommand {
         confirm: bool,
     },
 
+    /// Adds a rewrite to the runtime layer, ahead of its other rewrites and of the
+    /// configuration file's.
+    AddRewrite {
+        /// The request path: `/name`, `/prefix/*`, or `/*`.
+        path: String,
+
+        /// A repository URL, or for a wildcard path a URL whose path is `*` or ends in `/*`.
+        url: String,
+    },
+
     /// Empties the runtime layer of the settings.
     Clear,
 
@@ -727,6 +737,10 @@ fn control(
                         .add_repository_rule(gr_control_http_types::RUNTIME_LAYER, &rule)
                         .await?,
                 )?;
+            }
+            ControlCommand::AddRewrite { path, url } => {
+                let layer = gr_control_http_types::RUNTIME_LAYER;
+                applied(client.add_rewrite(layer, &path, &url).await?)?;
             }
             ControlCommand::Clear => applied(
                 client

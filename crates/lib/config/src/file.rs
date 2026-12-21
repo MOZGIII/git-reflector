@@ -108,12 +108,16 @@ pub struct Layer {
 
     /// Access rules, in order, which come before the configuration's own.
     pub repositories: Vec<Repository>,
+
+    /// Rewrites from request paths to upstream URLs, in order, which come before the
+    /// configuration's own.
+    pub rewrites: Vec<Rewrite>,
 }
 
 impl Config {
     /// This configuration with `layer` over it. An identity gets the layer's keys after its
-    /// own, less the ones it has already, and the layer's access rules come first, so that
-    /// where both have a rule for a request, the layer's decides.
+    /// own, less the ones it has already, and the layer's access rules and rewrites come
+    /// first, so that where both have one for a request, the layer's decides.
     #[must_use]
     pub fn with_layer(mut self, layer: &Layer) -> Self {
         for (name, keys) in &layer.identities {
@@ -127,6 +131,9 @@ impl Config {
         let mut repositories = layer.repositories.clone();
         repositories.append(&mut self.repositories);
         self.repositories = repositories;
+        let mut rewrites = layer.rewrites.clone();
+        rewrites.append(&mut self.rewrites);
+        self.rewrites = rewrites;
         self
     }
 }

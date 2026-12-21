@@ -546,6 +546,109 @@
         }
       }
     },
+    "/layers/{layer}/rewrites": {
+      "post": {
+        "summary": "Adds a rewrite to a layer",
+        "description": "Adds a rewrite from a request path to an upstream URL to a layer, ahead of the rewrites the layer has. A layer's rewrites come before those of the layers below it.",
+        "operationId": "addRewrite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "layer",
+            "description": "The layer's name, as the state's settings have it.",
+            "required": true,
+            "schema": {
+              "description": "The layer's name, as the state's settings have it.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "description": "The body of a request that adds a rewrite: what a [`gr_control_state::Rewrite`] holds and\nnothing else.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddRewrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "The body isn't what the path takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Expected request with `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "With the change the settings wouldn't be valid. They stay as they were.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The change is made, and in the state at this revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Applied"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such layer, or the layer doesn't have what was to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The layer doesn't take this kind of change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The change couldn't be made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/layers/{layer}": {
       "delete": {
         "summary": "Empties a layer",
@@ -772,6 +875,25 @@
           "url",
           "allow",
           "upstream_credential"
+        ]
+      },
+      "AddRewrite": {
+        "description": "The body of a request that adds a rewrite: what a [`gr_control_state::Rewrite`] holds and\nnothing else.",
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "The request path: `/name`, `/prefix/*`, or `/*`.",
+            "type": "string"
+          },
+          "url": {
+            "description": "A repository URL, or for a wildcard path a URL whose path is `*` or ends in `/*`.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "url"
         ]
       },
       "AnswerPrompt": {
@@ -1150,6 +1272,29 @@
           "url",
           "allow",
           "upstream_credential"
+        ]
+      },
+      "LayeredRewrite": {
+        "description": "A rewrite, with the layer it is from.",
+        "type": "object",
+        "properties": {
+          "layer": {
+            "description": "The name of the layer the rewrite is from.",
+            "type": "string"
+          },
+          "path": {
+            "description": "The request path: `/name`, `/prefix/*`, or `/*`.",
+            "type": "string"
+          },
+          "url": {
+            "description": "A repository URL, or for a wildcard path a URL whose path is `*` or ends in `/*`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer",
+          "path",
+          "url"
         ]
       },
       "Message": {
@@ -1637,6 +1782,14 @@
             "items": {
               "$ref": "#/components/schemas/LayeredRepositoryRule"
             }
+          },
+          "rewrites": {
+            "description": "The rewrites from request paths to upstream URLs, in the order they are tried: the\nfirst whose path matches decides.",
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LayeredRewrite"
+            }
           }
         },
         "required": [
@@ -1702,7 +1855,8 @@
             "default": {
               "identities": {},
               "layers": [],
-              "repositories": []
+              "repositories": [],
+              "rewrites": []
             }
           },
           "transfers": {

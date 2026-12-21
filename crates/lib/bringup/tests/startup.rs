@@ -422,6 +422,26 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         let output = alice.run(fetch, b"").await;
         assert_eq!(output.exit_status, Some(0), "{output:?}");
 
+        // A rewrite in the runtime layer gives the upstream's repositories another path.
+        let aliased = "git-upload-pack '/alias/repo'";
+        let unknown_path = alice.run(aliased, b"").await;
+        assert_eq!(unknown_path.exit_status, Some(1), "{unknown_path:?}");
+        let rewrite = serde_json::json!({"path": "/alias/*", "url": upstream_url});
+        let (status, body) =
+            unix_http(&socket, "POST", "/layers/runtime/rewrites", Some(rewrite)).await;
+        assert_eq!(status, "200 OK", "{body}");
+        let output = alice.run(aliased, b"").await;
+        assert_eq!(output.exit_status, Some(0), "{output:?}");
+        let with_alias = settings(&socket).await;
+        assert_eq!(with_alias["rewrites"][0]["layer"], "runtime");
+        assert_eq!(with_alias["rewrites"][0]["path"], "/alias/*");
+        assert_eq!(with_alias["rewrites"][1]["layer"], "config");
+        // Emptying the layer takes the path away again.
+        let (status, body) = unix_http(&socket, "DELETE", "/layers/runtime", None).await;
+        assert_eq!(status, "200 OK", "{body}");
+        let gone = alice.run(aliased, b"").await;
+        assert_eq!(gone.exit_status, Some(1), "{gone:?}");
+
         // The file wins over the runtime layer. A runtime rule names carol; then the file
         // drops carol, which the two together would not be valid with.
         let rule = serde_json::json!({
