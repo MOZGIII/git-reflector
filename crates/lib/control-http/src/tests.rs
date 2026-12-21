@@ -214,6 +214,22 @@ impl super::Settings for FakeSettings {
         }))
     }
 
+    fn remove_rewrite<'a>(
+        &'a self,
+        layer: &'a str,
+        id: &'a str,
+    ) -> super::SettingsFuture<'a, super::RemoveRewriteError> {
+        Box::pin(std::future::ready(if id == "gone" {
+            Err(super::RemoveRewriteError::NotInLayer {
+                layer: layer.to_owned(),
+                id: id.to_owned(),
+            })
+        } else {
+            self.change(layer, format!("remove rewrite {id}"))
+                .map_err(Into::into)
+        }))
+    }
+
     fn add_rewrite<'a>(
         &'a self,
         layer: &'a str,
@@ -410,6 +426,7 @@ async fn the_description_names_every_path_and_the_messages() {
             "/layers/{layer}/repositories",
             "/layers/{layer}/repositories/{id}",
             "/layers/{layer}/rewrites",
+            "/layers/{layer}/rewrites/{id}",
             "/layers/{layer}/upstream-credentials/{name}",
             "/metrics",
             "/prompts/{id}",

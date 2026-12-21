@@ -827,6 +827,109 @@
         }
       }
     },
+    "/layers/{layer}/rewrites/{id}": {
+      "delete": {
+        "summary": "Takes a rewrite out of a layer",
+        "description": "Takes one rewrite out of a layer, by the `id` the state shows for it. The `id` is made of what the rewrite says, so it names the same rewrite whatever others came or went since the client read it. In a layer that is a file, this writes the file, unless the file wouldn't be valid without the rewrite.",
+        "operationId": "removeRewrite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "description": "The rewrite's `id`, as the state has it.",
+            "required": true,
+            "schema": {
+              "description": "The rewrite's `id`, as the state has it.",
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "path",
+            "name": "layer",
+            "description": "The layer's name, as the state's settings have it.",
+            "required": true,
+            "schema": {
+              "description": "The layer's name, as the state's settings have it.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The change is made, and in the state at this revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Applied"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body isn't what the path takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The layer is a file the control API may not change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such layer, or the layer doesn't have what was to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The layer doesn't take this kind of change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "With the change the settings wouldn't be valid. They stay as they were.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The change couldn't be made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/layers/{layer}/hosts/{host}": {
       "put": {
         "summary": "Sets what a layer knows about an upstream host",
@@ -1813,6 +1916,24 @@
           "id"
         ]
       },
+      "LayerRewritePath": {
+        "description": "What the path of one of a layer's rewrites names.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The rewrite's `id`, as the state has it.",
+            "type": "string"
+          },
+          "layer": {
+            "description": "The layer's name, as the state's settings have it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer",
+          "id"
+        ]
+      },
       "LayeredCredentials": {
         "description": "A list of upstream credentials, with the layer it is from.",
         "type": "object",
@@ -1929,6 +2050,10 @@
         "description": "A rewrite, with the layer it is from.",
         "type": "object",
         "properties": {
+          "id": {
+            "description": "Names the rewrite within its layer, for a request that takes it out. It is made of\nwhat the rewrite says, as an access rule's is, and a client keeps it as it is and\ndoesn't read into it.",
+            "type": "string"
+          },
           "layer": {
             "description": "The name of the layer the rewrite is from.",
             "type": "string"
@@ -1943,6 +2068,7 @@
           }
         },
         "required": [
+          "id",
           "layer",
           "path",
           "url"

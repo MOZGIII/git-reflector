@@ -270,6 +270,16 @@ enum ControlCommand {
         url: String,
     },
 
+    /// Takes a rewrite out of a layer of the settings, by the `id` that `control state` shows
+    /// for it.
+    RemoveRewrite {
+        /// The layer: `runtime`, or `config`, which writes the configuration file.
+        layer: String,
+
+        /// The rewrite's `id`.
+        id: String,
+    },
+
     /// Sets what a layer knows about an upstream host, in place of what it knew: the runtime
     /// layer, whose entry also takes the place of the configuration file's, or with
     /// `--layer config` the configuration file.
@@ -842,6 +852,9 @@ fn control(
             }
             ControlCommand::AddRewrite { layer, path, url } => {
                 applied(client.add_rewrite(&layer, &path, &url).await?)?;
+            }
+            ControlCommand::RemoveRewrite { layer, id } => {
+                applied(client.remove_rewrite(&layer, &id).await?)?;
             }
             ControlCommand::SetHost {
                 layer,

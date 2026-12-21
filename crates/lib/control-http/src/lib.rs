@@ -77,6 +77,13 @@ pub trait Settings: std::fmt::Debug + Send + Sync {
         rewrite: gr_control_state::Rewrite,
     ) -> SettingsFuture<'a, ChangeLayerError>;
 
+    /// Takes the rewrite the state shows under `id` out of `layer`.
+    fn remove_rewrite<'a>(
+        &'a self,
+        layer: &'a str,
+        id: &'a str,
+    ) -> SettingsFuture<'a, RemoveRewriteError>;
+
     /// Makes `host` what `layer` knows about the upstream host `name`, in place of what it
     /// knew.
     fn set_host<'a>(
@@ -183,6 +190,24 @@ pub enum RemoveRepositoryError {
     Change(#[from] ChangeLayerError),
 }
 
+/// Why a rewrite wasn't taken out of a layer.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RemoveRewriteError {
+    /// The layer has no such rewrite.
+    #[error("the {layer} layer has no rewrite {id}")]
+    NotInLayer {
+        /// The layer.
+        layer: String,
+
+        /// The rewrite asked for.
+        id: String,
+    },
+
+    /// The layer wasn't changed for a reason any change can have.
+    #[error(transparent)]
+    Change(#[from] ChangeLayerError),
+}
+
 /// Why a request wasn't done, as an answer says it.
 trait Refusal: std::fmt::Display {
     /// The answer's status, and its error code.
@@ -237,6 +262,18 @@ impl Refusal for RemoveIdentityError {
 }
 
 impl Refusal for RemoveRepositoryError {
+    fn status_and_code(&self) -> (axum::http::StatusCode, gr_control_http_types::ErrorCode) {
+        match self {
+            Self::NotInLayer { .. } => (
+                axum::http::StatusCode::NOT_FOUND,
+                gr_control_http_types::ErrorCode::NotInLayer,
+            ),
+            Self::Change(error) => error.status_and_code(),
+        }
+    }
+}
+
+impl Refusal for RemoveRewriteError {
     fn status_and_code(&self) -> (axum::http::StatusCode, gr_control_http_types::ErrorCode) {
         match self {
             Self::NotInLayer { .. } => (
@@ -351,6 +388,24 @@ async fn remove_repository(
     axum::extract::Path(path): axum::extract::Path<LayerRepositoryPath>,
 ) -> axum::response::Response {
     settings_answer(api.settings.remove_repository(&path.layer, &path.id)).await
+}
+
+/// What the path of one of a layer's rewrites names.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+struct LayerRewritePath {
+    /// The layer's name, as the state's settings have it.
+    layer: String,
+
+    /// The rewrite's `id`, as the state has it.
+    id: String,
+}
+
+/// `DELETE` [`gr_control_http_types::LAYER_REWRITE_PATH`]: takes a rewrite out of a layer.
+async fn remove_rewrite(
+    axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Path(path): axum::extract::Path<LayerRewritePath>,
+) -> axum::response::Response {
+    settings_answer(api.settings.remove_rewrite(&path.layer, &path.id)).await
 }
 
 /// `POST` [`gr_control_http_types::LAYER_REWRITES_PATH`]: adds a rewrite to a layer.
@@ -868,6 +923,23 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                              writes the configuration file.",
                         )
                         .input::<axum::Json<gr_control_http_types::AddRewrite>>(),
+                )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::LAYER_REWRITE_PATH,
+            aide::axum::routing::delete_with(remove_rewrite, |operation| {
+                settings_responses(
+                    operation
+                        .id("removeRewrite")
+                        .summary("Takes a rewrite out of a layer")
+                        .description(
+                            "Takes one rewrite out of a layer, by the `id` the state shows for \
+                             it. The `id` is made of what the rewrite says, so it names the \
+                             same rewrite whatever others came or went since the client read \
+                             it. In a layer that is a file, this writes the file, unless the \
+                             file wouldn't be valid without the rewrite.",
+                        ),
                 )
             }),
         )

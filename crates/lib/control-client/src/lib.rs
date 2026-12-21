@@ -328,6 +328,19 @@ impl Client {
             .await
     }
 
+    /// Takes the rewrite the state shows under `id` out of the layer `layer` of the settings.
+    pub async fn remove_rewrite(
+        &self,
+        layer: &str,
+        id: &str,
+    ) -> Result<gr_control_state::Revision, Error> {
+        let path = gr_control_http_types::LAYER_REWRITE_PATH
+            .replace("{layer}", &segment(layer))
+            .replace("{id}", &segment(id));
+        self.change_settings(hyper::Method::DELETE, &path, None)
+            .await
+    }
+
     /// Adds a rewrite from the request path `path` to the upstream URL `url` to the layer
     /// `layer` of the settings, ahead of the layer's other rewrites.
     pub async fn add_rewrite(

@@ -314,6 +314,11 @@ pub struct Credential {
     Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 pub struct LayeredRewrite {
+    /// Names the rewrite within its layer, for a request that takes it out. It is made of
+    /// what the rewrite says, as an access rule's is, and a client keeps it as it is and
+    /// doesn't read into it.
+    pub id: String,
+
     /// The name of the layer the rewrite is from.
     pub layer: String,
 

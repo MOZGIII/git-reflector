@@ -90,6 +90,7 @@ pub fn view(
         rewrites
             .iter()
             .map(|rewrite| gr_control_state::LayeredRewrite {
+                id: rewrite_id(rewrite),
                 layer: layer.to_owned(),
                 rewrite: gr_control_state::Rewrite {
                     path: rewrite.path.clone(),
@@ -178,6 +179,9 @@ pub enum FileEdit {
 
     /// Adds a rewrite, ahead of the file's others.
     AddRewrite(gr_config::file::Rewrite),
+
+    /// Takes the first rewrite that has this [`rewrite_id`] out.
+    RemoveRewrite(String),
 
     /// Sets what the file says of an upstream host, in place of what it said.
     SetHost {
@@ -441,6 +445,49 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
         })
     }
 
+    fn remove_rewrite<'a>(
+        &'a self,
+        layer: &'a str,
+        id: &'a str,
+    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::RemoveRewriteError> {
+        Box::pin(async move {
+            let applied = match layer {
+                gr_control_http_types::CONFIG_LAYER => self
+                    .layers
+                    .edit_file(FileEdit::RemoveRewrite(id.to_owned()))
+                    .await
+                    .map_err(gr_control_http::ChangeLayerError::from)?,
+                gr_control_http_types::RUNTIME_LAYER => {
+                    // Looked for in the layer as it is when the change is made, as a rule is.
+                    let change: RuntimeChange<'_> = Box::new(move |runtime| {
+                        let found = runtime
+                            .rewrites
+                            .iter()
+                            .position(|rewrite| rewrite_id(rewrite) == id);
+                        let index = found.ok_or(NotInLayer)?;
+                        runtime.rewrites.remove(index);
+                        Ok(())
+                    });
+                    self.layers
+                        .change_runtime(change)
+                        .await
+                        .map_err(gr_control_http::ChangeLayerError::from)?
+                }
+                other => {
+                    return Err(
+                        gr_control_http::ChangeLayerError::NoSuchLayer(other.to_owned()).into(),
+                    );
+                }
+            };
+            applied.map_err(
+                |NotInLayer| gr_control_http::RemoveRewriteError::NotInLayer {
+                    layer: layer.to_owned(),
+                    id: id.to_owned(),
+                },
+            )
+        })
+    }
+
     fn set_host<'a>(
         &'a self,
         layer: &'a str,
@@ -552,10 +599,20 @@ pub fn rule_id(rule: &gr_config::file::Repository) -> String {
             parts.extend(push_refs.iter().cloned());
         }
     }
-    // FNV-1a over the parts, each with its length before it, so that no two rules that
-    // differ run together into the same bytes.
+    id_of(&parts)
+}
+
+/// What names `rewrite` within its layer: a number made of what the rewrite says, as
+/// [`rule_id`] is of a rule.
+pub fn rewrite_id(rewrite: &gr_config::file::Rewrite) -> String {
+    id_of(&[rewrite.path.clone(), rewrite.url.clone()])
+}
+
+/// A number made of `parts`, written in hexadecimal: FNV-1a over them, each with its length
+/// before it, so that no two lists that differ run together into the same bytes.
+fn id_of(parts: &[String]) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for part in &parts {
+    for part in parts {
         let length = u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes();
         for byte in length.iter().chain(part.as_bytes()) {
             hash ^= u64::from(*byte);
@@ -662,6 +719,26 @@ mod tests {
             allow_delete: None,
             confirm: None,
         }
+    }
+
+    #[test]
+    fn a_rewrite_id_is_made_of_what_the_rewrite_says() {
+        let rewrite = |path: &str, url: &str| gr_config::file::Rewrite {
+            path: path.to_owned(),
+            url: url.to_owned(),
+        };
+        let id = super::rewrite_id(&rewrite("/gh/*", "git@github.com:*"));
+        assert_eq!(id.len(), 16);
+        assert_eq!(id, super::rewrite_id(&rewrite("/gh/*", "git@github.com:*")));
+        assert_ne!(
+            id,
+            super::rewrite_id(&rewrite("/gh/*", "git@github.com:org/*"))
+        );
+        // Where one part ends and the next begins is part of it.
+        assert_ne!(
+            super::rewrite_id(&rewrite("/ab", "c")),
+            super::rewrite_id(&rewrite("/a", "bc"))
+        );
     }
 
     #[test]

@@ -162,6 +162,13 @@ fn edit_file(
                 gr_config_loader::edit::add_rewrite(format, text, &rewrite).map(Some)
             }),
         ),
+        gr_control_settings::FileEdit::RemoveRewrite(id) => edited(
+            gr_config_loader::edit::edit_file(config_path, |format, text| {
+                gr_config_loader::edit::remove_first_rewrite(format, text, |rewrite| {
+                    gr_control_settings::rewrite_id(rewrite) == id
+                })
+            }),
+        ),
         gr_control_settings::FileEdit::SetHost { name, host } => edited(
             gr_config_loader::edit::edit_file(config_path, |format, text| {
                 gr_config_loader::edit::set_host(format, text, &name, &host).map(Some)

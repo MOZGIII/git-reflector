@@ -292,8 +292,8 @@ pub fn remove_repository(
     index: usize,
 ) -> Result<Option<String>, Error> {
     match format {
-        crate::Format::Toml => Ok(remove_repository_toml(text, index)?),
-        crate::Format::Jsonc => Ok(remove_repository_jsonc(text, index)?),
+        crate::Format::Toml => Ok(remove_list_entry_toml(text, "repositories", index)?),
+        crate::Format::Jsonc => Ok(remove_list_entry_jsonc(text, "repositories", index)?),
         crate::Format::Yaml => Err(Error::Yaml),
     }
 }
@@ -315,38 +315,48 @@ pub fn remove_first_repository(
     }
 }
 
-/// [`remove_repository`] for TOML.
-fn remove_repository_toml(text: &str, index: usize) -> Result<Option<String>, ApplyError> {
+/// Takes the table at `index`, counted from 0, out of the list of tables `list` in the TOML
+/// `text`. `None` if there is none there.
+fn remove_list_entry_toml(
+    text: &str,
+    list: &str,
+    index: usize,
+) -> Result<Option<String>, ApplyError> {
     let mut document: toml_edit::DocumentMut = text
         .parse()
         .map_err(|error| ApplyError::Toml(Box::new(error)))?;
-    let Some(rules) = document.get_mut("repositories") else {
+    let Some(entries) = document.get_mut(list) else {
         return Ok(None);
     };
-    let rules = rules
+    let entries = entries
         .as_array_of_tables_mut()
-        .ok_or_else(|| ApplyError::Shape("repositories".to_owned()))?;
-    if index >= rules.len() {
+        .ok_or_else(|| ApplyError::Shape(list.to_owned()))?;
+    if index >= entries.len() {
         return Ok(None);
     }
-    rules.remove(index);
+    entries.remove(index);
     Ok(Some(document.to_string()))
 }
 
-/// [`remove_repository`] for JSONC.
-fn remove_repository_jsonc(text: &str, index: usize) -> Result<Option<String>, ApplyError> {
+/// Takes the element at `index`, counted from 0, out of the list `list` in the JSONC `text`.
+/// `None` if there is none there.
+fn remove_list_entry_jsonc(
+    text: &str,
+    list: &str,
+    index: usize,
+) -> Result<Option<String>, ApplyError> {
     let root = jsonc_parser::cst::CstRootNode::parse(text, &crate::jsonc_options())
         .map_err(|error| ApplyError::Jsonc(Box::new(error)))?;
     let Some(config) = root.object_value() else {
         return Ok(None);
     };
-    let Some(rules) = config.array_value("repositories") else {
+    let Some(entries) = config.array_value(list) else {
         return Ok(None);
     };
-    let Some(rule) = rules.elements().into_iter().nth(index) else {
+    let Some(entry) = entries.elements().into_iter().nth(index) else {
         return Ok(None);
     };
-    rule.remove();
+    entry.remove();
     Ok(Some(root.to_string()))
 }
 
@@ -409,6 +419,28 @@ fn add_rewrite_jsonc(text: &str, rewrite: &gr_config::file::Rewrite) -> Result<S
     ];
     rewrites.insert(0, jsonc_parser::cst::CstInputValue::Object(fields));
     Ok(root.to_string())
+}
+
+/// Takes the first rewrite that `is_it` holds for out of `rewrites` in `text`, which is a
+/// configuration that loads. Comments and layout elsewhere stay as they are. `None` if there
+/// is none.
+pub fn remove_first_rewrite(
+    format: crate::Format,
+    text: &str,
+    is_it: impl Fn(&gr_config::file::Rewrite) -> bool,
+) -> Result<Option<String>, Error> {
+    // A text that loads parses; one that doesn't has no rewrite to find.
+    let Ok(file) = format.parse(text) else {
+        return Ok(None);
+    };
+    let Some(index) = file.rewrites.iter().position(is_it) else {
+        return Ok(None);
+    };
+    match format {
+        crate::Format::Toml => Ok(remove_list_entry_toml(text, "rewrites", index)?),
+        crate::Format::Jsonc => Ok(remove_list_entry_jsonc(text, "rewrites", index)?),
+        crate::Format::Yaml => Err(Error::Yaml),
+    }
 }
 
 /// What `host` says, as the keys and values a configuration file has for it: strings, and for
@@ -1046,6 +1078,24 @@ mod tests {
             super::add_rewrite(crate::Format::Yaml, "{}", &rewrite),
             Err(super::Error::Yaml)
         ));
+
+        // A rewrite comes out by what it says, with its comment, and the rest stays.
+        let added = super::add_rewrite(crate::Format::Toml, toml, &rewrite).unwrap();
+        let is_old = |rewrite: &gr_config::file::Rewrite| rewrite.path == "/gh/*";
+        let removed = super::remove_first_rewrite(crate::Format::Toml, &added, is_old);
+        let removed = removed.unwrap().unwrap();
+        assert_eq!(paths(crate::Format::Toml, &removed), ["/new/*"]);
+        assert!(removed.contains("# here") && !removed.contains("# the first rewrite"));
+        assert!(removed.contains("[limits]"), "{removed}");
+        let again = super::remove_first_rewrite(crate::Format::Toml, &removed, is_old);
+        assert_eq!(again.unwrap(), None);
+        let added = super::add_rewrite(crate::Format::Jsonc, jsonc, &rewrite).unwrap();
+        let removed = super::remove_first_rewrite(crate::Format::Jsonc, &added, is_old);
+        let removed = removed.unwrap().unwrap();
+        assert_eq!(paths(crate::Format::Jsonc, &removed), ["/new/*"]);
+        assert!(removed.contains("// the rewrites"), "{removed}");
+        let none = super::remove_first_rewrite(crate::Format::Jsonc, "{}", is_old);
+        assert_eq!(none.unwrap(), None);
     }
 
     #[test]

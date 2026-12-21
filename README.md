@@ -258,8 +258,8 @@ something else manages the file: requests to the `config` layer are then refused
 shows that layer as not editable, and the runtime layer is the only one the API changes.
 
 The state shows what the layers come to, with the layer each key and rule is from. Each rule
-has an `id` made of what the rule says, which names it for as long as it says the same,
-whatever other rules come and go. A change is
+and each rewrite has an `id` made of what it says, which names it for as long as it says the
+same, whatever others come and go. A change is
 checked with everything else, and one the settings wouldn't be valid with isn't made. A change
 to the `config` layer edits the file where the change belongs and leaves the rest of it, its
 comments and layout included, as it was; a file in TOML or JSON takes such edits, and one in
@@ -279,6 +279,7 @@ YAML doesn't.
 | `POST /layers/{layer}/repositories` | Adds an access rule to a layer, ahead of its others; in `config` this writes the configuration file |
 | `DELETE /layers/{layer}/repositories/{id}` | Takes one access rule out of a layer, by the `id` the state shows for it; in `config` this writes the configuration file |
 | `POST /layers/{layer}/rewrites` | Adds a rewrite from a request path to an upstream URL to a layer, ahead of its others; in `config` this writes the configuration file |
+| `DELETE /layers/{layer}/rewrites/{id}` | Takes one rewrite out of a layer, by the `id` the state shows for it; in `config` this writes the configuration file |
 | `PUT /layers/{layer}/hosts/{host}` | Sets what a layer knows about an upstream host, in place of its entry for it and of those of the layers below; in `config` this writes the configuration file |
 | `PUT /layers/{layer}/upstream-credentials/{name}` | Sets a layer's list of upstream credentials of a name, in place of its own and of those of the layers below; in `config` this writes the configuration file. A credential names an agent key or a key file on the reflector's host, and no key is sent |
 | `DELETE /layers/runtime` | Empties the runtime layer |
@@ -298,7 +299,7 @@ one run of the reflector, and revisions and transfer names mean nothing across r
 built from this code. The `git-reflector control` subcommands use the API and print JSON:
 `state`, `follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`,
 `add-key <layer> <identity> <key>`, `remove-identity <layer> <identity>`, `add-rule [--layer]`, `remove-rule <layer> <id>`,
-`add-rewrite [--layer] <path> <url>`, `set-host [--layer] <name>`,
+`add-rewrite [--layer] <path> <url>`, `remove-rewrite <layer> <id>`, `set-host [--layer] <name>`,
 `set-credentials [--layer] <name> <json>`, `clear`, `reset`
 and `metrics [--json]`; and `curl --unix-socket control.sock
 http://localhost/state` reads it with no client at all.

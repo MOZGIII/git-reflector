@@ -51,6 +51,10 @@ pub const LAYER_REPOSITORY_PATH: &str = "/layers/{layer}/repositories/{id}";
 /// The path of a layer's rewrites.
 pub const LAYER_REWRITES_PATH: &str = "/layers/{layer}/rewrites";
 
+/// The path of one of a layer's rewrites: the rewrites' path, then the rewrite's `id`, as the
+/// state has it.
+pub const LAYER_REWRITE_PATH: &str = "/layers/{layer}/rewrites/{id}";
+
 /// The path of an upstream host in a layer.
 pub const LAYER_HOST_PATH: &str = "/layers/{layer}/hosts/{host}";
 

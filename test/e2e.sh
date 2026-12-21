@@ -422,6 +422,10 @@ STATE=$(control state 2>&1 || true)
 if grep -q '"layer":"config","path":"/kept/\*"' <<<"$STATE" && grep -q '"kept.example":{"layer":"config"' <<<"$STATE" && grep -q '"kept":{"layer":"config"' <<<"$STATE"; then
   ok "all three are the file's in the settings, after the reset too"
 else bad "the settings after the edits"; echo "       $STATE"; fi
+KEPT_ID=$(sed -n 's/.*{"id":"\([0-9a-f]*\)","layer":"config","path":"\/kept\/\*".*/\1/p' <<<"$STATE")
+expect_ok "the rewrite is taken out of the configuration file by its id" control remove-rewrite config "$KEPT_ID"
+if grep -q '/kept/' "$W/reflector/limits.toml"; then bad "the rewrite is still in the file"; else ok "the file no longer has it"; fi
+expect_deny "a rewrite that is gone is none to take out" "has no rewrite" control remove-rewrite config "$KEPT_ID"
 expect_deny "after the reset the guest is a stranger again" "Permission denied" lsr stranger /up/myorg/docs
 UNKNOWN=$(control state 2>/dev/null | sed -n 's/.*"unknown_keys":{"\([0-9]*\)":.*/\1/p')
 expect_ok "an unknown key is dismissed" control forget-key "$UNKNOWN"

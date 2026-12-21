@@ -634,6 +634,42 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         ] {
             assert!(text.contains(part), "{part}\n{text}");
         }
+        // A rewrite comes out of either layer by the id the state shows for it.
+        let kept_id = written["rewrites"][0]["id"].as_str().unwrap().to_owned();
+        assert_eq!(kept_id.len(), 16);
+        let rewrite = serde_json::json!({"path": "/brief/*", "url": upstream_url});
+        let (status, body) =
+            unix_http(&socket, "POST", "/layers/runtime/rewrites", Some(rewrite)).await;
+        assert_eq!(status, "200 OK", "{body}");
+        let both = settings(&socket).await;
+        assert_eq!(both["rewrites"][0]["path"], "/brief/*");
+        let brief_id = both["rewrites"][0]["id"].as_str().unwrap().to_owned();
+        assert_ne!(brief_id, kept_id);
+        // An id names a rewrite of its own layer only.
+        let wrong_layer = format!("/layers/config/rewrites/{brief_id}");
+        let (status, body) = unix_http(&socket, "DELETE", &wrong_layer, None).await;
+        assert_eq!(status, "404 Not Found", "{body}");
+        assert!(body.contains("\"code\":\"not_in_layer\""), "{body}");
+        let brief_path = format!("/layers/runtime/rewrites/{brief_id}");
+        let (status, body) = unix_http(&socket, "DELETE", &brief_path, None).await;
+        assert_eq!(status, "200 OK", "{body}");
+        let (status, body) = unix_http(&socket, "DELETE", &brief_path, None).await;
+        assert_eq!(status, "404 Not Found", "{body}");
+        let kept = "git-upload-pack '/kept/repo'";
+        let output = alice.run(kept, b"").await;
+        assert_eq!(output.exit_status, Some(0), "{output:?}");
+        let kept_path = format!("/layers/config/rewrites/{kept_id}");
+        let (status, body) = unix_http(&socket, "DELETE", &kept_path, None).await;
+        assert_eq!(status, "200 OK", "{body}");
+        let output = alice.run(kept, b"").await;
+        assert_eq!(output.exit_status, Some(1), "{output:?}");
+        let text = std::fs::read_to_string(&config_path).unwrap();
+        assert!(!text.contains("/kept/*"), "{text}");
+        let without = settings(&socket).await;
+        let rewrites = without["rewrites"].as_array().unwrap();
+        assert!(rewrites.iter().all(|rewrite| rewrite["path"] != "/kept/*"));
+        let kept_path = "/layers/config/upstream-credentials/kept";
+
         // One the file wouldn't be valid with isn't written.
         let neither = serde_json::json!([{"passphrase_env": "P"}]);
         let (status, body) = unix_http(&socket, "PUT", kept_path, Some(neither)).await;
