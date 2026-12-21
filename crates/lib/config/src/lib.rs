@@ -24,6 +24,10 @@ pub struct Config {
     /// The local socket to serve the control API on, if anywhere.
     pub control_socket: Option<ControlSocket>,
 
+    /// Whether the control API may write the configuration file. Where something else
+    /// manages the file, it may not, and changes through the API go to the runtime layer only.
+    pub control_config_edits: bool,
+
     /// A `known_hosts` file with more upstream host keys.
     pub known_hosts: Option<std::path::PathBuf>,
 
@@ -490,6 +494,7 @@ impl Config {
             host_keys,
             audit_log: raw.audit_log.map(|p| bases.resolve(&p)),
             metrics_listen: raw.metrics_listen,
+            control_config_edits: raw.control_config_edits.unwrap_or(true),
             control_socket: match raw.control_socket {
                 None | Some(file::ControlSocket::Default(false)) => None,
                 Some(file::ControlSocket::Default(true)) => Some(ControlSocket::Default),

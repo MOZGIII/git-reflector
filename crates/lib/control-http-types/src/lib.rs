@@ -114,6 +114,9 @@ pub enum ErrorCode {
     /// The layer doesn't take that kind of change.
     NotSupportedInLayer,
 
+    /// The layer is a file that something else manages, and the API may not change it.
+    LayerNotEditable,
+
     /// The layer doesn't have what was to be removed.
     NotInLayer,
 

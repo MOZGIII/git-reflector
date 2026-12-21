@@ -150,6 +150,7 @@ impl FakeSettings {
             name: what,
             source: gr_control_state::LayerSource::Runtime,
             items: 0,
+            editable: true,
         });
         Ok(self
             .store

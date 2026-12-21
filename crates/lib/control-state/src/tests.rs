@@ -164,11 +164,13 @@ fn settings_change_as_a_whole() {
                     path: "/etc/git-reflector/config.toml".to_owned(),
                 },
                 items: 1,
+                editable: true,
             },
             super::Layer {
                 name: "runtime".to_owned(),
                 source: super::LayerSource::Runtime,
                 items: 1,
+                editable: true,
             },
         ],
         identities: [(
@@ -212,7 +214,7 @@ fn settings_change_as_a_whole() {
     }))
     .unwrap();
     assert!(
-        json.starts_with("{\"revision\":2,\"type\":\"settings_changed\",\"settings\":{\"layers\":[{\"name\":\"config\",\"source\":\"file\",\"path\":\"/etc/git-reflector/config.toml\",\"items\":1},{\"name\":\"runtime\",\"source\":\"runtime\",\"items\":1}]"),
+        json.starts_with("{\"revision\":2,\"type\":\"settings_changed\",\"settings\":{\"layers\":[{\"name\":\"config\",\"source\":\"file\",\"path\":\"/etc/git-reflector/config.toml\",\"items\":1,\"editable\":true},{\"name\":\"runtime\",\"source\":\"runtime\",\"items\":1,\"editable\":true}]"),
         "{json}"
     );
     assert!(

@@ -33,6 +33,9 @@ audit_log = "audit.jsonl"
 # `true` puts the socket where a client looks without being told: git-reflector/control.sock
 # in the user's runtime directory, or beside this file where there is no such directory.
 # control_socket = true
+# Where something else manages this file, the control API leaves it alone, and what it changes
+# lasts until the reflector stops.
+# control_config_edits = false
 # known_hosts = "~/.ssh/known_hosts"  # host keys for upstreams not pinned under [hosts]
 # agent = "/path/to/agent.sock"       # default: $SSH_AUTH_SOCK; on Windows the OpenSSH pipe, or "pageant"
 

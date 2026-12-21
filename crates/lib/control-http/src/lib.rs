@@ -117,6 +117,10 @@ pub enum ApplyError {
     /// Putting them in use failed, for a reason that isn't theirs.
     #[error("{0}")]
     Failed(String),
+
+    /// They were to be written to a configuration file the API may not write.
+    #[error("the configuration file is managed outside the control API, which may not change it")]
+    FileNotEditable,
 }
 
 /// Why a layer wasn't changed.
@@ -195,6 +199,10 @@ impl Refusal for ApplyError {
             Self::Failed(_) => (
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                 gr_control_http_types::ErrorCode::Failed,
+            ),
+            Self::FileNotEditable => (
+                axum::http::StatusCode::FORBIDDEN,
+                gr_control_http_types::ErrorCode::LayerNotEditable,
             ),
         }
     }
@@ -886,6 +894,9 @@ fn settings_responses(
         })
         .response_with::<400, axum::Json<gr_control_http_types::ErrorResponse>, _>(|response| {
             response.description("The body isn't what the path takes.")
+        })
+        .response_with::<403, axum::Json<gr_control_http_types::ErrorResponse>, _>(|response| {
+            response.description("The layer is a file the control API may not change.")
         })
         .response_with::<404, axum::Json<gr_control_http_types::ErrorResponse>, _>(|response| {
             response.description("No such layer, or the layer doesn't have what was to go.")

@@ -25,6 +25,10 @@ pub struct Config {
     #[serde(default, deserialize_with = "deserialize_present")]
     pub control_socket: Option<ControlSocket>,
 
+    /// Whether the control API may write this file; it may if absent.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub control_config_edits: Option<bool>,
+
     /// A `known_hosts` file with more upstream host keys.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub known_hosts: Option<String>,

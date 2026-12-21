@@ -243,7 +243,7 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         );
         assert_eq!(
             at_first["layers"][1],
-            serde_json::json!({"name": "runtime", "source": "runtime", "items": 0})
+            serde_json::json!({"name": "runtime", "source": "runtime", "items": 0, "editable": true})
         );
         assert_eq!(at_first["identities"]["alice"][0]["layer"], "config");
         assert_eq!(at_first["repositories"].as_array().unwrap().len(), 2);
@@ -618,6 +618,53 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         assert!(after["identities"].get("carol").is_none());
         let output = alice.run(fetch, b"").await;
         assert_eq!(output.exit_status, Some(0), "{output:?}");
+
+        // Where something else manages the file, the API leaves it alone. The file says so,
+        // and the change is in use once the file is read.
+        assert_eq!(after["layers"][0]["editable"], true);
+        let managed = format!("control_config_edits = false\n{}", config("audit-4.jsonl"));
+        std::fs::write(&config_path, &managed).unwrap();
+        let told = async {
+            while settings(&socket).await["layers"][0]["editable"] != false {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), told)
+            .await
+            .expect("the file never became the API's to leave alone");
+        let dave_key = gr_testkit::keys::generate();
+        let dave = serde_json::json!({"key": gr_testkit::keys::line(dave_key.public_key())});
+        for (method, path, body) in [
+            (
+                "POST",
+                "/layers/config/identities/dave/keys",
+                Some(dave.clone()),
+            ),
+            ("DELETE", "/layers/config/identities/alice", None),
+            (
+                "DELETE",
+                "/layers/config/repositories/0123456789abcdef",
+                None,
+            ),
+        ] {
+            let (status, answer) = unix_http(&socket, method, path, body).await;
+            assert_eq!(status, "403 Forbidden", "{method} {path}: {answer}");
+            assert!(
+                answer.contains("\"code\":\"layer_not_editable\""),
+                "{answer}"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), managed);
+        // The runtime layer is the API's as before.
+        let (status, answer) = unix_http(
+            &socket,
+            "POST",
+            "/layers/runtime/identities/dave/keys",
+            Some(dave),
+        )
+        .await;
+        assert_eq!(status, "200 OK", "{answer}");
+        assert_eq!(settings(&socket).await["layers"][1]["editable"], true);
     }
 
     alice.vanish().await;

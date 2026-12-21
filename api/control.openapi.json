@@ -317,6 +317,16 @@
               }
             }
           },
+          "403": {
+            "description": "The layer is a file the control API may not change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
             "content": {
@@ -392,6 +402,16 @@
           },
           "400": {
             "description": "The body isn't what the path takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The layer is a file the control API may not change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -513,6 +533,16 @@
               }
             }
           },
+          "403": {
+            "description": "The layer is a file the control API may not change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
             "content": {
@@ -588,6 +618,16 @@
           },
           "400": {
             "description": "The body isn't what the path takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The layer is a file the control API may not change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -709,6 +749,16 @@
               }
             }
           },
+          "403": {
+            "description": "The layer is a file the control API may not change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
             "content": {
@@ -819,6 +869,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Applied"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The layer is a file the control API may not change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -939,6 +999,16 @@
               }
             }
           },
+          "403": {
+            "description": "The layer is a file the control API may not change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
             "content": {
@@ -1011,6 +1081,16 @@
               }
             }
           },
+          "403": {
+            "description": "The layer is a file the control API may not change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such layer, or the layer doesn't have what was to go.",
             "content": {
@@ -1072,6 +1152,16 @@
           },
           "400": {
             "description": "The body isn't what the path takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The layer is a file the control API may not change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1437,6 +1527,11 @@
             "const": "not_supported_in_layer"
           },
           {
+            "description": "The layer is a file that something else manages, and the API may not change it.",
+            "type": "string",
+            "const": "layer_not_editable"
+          },
+          {
             "description": "The layer doesn't have what was to be removed.",
             "type": "string",
             "const": "not_in_layer"
@@ -1544,6 +1639,11 @@
         "description": "A layer of the settings.",
         "type": "object",
         "properties": {
+          "editable": {
+            "description": "Whether requests to the control API may change the layer. A file that something else\nmanages may not be changed through the API.",
+            "type": "boolean",
+            "default": true
+          },
           "items": {
             "description": "How many keys and access rules the layer holds.",
             "type": "integer",

@@ -3,11 +3,13 @@
 //! settings in use is somebody else's, behind [`Layers`].
 
 /// The settings that `file`, the configuration file at `config_path` as it is written, and
-/// `runtime` over it come to, with the layer each item is from.
+/// `runtime` over it come to, with the layer each item is from. `file_editable` is whether the
+/// control API may write the file.
 pub fn view(
     config_path: &std::path::Path,
     file: &gr_config::file::Config,
     runtime: &gr_config::file::Layer,
+    file_editable: bool,
 ) -> gr_control_state::Settings {
     let keys = |identities: &std::collections::BTreeMap<String, Vec<String>>| {
         identities.values().map(Vec::len).sum::<usize>()
@@ -23,6 +25,7 @@ pub fn view(
                 + file.rewrites.len()
                 + file.hosts.len()
                 + file.upstream_credentials.len(),
+            editable: file_editable,
         },
         gr_control_state::Layer {
             name: gr_control_http_types::RUNTIME_LAYER.to_owned(),
@@ -32,6 +35,7 @@ pub fn view(
                 + runtime.rewrites.len()
                 + runtime.hosts.len()
                 + runtime.upstream_credentials.len(),
+            editable: true,
         },
     ];
     let mut identities = std::collections::BTreeMap::<String, Vec<_>>::new();

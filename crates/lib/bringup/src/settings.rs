@@ -92,6 +92,10 @@ impl gr_control_settings::Layers for LateLayers {
         Box::pin(async move {
             let reload = self.reload()?;
             let _reloading = reload.reloading.lock().await;
+            // The file may be somebody else's to write: the configuration in use says.
+            if !reload.config.borrow().control_config_edits {
+                return Err(gr_control_http::ApplyError::FileNotEditable);
+            }
             let config_path = reload.config_path.clone();
             let edited = tokio::task::spawn_blocking(move || edit_file(&config_path, edit))
                 .await

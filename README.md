@@ -248,6 +248,10 @@ until it is emptied or the reflector stops. A layer adds to the ones below: an i
 keys from every layer, a layer's access rules and rewrites are tried before those of the layers
 below, and a layer's entry for a host or a list of upstream credentials takes the place of the
 entry of that name below.
+`control_config_edits = false` keeps the API from writing the configuration file, for where
+something else manages the file: requests to the `config` layer are then refused, the state
+shows that layer as not editable, and the runtime layer is the only one the API changes.
+
 The state shows what the layers come to, with the layer each key and rule is from. Each rule
 has an `id` made of what the rule says, which names it for as long as it says the same,
 whatever other rules come and go. A change is
