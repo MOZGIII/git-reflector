@@ -199,6 +199,11 @@ listens and nothing is counted. A change to it takes a restart.
 
 No metric carries a repository: the audit log has those.
 
+[`grafana/git-reflector.json`](grafana/git-reflector.json) is a Grafana dashboard for these
+metrics: requests by decision, service and identity, their durations, connections and logins,
+upstream connects and failures, relayed data and configuration reloads. It is imported as it is,
+and asks for the Prometheus data source; it filters by job, instance and identity.
+
 ## Running as a service
 
 `git-reflector service install` runs the reflector as a service of your own user, with the
