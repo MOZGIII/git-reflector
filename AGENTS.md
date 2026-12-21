@@ -57,3 +57,5 @@ Changes to the server, the upstream client, the configuration or the command lin
 end-to-end test, which runs stock `git` and `ssh` against an OpenSSH upstream in a throwaway
 container: `test/e2e-in-docker.sh` (Docker required). Changes to SSH algorithms or keys also need
 the post-quantum interop test against OpenSSH 10.6 or later: `test/pq-interop-in-docker.sh`.
+Changes to the service commands, or to how the reflector stops on a signal, also need the service
+test against a real systemd: `test/service-in-docker.sh`.

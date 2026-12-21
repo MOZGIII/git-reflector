@@ -245,8 +245,14 @@ path and quote injection, live config reload, post-quantum-only key exchange and
 both ways: ML-DSA host and login keys, upstream logins from a key file and from `ssh-agent`, and
 ML-KEM key exchange.
 
-Both run their tests in a throwaway Debian container. The scripts inside, `test/e2e.sh` and
-`test/pq-interop.sh`, run as root and add a user, so they refuse to run anywhere else.
+`test/service-in-docker.sh [binary]` runs `service install`, `status` and `uninstall` against a
+real systemd, as a user with a user manager of their own: the unit is valid and enabled, the
+reflector answers on its port, a second install restarts it, systemd restarts a killed one and
+stops it cleanly, and an uninstall leaves nothing behind. Its container boots systemd, for which
+it gets `CAP_SYS_ADMIN` and no AppArmor profile. The launchd side has unit tests only.
+
+All three run their tests in a throwaway Debian container. The scripts inside, `test/e2e.sh`,
+`test/pq-interop.sh` and `test/service.sh`, run as root and add a user, so they refuse to run anywhere else.
 
 ## Scope and limits
 
