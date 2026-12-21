@@ -394,3 +394,53 @@ fn error_messages_name_the_entry() {
         "rewrites[1]: path ends in `*`, so url must too, as in `git@github.com:*`"
     );
 }
+
+#[test]
+fn a_layer_adds_keys_and_puts_its_rules_first() {
+    let raw = |text: &str| toml::from_str::<crate::file::Config>(text).unwrap();
+    let base = raw(&full());
+    let own_rules = base.repositories.len();
+    let own_keys = base.identities["alice"].clone();
+    let other = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDm4hYCFtDTtEDyN8WDcNfHZU8DJ0rz8z2B4GkTzXl3v";
+    let guest_key =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFcVQ6XvW4o8l1cD3r2mYxkq0b1p1m9d4x7Q0b5m2n8a";
+    let rule = crate::file::Repository {
+        identities: vec!["guest".to_owned()],
+        url: "git@github.com:myorg/docs".to_owned(),
+        allow: crate::file::Permission::Ro,
+        upstream_credential: "me".to_owned(),
+        push_refs: None,
+        allow_delete: None,
+    };
+    let layer = crate::file::Layer {
+        identities: [
+            // A key the identity has already, and one it doesn't.
+            (
+                "alice".to_owned(),
+                vec![own_keys[0].clone(), other.to_owned()],
+            ),
+            ("guest".to_owned(), vec![guest_key.to_owned()]),
+        ]
+        .into(),
+        repositories: vec![rule.clone()],
+    };
+    assert!(!layer.is_empty());
+    let merged = base.clone().with_layer(&layer);
+    let mut alice = own_keys.clone();
+    alice.push(other.to_owned());
+    assert_eq!(merged.identities["alice"], alice);
+    assert_eq!(merged.identities["guest"], [guest_key.to_owned()]);
+    assert_eq!(merged.repositories.len(), own_rules + 1);
+    assert_eq!(merged.repositories[0], rule);
+    assert_eq!(merged.repositories[1..], base.repositories);
+    // What a layer doesn't hold is the configuration's own.
+    assert_eq!(merged.listen, base.listen);
+    assert_eq!(merged.rewrites, base.rewrites);
+
+    // An empty layer changes nothing.
+    assert!(crate::file::Layer::default().is_empty());
+    assert_eq!(
+        base.clone().with_layer(&crate::file::Layer::default()),
+        base
+    );
+}

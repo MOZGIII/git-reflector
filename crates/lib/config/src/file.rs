@@ -83,6 +83,46 @@ pub struct Limits {
     pub upstream_timeout_seconds: Option<std::num::NonZeroU64>,
 }
 
+/// What a layer adds to a configuration: settings from somewhere other than the
+/// configuration's own file, kept apart from it so that either can change without the other.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Layer {
+    /// Public keys for identities, in OpenSSH form: more keys for an identity the
+    /// configuration has, or an identity of the layer's own.
+    pub identities: std::collections::BTreeMap<String, Vec<String>>,
+
+    /// Access rules, in order, which come before the configuration's own.
+    pub repositories: Vec<Repository>,
+}
+
+impl Layer {
+    /// Whether the layer adds nothing.
+    pub fn is_empty(&self) -> bool {
+        self.identities.is_empty() && self.repositories.is_empty()
+    }
+}
+
+impl Config {
+    /// This configuration with `layer` over it. An identity gets the layer's keys after its
+    /// own, less the ones it has already, and the layer's access rules come first, so that
+    /// where both have a rule for a request, the layer's decides.
+    #[must_use]
+    pub fn with_layer(mut self, layer: &Layer) -> Self {
+        for (name, keys) in &layer.identities {
+            let own = self.identities.entry(name.clone()).or_default();
+            for key in keys {
+                if !own.contains(key) {
+                    own.push(key.clone());
+                }
+            }
+        }
+        let mut repositories = layer.repositories.clone();
+        repositories.append(&mut self.repositories);
+        self.repositories = repositories;
+        self
+    }
+}
+
 /// The `listen` address when the file names none.
 fn default_listen() -> std::net::SocketAddr {
     std::net::SocketAddr::from(([127, 0, 0, 1], 2222))

@@ -224,13 +224,40 @@ pub fn load(path: &std::path::Path) -> Result<gr_config::Config, LoadError> {
 /// Checks `text` as the content of the configuration file at `path`: in the format its
 /// extension names, with relative paths relative to its directory.
 pub fn load_text(path: &std::path::Path, text: &str) -> Result<gr_config::Config, TextError> {
-    let format = Format::from_path(path).ok_or_else(|| TextError::UnknownFormat {
-        path: path.to_owned(),
-    })?;
-    let file = format.parse(text).map_err(|error| TextError::Parse {
+    check(path, parse_text(path, text)?)
+}
+
+/// Reads the configuration file at `path` as it is written, in the format its extension
+/// names, without checking it.
+pub fn read(path: &std::path::Path) -> Result<gr_config::file::Config, LoadError> {
+    let text = std::fs::read_to_string(path).map_err(|error| LoadError::Read {
         path: path.to_owned(),
         error,
     })?;
+    Ok(parse_text(path, &text)?)
+}
+
+/// Reads `text` as the content of the configuration file at `path`, in the format its
+/// extension names, without checking it.
+pub fn parse_text(
+    path: &std::path::Path,
+    text: &str,
+) -> Result<gr_config::file::Config, TextError> {
+    let format = Format::from_path(path).ok_or_else(|| TextError::UnknownFormat {
+        path: path.to_owned(),
+    })?;
+    format.parse(text).map_err(|error| TextError::Parse {
+        path: path.to_owned(),
+        error,
+    })
+}
+
+/// Checks `file`, a configuration as written that is the file at `path` or was made from it:
+/// relative paths are relative to the file's directory.
+pub fn check(
+    path: &std::path::Path,
+    file: gr_config::file::Config,
+) -> Result<gr_config::Config, TextError> {
     let home = dirs::home_dir();
     let bases = gr_config::PathBases {
         dir: path.parent().unwrap_or_else(|| std::path::Path::new("")),
