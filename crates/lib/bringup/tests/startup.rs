@@ -421,6 +421,31 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         // The connection that was open through all of it still works.
         let output = alice.run(fetch, b"").await;
         assert_eq!(output.exit_status, Some(0), "{output:?}");
+
+        // The file wins over the runtime layer. A runtime rule names carol; then the file
+        // drops carol, which the two together would not be valid with.
+        let rule = serde_json::json!({
+            "identities": ["carol"], "url": upstream_url, "allow": "ro", "upstream_credential": "up",
+        });
+        let (status, body) =
+            unix_http(&socket, "POST", "/layers/runtime/repositories", Some(rule)).await;
+        assert_eq!(status, "200 OK", "{body}");
+        assert_eq!(settings(&socket).await["layers"][1]["items"], 1);
+        std::fs::write(&config_path, config("audit-4.jsonl")).unwrap();
+        let revoked = async {
+            while gr_testkit::Client::logs_in(started.addr, &carol_key).await {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), revoked)
+            .await
+            .expect("the file's change was held back by the runtime layer");
+        // The runtime layer that no longer fitted is empty, and the file alone is in use.
+        let after = settings(&socket).await;
+        assert_eq!(after["layers"][1]["items"], 0);
+        assert!(after["identities"].get("carol").is_none());
+        let output = alice.run(fetch, b"").await;
+        assert_eq!(output.exit_status, Some(0), "{output:?}");
     }
 
     alice.vanish().await;

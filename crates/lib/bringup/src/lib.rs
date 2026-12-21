@@ -127,8 +127,7 @@ impl gr_config_reload::Reload for ConfigReload {
     /// or keeps what is in use if it fails to load.
     async fn reload(&self) {
         let _reloading = self.reloading.lock().await;
-        let runtime = self.runtime().clone();
-        match self.apply(runtime).await {
+        match self.apply_file().await {
             Ok(_) => {
                 tracing::info!("reloaded the configuration");
                 self.reloaded(gr_config_reload::Outcome::Applied);
@@ -196,6 +195,27 @@ impl ConfigReload {
         let revision = self.show_settings(&file, &runtime);
         *self.runtime() = runtime;
         Ok(revision)
+    }
+
+    /// Puts the configuration file as it is now in use, with the runtime layer over it if the
+    /// two still go together. The file is what a person edits to take something away, so it
+    /// is not held back by what was added at runtime: a runtime layer that no longer fits the
+    /// file, as when one of its rules names an identity the file dropped, is emptied, and the
+    /// file alone goes in use. Called with `reloading` held.
+    async fn apply_file(&self) -> Result<Option<gr_control_state::Revision>, ApplyError> {
+        let runtime = self.runtime().clone();
+        let has_runtime = runtime != gr_config::file::Layer::default();
+        match self.apply(runtime).await {
+            Err(ApplyError::Load(with_runtime)) if has_runtime => {
+                let applied = self.apply(gr_config::file::Layer::default()).await?;
+                tracing::error!(
+                    "the runtime layer no longer fits the configuration file ({with_runtime}); \
+                     it was emptied, and the file alone is in use"
+                );
+                Ok(applied)
+            }
+            applied => applied,
+        }
     }
 
     /// Puts the settings that `file` and `runtime` come to in the state, if there is one.

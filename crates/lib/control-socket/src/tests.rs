@@ -16,7 +16,7 @@ async fn both_ends_meet_at_the_same_place() {
     let serving = tokio::spawn(async move {
         // Two clients, one after the other.
         for _ in 0..2 {
-            let (mut stream, ()) = axum::serve::Listener::accept(&mut listener).await;
+            let mut stream = listener.accept().await;
             let mut asked = [0_u8; 4];
             stream.read_exact(&mut asked).await.unwrap();
             assert_eq!(&asked, b"ping");

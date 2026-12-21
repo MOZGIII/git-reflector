@@ -539,6 +539,50 @@ async fn the_metrics_are_served_as_they_are_rendered() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_connections_end_with_the_server() {
+    let served = Served::start("ends").await;
+    // An idle connection, and a stream that is being followed.
+    let mut idle = gr_control_socket::connect(&served.path).await.unwrap();
+    let mut following = gr_control_socket::connect(&served.path).await.unwrap();
+    following
+        .write_all(b"GET /state/stream?prompts=true HTTP/1.1\r\nHost: x\r\n\r\n")
+        .await
+        .unwrap();
+    let mut first = [0_u8; 16];
+    following.read_exact(&mut first).await.unwrap();
+    served.task.abort();
+    for stream in [&mut idle, &mut following] {
+        let mut rest = Vec::new();
+        let ended = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            stream.read_to_end(&mut rest),
+        );
+        assert!(ended.await.is_ok(), "a connection outlived the server");
+    }
+    // The client that answered prompts is gone with its stream.
+    use gr_ssh_server::Confirmations as _;
+    let transfer = gr_ssh_server::activity::Transfer {
+        identity: "alice",
+        peer: std::net::SocketAddr::from(([192, 0, 2, 7], 50000)),
+        service: gr_ssh_server::command::GitService::UploadPack,
+        repository: "git@github.com:org/repo.git",
+    };
+    // Its task is ended along with the server's, which takes a moment to show.
+    let gone = async {
+        loop {
+            let asking = served.api.prompts.confirm(&transfer);
+            let asked = tokio::time::timeout(std::time::Duration::from_millis(20), asking).await;
+            if asked == Ok(gr_ssh_server::confirmations::Answer::NobodyToAsk) {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), gone)
+        .await
+        .expect("the answerer outlived the server");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn changes_to_the_settings_are_asked_for_and_answered_with_their_revision() {
     let served = Served::start("settings").await;
     let rule = "{\"identities\":[\"alice\"],\"url\":\"git@github.com:org/*\",\"allow\":\"ro\",\

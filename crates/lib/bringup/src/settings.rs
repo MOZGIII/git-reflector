@@ -202,9 +202,15 @@ impl crate::ConfigReload {
             Err(error) => return Err(gr_control_http::SettingsError::Failed(error.to_string())),
         }
         // The file's watcher would pick the change up too; this has it in use, and in the
-        // state, by the time the request is answered.
-        let runtime = self.runtime().clone();
-        self.apply_for_api(runtime).await
+        // state, by the time the request is answered. The file is written by now, and goes
+        // in use as any change to it does: over a runtime layer that no longer fits it.
+        match self.apply_file().await {
+            Ok(Some(revision)) => Ok(revision),
+            Ok(None) => Err(gr_control_http::SettingsError::Failed(
+                "the settings changed, and there is no state to show them in".to_owned(),
+            )),
+            Err(error) => Err(gr_control_http::SettingsError::Failed(error.to_string())),
+        }
     }
 }
 

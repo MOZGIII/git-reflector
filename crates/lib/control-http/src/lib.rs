@@ -678,10 +678,31 @@ pub fn router(api: Api, version: &str) -> axum::Router {
         .with_state(api)
 }
 
-/// Serves the API on `listener`, until the future is dropped.
-pub async fn serve(listener: gr_control_socket::Listener, api: Api, version: &str) {
-    let served = axum::serve(listener, router(api, version)).await;
-    if let Err(error) = served {
-        tracing::error!("the control API stopped: {error}");
+/// How long a client gets to send a request's head. Without a limit, a client that connects
+/// and sends nothing would hold its connection for good.
+const HEAD_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_secs(10).unwrap();
+
+/// Serves the API on `listener`, until the future is dropped; its connections end with it.
+pub async fn serve(mut listener: gr_control_socket::Listener, api: Api, version: &str) {
+    let router = router(api, version);
+    let mut connections = tokio::task::JoinSet::new();
+    loop {
+        let stream = tokio::select! {
+            stream = listener.accept() => stream,
+            // Collects the connections that ended, so the set doesn't grow with them.
+            Some(_) = connections.join_next() => continue,
+        };
+        let service = hyper_util::service::TowerToHyperService::new(router.clone());
+        connections.spawn(async move {
+            let served = hyper::server::conn::http1::Builder::new()
+                .timer(hyper_util::rt::TokioTimer::new())
+                .header_read_timeout(HEAD_TIMEOUT.get())
+                .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+                .await;
+            if let Err(error) = served {
+                tracing::debug!("serving a control connection: {error}");
+            }
+        });
     }
 }

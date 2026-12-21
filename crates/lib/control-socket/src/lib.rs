@@ -58,18 +58,10 @@ impl Listener {
         let inner = platform::Listener::bind(path).await?;
         Ok(Self { inner })
     }
-}
 
-impl axum::serve::Listener for Listener {
-    type Io = ServerStream;
-    type Addr = ();
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        (self.inner.accept().await, ())
-    }
-
-    fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        Ok(())
+    /// The next connection.
+    pub async fn accept(&mut self) -> ServerStream {
+        self.inner.accept().await
     }
 }
 
