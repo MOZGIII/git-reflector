@@ -157,5 +157,21 @@ fn edit_file(
                 })
             }),
         ),
+        gr_control_settings::FileEdit::AddRewrite(rewrite) => edited(
+            gr_config_loader::edit::edit_file(config_path, |format, text| {
+                gr_config_loader::edit::add_rewrite(format, text, &rewrite).map(Some)
+            }),
+        ),
+        gr_control_settings::FileEdit::SetHost { name, host } => edited(
+            gr_config_loader::edit::edit_file(config_path, |format, text| {
+                gr_config_loader::edit::set_host(format, text, &name, &host).map(Some)
+            }),
+        ),
+        gr_control_settings::FileEdit::SetUpstreamCredentials { name, credentials } => edited(
+            gr_config_loader::edit::edit_file(config_path, |format, text| {
+                let set = gr_config_loader::edit::set_upstream_credentials;
+                set(format, text, &name, &credentials).map(Some)
+            }),
+        ),
     }
 }

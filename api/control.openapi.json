@@ -717,7 +717,7 @@
     "/layers/{layer}/rewrites": {
       "post": {
         "summary": "Adds a rewrite to a layer",
-        "description": "Adds a rewrite from a request path to an upstream URL to a layer, ahead of the rewrites the layer has. A layer's rewrites come before those of the layers below it.",
+        "description": "Adds a rewrite from a request path to an upstream URL to a layer, ahead of the rewrites the layer has. A layer's rewrites come before those of the layers below it. In the `config` layer this writes the configuration file.",
         "operationId": "addRewrite",
         "parameters": [
           {
@@ -830,7 +830,7 @@
     "/layers/{layer}/hosts/{host}": {
       "put": {
         "summary": "Sets what a layer knows about an upstream host",
-        "description": "Sets how the reflector treats an upstream host's repository paths, and the host keys it trusts for it, in a layer. The entry takes the place of the layer's own for the host, and of the entries of the layers below.",
+        "description": "Sets how the reflector treats an upstream host's repository paths, and the host keys it trusts for it, in a layer. The entry takes the place of the layer's own for the host, and of the entries of the layers below. In the `config` layer this writes the configuration file.",
         "operationId": "setHost",
         "parameters": [
           {
@@ -954,7 +954,7 @@
     "/layers/{layer}/upstream-credentials/{name}": {
       "put": {
         "summary": "Sets a layer's list of upstream credentials of a name",
-        "description": "Sets the credentials the reflector logs in to upstreams with under a name that access rules use, in a layer. A credential names a key the SSH agent holds or a key file on the reflector's host; no key is sent. The list takes the place of the layer's own of that name, and of the lists of the layers below.",
+        "description": "Sets the credentials the reflector logs in to upstreams with under a name that access rules use, in a layer. A credential names a key the SSH agent holds or a key file on the reflector's host; no key is sent. The list takes the place of the layer's own of that name, and of the lists of the layers below. In the `config` layer this writes the configuration file.",
         "operationId": "setUpstreamCredentials",
         "parameters": [
           {

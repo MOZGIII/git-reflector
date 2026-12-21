@@ -260,7 +260,10 @@ shows that layer as not editable, and the runtime layer is the only one the API 
 The state shows what the layers come to, with the layer each key and rule is from. Each rule
 has an `id` made of what the rule says, which names it for as long as it says the same,
 whatever other rules come and go. A change is
-checked with everything else, and one the settings wouldn't be valid with isn't made.
+checked with everything else, and one the settings wouldn't be valid with isn't made. A change
+to the `config` layer edits the file where the change belongs and leaves the rest of it, its
+comments and layout included, as it was; a file in TOML or JSON takes such edits, and one in
+YAML doesn't.
 
 | Request | |
 |---|---|
@@ -275,9 +278,9 @@ checked with everything else, and one the settings wouldn't be valid with isn't 
 | `DELETE /layers/{layer}/identities/{identity}` | Takes an identity out of a layer; in `config` this writes the configuration file, unless the file wouldn't be valid without the identity |
 | `POST /layers/{layer}/repositories` | Adds an access rule to a layer, ahead of its others; in `config` this writes the configuration file |
 | `DELETE /layers/{layer}/repositories/{id}` | Takes one access rule out of a layer, by the `id` the state shows for it; in `config` this writes the configuration file |
-| `POST /layers/runtime/rewrites` | Adds a rewrite from a request path to an upstream URL to the runtime layer, ahead of its others |
-| `PUT /layers/runtime/hosts/{host}` | Sets what the runtime layer knows about an upstream host, in place of the configuration file's entry for it |
-| `PUT /layers/runtime/upstream-credentials/{name}` | Sets the runtime layer's list of upstream credentials of a name, in place of the configuration file's; a credential names an agent key or a key file on the reflector's host, and no key is sent |
+| `POST /layers/{layer}/rewrites` | Adds a rewrite from a request path to an upstream URL to a layer, ahead of its others; in `config` this writes the configuration file |
+| `PUT /layers/{layer}/hosts/{host}` | Sets what a layer knows about an upstream host, in place of its entry for it and of those of the layers below; in `config` this writes the configuration file |
+| `PUT /layers/{layer}/upstream-credentials/{name}` | Sets a layer's list of upstream credentials of a name, in place of its own and of those of the layers below; in `config` this writes the configuration file. A credential names an agent key or a key file on the reflector's host, and no key is sent |
 | `DELETE /layers/runtime` | Empties the runtime layer |
 | `POST /reset` | Puts the settings back to the configuration file's: empties the runtime layer and reads the file anew, with connections and transfers going on |
 | `GET /metrics` | The metrics, in the Prometheus text format, whether or not `metrics_listen` is set |
@@ -295,7 +298,8 @@ one run of the reflector, and revisions and transfer names mean nothing across r
 built from this code. The `git-reflector control` subcommands use the API and print JSON:
 `state`, `follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`,
 `add-key <layer> <identity> <key>`, `remove-identity <layer> <identity>`, `add-rule [--layer]`, `remove-rule <layer> <id>`,
-`add-rewrite <path> <url>`, `set-host <name>`, `set-credentials <name> <json>`, `clear`, `reset`
+`add-rewrite [--layer] <path> <url>`, `set-host [--layer] <name>`,
+`set-credentials [--layer] <name> <json>`, `clear`, `reset`
 and `metrics [--json]`; and `curl --unix-socket control.sock
 http://localhost/state` reads it with no client at all.
 

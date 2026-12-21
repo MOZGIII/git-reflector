@@ -407,6 +407,21 @@ else bad "the settings with the guest"; echo "       $STATE"; fi
 expect_deny "a rule the settings wouldn't be valid with isn't added" "unknown upstream_credential" control add-rule \
   --identity guest --url ssh://up@127.0.0.1:2201/srv/git/myorg/docs --allow ro --upstream-credential nope
 expect_ok "the settings are reset to the file's" control reset
+# What is written to the configuration file stays through a reset, and the file keeps its layout.
+LINES_BEFORE=$(wc -l < "$W/reflector/limits.toml")
+expect_ok "a rewrite is written to the configuration file" control add-rewrite --layer config '/kept/*' 'ssh://up@127.0.0.1:2201/srv/git/*'
+expect_ok "a host is written to the configuration file" control set-host --layer config kept.example --case insensitive
+expect_ok "a list of credentials is written to the configuration file" control set-credentials --layer config kept '[{"agent": "*"}]'
+if grep -q '^path = "/kept/\*"$' "$W/reflector/limits.toml" && grep -q '^\[hosts."kept.example"\]$' "$W/reflector/limits.toml" \
+  && grep -q '^kept = \[{ agent = "\*" }\]$' "$W/reflector/limits.toml"; then ok "the file has all three, each as the file would spell it"
+else bad "the configuration file after the edits"; sed 's/^/       /' "$W/reflector/limits.toml"; fi
+if [ "$(wc -l < "$W/reflector/limits.toml")" -le $((LINES_BEFORE + 12)) ] && grep -q '^# ' "$W/reflector/limits.toml"; then ok "the rest of the file is as it was"
+else bad "the file was rewritten"; fi
+expect_ok "the settings are reset once more" control reset
+STATE=$(control state 2>&1 || true)
+if grep -q '"layer":"config","path":"/kept/\*"' <<<"$STATE" && grep -q '"kept.example":{"layer":"config"' <<<"$STATE" && grep -q '"kept":{"layer":"config"' <<<"$STATE"; then
+  ok "all three are the file's in the settings, after the reset too"
+else bad "the settings after the edits"; echo "       $STATE"; fi
 expect_deny "after the reset the guest is a stranger again" "Permission denied" lsr stranger /up/myorg/docs
 UNKNOWN=$(control state 2>/dev/null | sed -n 's/.*"unknown_keys":{"\([0-9]*\)":.*/\1/p')
 expect_ok "an unknown key is dismissed" control forget-key "$UNKNOWN"

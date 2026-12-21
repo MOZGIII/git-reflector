@@ -256,9 +256,13 @@ enum ControlCommand {
         id: String,
     },
 
-    /// Adds a rewrite to the runtime layer, ahead of its other rewrites and of the
-    /// configuration file's.
+    /// Adds a rewrite to a layer, ahead of its other rewrites: to the runtime layer, or with
+    /// `--layer config` to the configuration file.
     AddRewrite {
+        /// The layer.
+        #[arg(long, default_value = gr_control_http_types::RUNTIME_LAYER)]
+        layer: String,
+
         /// The request path: `/name`, `/prefix/*`, or `/*`.
         path: String,
 
@@ -266,9 +270,14 @@ enum ControlCommand {
         url: String,
     },
 
-    /// Sets what the runtime layer knows about an upstream host, in place of what it and the
-    /// configuration file knew.
+    /// Sets what a layer knows about an upstream host, in place of what it knew: the runtime
+    /// layer, whose entry also takes the place of the configuration file's, or with
+    /// `--layer config` the configuration file.
     SetHost {
+        /// The layer.
+        #[arg(long, default_value = gr_control_http_types::RUNTIME_LAYER)]
+        layer: String,
+
         /// The host's name or address, as repository URLs spell it, with a port if the entry
         /// is for one port.
         name: String,
@@ -290,9 +299,14 @@ enum ControlCommand {
         keys: Vec<String>,
     },
 
-    /// Sets the runtime layer's list of upstream credentials of a name, in place of the list
-    /// it and the configuration file had.
+    /// Sets a layer's list of upstream credentials of a name, in place of the list it had:
+    /// the runtime layer's, which also takes the place of the configuration file's, or with
+    /// `--layer config` the configuration file's.
     SetCredentials {
+        /// The layer.
+        #[arg(long, default_value = gr_control_http_types::RUNTIME_LAYER)]
+        layer: String,
+
         /// The list's name, which access rules name it by.
         name: String,
 
@@ -826,11 +840,11 @@ fn control(
                 };
                 applied(client.add_repository_rule(&layer, &rule).await?)?;
             }
-            ControlCommand::AddRewrite { path, url } => {
-                let layer = gr_control_http_types::RUNTIME_LAYER;
-                applied(client.add_rewrite(layer, &path, &url).await?)?;
+            ControlCommand::AddRewrite { layer, path, url } => {
+                applied(client.add_rewrite(&layer, &path, &url).await?)?;
             }
             ControlCommand::SetHost {
+                layer,
                 name,
                 case,
                 leading_slash,
@@ -850,16 +864,18 @@ fn control(
                     git_suffix: git_suffix.map(part),
                     keys,
                 };
-                let layer = gr_control_http_types::RUNTIME_LAYER;
-                applied(client.set_host(layer, &name, &host).await?)?;
+                applied(client.set_host(&layer, &name, &host).await?)?;
             }
-            ControlCommand::SetCredentials { name, credentials } => {
+            ControlCommand::SetCredentials {
+                layer,
+                name,
+                credentials,
+            } => {
                 let credentials: Vec<gr_control_state::Credential> =
                     serde_json::from_str(&credentials).map_err(ControlCommandError::Credentials)?;
-                let layer = gr_control_http_types::RUNTIME_LAYER;
                 applied(
                     client
-                        .set_upstream_credentials(layer, &name, &credentials)
+                        .set_upstream_credentials(&layer, &name, &credentials)
                         .await?,
                 )?;
             }

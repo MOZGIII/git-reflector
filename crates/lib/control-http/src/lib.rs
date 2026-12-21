@@ -864,7 +864,8 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                         .description(
                             "Adds a rewrite from a request path to an upstream URL to a layer, \
                              ahead of the rewrites the layer has. A layer's rewrites come \
-                             before those of the layers below it.",
+                             before those of the layers below it. In the `config` layer this \
+                             writes the configuration file.",
                         )
                         .input::<axum::Json<gr_control_http_types::AddRewrite>>(),
                 )
@@ -881,7 +882,8 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                             "Sets how the reflector treats an upstream host's repository paths, \
                              and the host keys it trusts for it, in a layer. The entry takes \
                              the place of the layer's own for the host, and of the entries of \
-                             the layers below.",
+                             the layers below. In the `config` layer this writes the \
+                             configuration file.",
                         )
                         .input::<axum::Json<gr_control_state::Host>>(),
                 )
@@ -899,7 +901,8 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                              a name that access rules use, in a layer. A credential names a \
                              key the SSH agent holds or a key file on the reflector's host; no \
                              key is sent. The list takes the place of the layer's own of that \
-                             name, and of the lists of the layers below.",
+                             name, and of the lists of the layers below. In the `config` layer \
+                             this writes the configuration file.",
                         )
                         .input::<axum::Json<Vec<gr_control_state::Credential>>>(),
                 )

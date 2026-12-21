@@ -598,6 +598,48 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         let gone = alice.run(aliased, b"").await;
         assert_eq!(gone.exit_status, Some(1), "{gone:?}");
 
+        // The configuration file takes a rewrite, a host and a list of credentials too, and
+        // keeps them: each is written where it belongs, and is in use when the answer comes.
+        let rewrite = serde_json::json!({"path": "/kept/*", "url": upstream_url});
+        let (status, body) =
+            unix_http(&socket, "POST", "/layers/config/rewrites", Some(rewrite)).await;
+        assert_eq!(status, "200 OK", "{body}");
+        let output = alice.run("git-upload-pack '/kept/repo'", b"").await;
+        assert_eq!(output.exit_status, Some(0), "{output:?}");
+        let host_path = "/layers/config/hosts/git.example";
+        let (status, body) = unix_http(&socket, "PUT", host_path, Some(host.clone())).await;
+        assert_eq!(status, "200 OK", "{body}");
+        let kept_path = "/layers/config/upstream-credentials/kept";
+        let (status, body) = unix_http(&socket, "PUT", kept_path, Some(listed.clone())).await;
+        assert_eq!(status, "200 OK", "{body}");
+        let written = settings(&socket).await;
+        assert_eq!(written["rewrites"][0]["layer"], "config");
+        assert_eq!(written["rewrites"][0]["path"], "/kept/*");
+        assert_eq!(written["hosts"]["git.example"]["layer"], "config");
+        assert_eq!(
+            written["hosts"]["git.example"]["host"]["git_suffix"],
+            "ignored"
+        );
+        assert_eq!(written["upstream_credentials"]["kept"]["layer"], "config");
+        assert_eq!(
+            written["upstream_credentials"]["kept"]["credentials"],
+            listed
+        );
+        assert_eq!(written["layers"][1]["items"], 0);
+        let text = std::fs::read_to_string(&config_path).unwrap();
+        for part in [
+            "path = \"/kept/*\"",
+            "[hosts.\"git.example\"]",
+            "kept = [{ key_file = \"upstream_key\" }]",
+        ] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+        // One the file wouldn't be valid with isn't written.
+        let neither = serde_json::json!([{"passphrase_env": "P"}]);
+        let (status, body) = unix_http(&socket, "PUT", kept_path, Some(neither)).await;
+        assert_eq!(status, "422 Unprocessable Entity", "{body}");
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), text);
+
         // The file wins over the runtime layer. A runtime rule names carol; then the file
         // drops carol, which the two together would not be valid with.
         let rule = serde_json::json!({

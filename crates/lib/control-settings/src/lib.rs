@@ -175,6 +175,27 @@ pub enum FileEdit {
 
     /// Takes the first access rule that has this [`rule_id`] out.
     RemoveRepository(String),
+
+    /// Adds a rewrite, ahead of the file's others.
+    AddRewrite(gr_config::file::Rewrite),
+
+    /// Sets what the file says of an upstream host, in place of what it said.
+    SetHost {
+        /// The host's name.
+        name: String,
+
+        /// What the file is to say of it.
+        host: gr_config::file::Host,
+    },
+
+    /// Sets a named list of upstream credentials, in place of the file's list of that name.
+    SetUpstreamCredentials {
+        /// The list's name.
+        name: String,
+
+        /// The credentials.
+        credentials: Vec<gr_config::file::Credential>,
+    },
 }
 
 /// A change to the runtime layer. It may find that the layer doesn't have what it was to
@@ -200,7 +221,7 @@ pub struct Settings<Layers> {
     pub layers: Layers,
 }
 
-/// The answer to a change of a kind the configuration file's layer doesn't take yet.
+/// The answer to a change of a kind the configuration file's layer doesn't take.
 fn file_layer_does_not_take(what: &'static str) -> gr_control_http::ChangeLayerError {
     gr_control_http::ChangeLayerError::NotSupportedInLayer {
         layer: gr_control_http_types::CONFIG_LAYER.to_owned(),
@@ -222,6 +243,18 @@ impl<Layers: self::Layers> Settings<Layers> {
         // A change that takes nothing out always finds what it needs.
         applied.map_err(|NotInLayer| {
             gr_control_http::ApplyError::Failed("the runtime layer refused an addition".to_owned())
+        })
+    }
+
+    /// Makes `edit`, which takes nothing out, to the configuration file.
+    async fn add_to_file(
+        &self,
+        edit: FileEdit,
+    ) -> Result<gr_control_state::Revision, gr_control_http::ApplyError> {
+        let applied = self.layers.edit_file(edit).await?;
+        applied.map_err(|NotInLayer| {
+            let failed = "the configuration file refused an addition".to_owned();
+            gr_control_http::ApplyError::Failed(failed)
         })
     }
 }
@@ -395,16 +428,11 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
         Box::pin(async move {
             match layer {
                 gr_control_http_types::CONFIG_LAYER => {
-                    Err(file_layer_does_not_take("adding a rewrite to it"))
+                    let edit = FileEdit::AddRewrite(written_rewrite(rewrite));
+                    Ok(self.add_to_file(edit).await?)
                 }
                 gr_control_http_types::RUNTIME_LAYER => Ok(self
-                    .add_to_runtime(|runtime| {
-                        let rewrite = gr_config::file::Rewrite {
-                            path: rewrite.path,
-                            url: rewrite.url,
-                        };
-                        runtime.rewrites.insert(0, rewrite);
-                    })
+                    .add_to_runtime(|runtime| runtime.rewrites.insert(0, written_rewrite(rewrite)))
                     .await?),
                 other => Err(gr_control_http::ChangeLayerError::NoSuchLayer(
                     other.to_owned(),
@@ -422,7 +450,11 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
         Box::pin(async move {
             match layer {
                 gr_control_http_types::CONFIG_LAYER => {
-                    Err(file_layer_does_not_take("setting a host in it"))
+                    let edit = FileEdit::SetHost {
+                        name: name.to_owned(),
+                        host: written_host(host),
+                    };
+                    Ok(self.add_to_file(edit).await?)
                 }
                 gr_control_http_types::RUNTIME_LAYER => Ok(self
                     .add_to_runtime(|runtime| {
@@ -444,9 +476,13 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
     ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
         Box::pin(async move {
             match layer {
-                gr_control_http_types::CONFIG_LAYER => Err(file_layer_does_not_take(
-                    "setting upstream credentials in it",
-                )),
+                gr_control_http_types::CONFIG_LAYER => {
+                    let edit = FileEdit::SetUpstreamCredentials {
+                        name: name.to_owned(),
+                        credentials: credentials.into_iter().map(written_credential).collect(),
+                    };
+                    Ok(self.add_to_file(edit).await?)
+                }
                 gr_control_http_types::RUNTIME_LAYER => Ok(self
                     .add_to_runtime(|runtime| {
                         let written = credentials.into_iter().map(written_credential).collect();
@@ -584,6 +620,14 @@ fn written_host(host: gr_control_state::Host) -> gr_config::file::Host {
             gr_control_state::Significance::Ignored => gr_config::file::GitSuffix::Ignored,
         }),
         keys: host.keys,
+    }
+}
+
+/// `rewrite`, as the state shows one, as a configuration file's entry.
+fn written_rewrite(rewrite: gr_control_state::Rewrite) -> gr_config::file::Rewrite {
+    gr_config::file::Rewrite {
+        path: rewrite.path,
+        url: rewrite.url,
     }
 }
 

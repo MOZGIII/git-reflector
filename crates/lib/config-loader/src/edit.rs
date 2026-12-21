@@ -23,8 +23,8 @@ pub enum ApplyError {
     #[error(transparent)]
     Jsonc(Box<jsonc_parser::errors::ParseError>),
 
-    /// The text is valid, but `identities` or the identity's entry isn't of the right type.
-    #[error("{0} isn't of the right type to add a key to")]
+    /// The text is valid, but what the edit is to change isn't of the type it is to be.
+    #[error("{0} isn't of the right type to edit")]
     Shape(String),
 }
 
@@ -348,6 +348,297 @@ fn remove_repository_jsonc(text: &str, index: usize) -> Result<Option<String>, A
     };
     rule.remove();
     Ok(Some(root.to_string()))
+}
+
+/// Adds `rewrite` to `rewrites` in `text`, ahead of the ones that are there, creating the
+/// list if missing. Comments and layout elsewhere stay as they are.
+pub fn add_rewrite(
+    format: crate::Format,
+    text: &str,
+    rewrite: &gr_config::file::Rewrite,
+) -> Result<String, Error> {
+    match format {
+        crate::Format::Toml => Ok(add_rewrite_toml(text, rewrite)?),
+        crate::Format::Jsonc => Ok(add_rewrite_jsonc(text, rewrite)?),
+        crate::Format::Yaml => Err(Error::Yaml),
+    }
+}
+
+/// [`add_rewrite`] for TOML.
+fn add_rewrite_toml(text: &str, rewrite: &gr_config::file::Rewrite) -> Result<String, ApplyError> {
+    let mut document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|error| ApplyError::Toml(Box::new(error)))?;
+    let mut table = toml_edit::Table::new();
+    table["path"] = toml_edit::value(rewrite.path.as_str());
+    table["url"] = toml_edit::value(rewrite.url.as_str());
+    let rewrites = document
+        .entry("rewrites")
+        .or_insert(toml_edit::Item::ArrayOfTables(
+            toml_edit::ArrayOfTables::new(),
+        ))
+        .as_array_of_tables_mut()
+        .ok_or_else(|| ApplyError::Shape("rewrites".to_owned()))?;
+    // As with an access rule: the new table takes the first one's place, and goes in first.
+    let others: Vec<toml_edit::Table> = rewrites.iter().cloned().collect();
+    if let Some(position) = others.first().and_then(toml_edit::Table::position) {
+        table.set_position(Some(position));
+    }
+    rewrites.clear();
+    rewrites.push(table);
+    for other in others {
+        rewrites.push(other);
+    }
+    Ok(document.to_string())
+}
+
+/// [`add_rewrite`] for JSONC.
+fn add_rewrite_jsonc(text: &str, rewrite: &gr_config::file::Rewrite) -> Result<String, ApplyError> {
+    let root = jsonc_parser::cst::CstRootNode::parse(text, &crate::jsonc_options())
+        .map_err(|error| ApplyError::Jsonc(Box::new(error)))?;
+    let config = root
+        .object_value_or_create()
+        .ok_or_else(|| ApplyError::Shape("the top level".to_owned()))?;
+    let rewrites = config
+        .array_value_or_create("rewrites")
+        .ok_or_else(|| ApplyError::Shape("rewrites".to_owned()))?;
+    let text_value = |text: &str| jsonc_parser::cst::CstInputValue::String(text.to_owned());
+    let fields = vec![
+        ("path".to_owned(), text_value(&rewrite.path)),
+        ("url".to_owned(), text_value(&rewrite.url)),
+    ];
+    rewrites.insert(0, jsonc_parser::cst::CstInputValue::Object(fields));
+    Ok(root.to_string())
+}
+
+/// What `host` says, as the keys and values a configuration file has for it: strings, and for
+/// its keys a list of them.
+fn host_fields(host: &gr_config::file::Host) -> Vec<(&'static str, HostField<'_>)> {
+    let mut fields = Vec::new();
+    if let Some(case) = host.case {
+        let text = match case {
+            gr_config::file::Case::Sensitive => "sensitive",
+            gr_config::file::Case::Insensitive => "insensitive",
+        };
+        fields.push(("case", HostField::Text(text)));
+    }
+    if let Some(leading_slash) = host.leading_slash {
+        let text = match leading_slash {
+            gr_config::file::LeadingSlash::Significant => "significant",
+            gr_config::file::LeadingSlash::Ignored => "ignored",
+        };
+        fields.push(("leading_slash", HostField::Text(text)));
+    }
+    if let Some(git_suffix) = host.git_suffix {
+        let text = match git_suffix {
+            gr_config::file::GitSuffix::Significant => "significant",
+            gr_config::file::GitSuffix::Ignored => "ignored",
+        };
+        fields.push(("git_suffix", HostField::Text(text)));
+    }
+    if !host.keys.is_empty() {
+        fields.push(("keys", HostField::Keys(&host.keys)));
+    }
+    fields
+}
+
+/// The value of one of a host's keys in a configuration file.
+enum HostField<'a> {
+    /// A word.
+    Text(&'static str),
+
+    /// The host's SSH host keys.
+    Keys(&'a [String]),
+}
+
+/// Sets the entry for the host `name` under `hosts` in `text` to `host`, in place of one that
+/// is there, creating `hosts` if missing. Comments and layout elsewhere stay as they are.
+pub fn set_host(
+    format: crate::Format,
+    text: &str,
+    name: &str,
+    host: &gr_config::file::Host,
+) -> Result<String, Error> {
+    match format {
+        crate::Format::Toml => Ok(set_host_toml(text, name, host)?),
+        crate::Format::Jsonc => Ok(set_host_jsonc(text, name, host)?),
+        crate::Format::Yaml => Err(Error::Yaml),
+    }
+}
+
+/// [`set_host`] for TOML.
+fn set_host_toml(
+    text: &str,
+    name: &str,
+    host: &gr_config::file::Host,
+) -> Result<String, ApplyError> {
+    let mut document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|error| ApplyError::Toml(Box::new(error)))?;
+    let mut entry = toml_edit::Table::new();
+    for (key, field) in host_fields(host) {
+        entry[key] = match field {
+            HostField::Text(text) => toml_edit::value(text),
+            HostField::Keys(keys) => {
+                let mut list = toml_edit::Array::from_iter(keys.iter().map(String::as_str));
+                // A key to a line, as a list of long lines reads best.
+                for key in list.iter_mut() {
+                    key.decor_mut().set_prefix("\n    ");
+                }
+                list.set_trailing("\n");
+                list.set_trailing_comma(true);
+                toml_edit::value(list)
+            }
+        };
+    }
+    let hosts = document.entry("hosts").or_insert_with(|| {
+        // No `[hosts]` line of its own: the host's table names it.
+        let mut hosts = toml_edit::Table::new();
+        hosts.set_implicit(true);
+        toml_edit::Item::Table(hosts)
+    });
+    match hosts {
+        toml_edit::Item::Table(hosts) => {
+            // An entry that is there keeps its place and the comment over it.
+            if let Some(toml_edit::Item::Table(old)) = hosts.get(name) {
+                entry.set_position(old.position());
+                *entry.decor_mut() = old.decor().clone();
+            }
+            hosts.insert(name, toml_edit::Item::Table(entry));
+        }
+        toml_edit::Item::Value(toml_edit::Value::InlineTable(hosts)) => {
+            hosts.insert(
+                name,
+                toml_edit::Value::InlineTable(entry.into_inline_table()),
+            );
+        }
+        _ => return Err(ApplyError::Shape("hosts".to_owned())),
+    }
+    Ok(document.to_string())
+}
+
+/// [`set_host`] for JSONC.
+fn set_host_jsonc(
+    text: &str,
+    name: &str,
+    host: &gr_config::file::Host,
+) -> Result<String, ApplyError> {
+    let text_value = |text: &str| jsonc_parser::cst::CstInputValue::String(text.to_owned());
+    let fields = host_fields(host).into_iter().map(|(key, field)| {
+        let value = match field {
+            HostField::Text(text) => text_value(text),
+            HostField::Keys(keys) => jsonc_parser::cst::CstInputValue::Array(
+                keys.iter().map(|key| text_value(key)).collect(),
+            ),
+        };
+        (key.to_owned(), value)
+    });
+    let entry = jsonc_parser::cst::CstInputValue::Object(fields.collect());
+    set_jsonc_entry(text, "hosts", name, entry)
+}
+
+/// Sets `name` in the object `section` of the JSONC `text` to `value`, in place of what is
+/// there, creating `section` if missing.
+fn set_jsonc_entry(
+    text: &str,
+    section: &str,
+    name: &str,
+    value: jsonc_parser::cst::CstInputValue,
+) -> Result<String, ApplyError> {
+    let root = jsonc_parser::cst::CstRootNode::parse(text, &crate::jsonc_options())
+        .map_err(|error| ApplyError::Jsonc(Box::new(error)))?;
+    let config = root
+        .object_value_or_create()
+        .ok_or_else(|| ApplyError::Shape("the top level".to_owned()))?;
+    let entries = config
+        .object_value_or_create(section)
+        .ok_or_else(|| ApplyError::Shape(section.to_owned()))?;
+    match entries.get(name) {
+        Some(entry) => entry.set_value(value),
+        None => {
+            entries.append(name, value);
+        }
+    }
+    Ok(root.to_string())
+}
+
+/// What `credential` says, as the keys and values a configuration file has for it.
+fn credential_fields(credential: &gr_config::file::Credential) -> Vec<(&'static str, &str)> {
+    let fields = [
+        ("agent", &credential.agent),
+        ("key_file", &credential.key_file),
+        ("passphrase_env", &credential.passphrase_env),
+    ];
+    let set = fields.into_iter();
+    set.filter_map(|(key, value)| Some((key, value.as_deref()?)))
+        .collect()
+}
+
+/// Sets the list `name` under `upstream_credentials` in `text` to `credentials`, in place of
+/// one that is there, creating `upstream_credentials` if missing. Comments and layout
+/// elsewhere stay as they are.
+pub fn set_upstream_credentials(
+    format: crate::Format,
+    text: &str,
+    name: &str,
+    credentials: &[gr_config::file::Credential],
+) -> Result<String, Error> {
+    match format {
+        crate::Format::Toml => Ok(set_upstream_credentials_toml(text, name, credentials)?),
+        crate::Format::Jsonc => Ok(set_upstream_credentials_jsonc(text, name, credentials)?),
+        crate::Format::Yaml => Err(Error::Yaml),
+    }
+}
+
+/// [`set_upstream_credentials`] for TOML.
+fn set_upstream_credentials_toml(
+    text: &str,
+    name: &str,
+    credentials: &[gr_config::file::Credential],
+) -> Result<String, ApplyError> {
+    let mut document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|error| ApplyError::Toml(Box::new(error)))?;
+    // A list of inline tables, a credential each, as such lists are usually written.
+    let list = toml_edit::Array::from_iter(credentials.iter().map(|credential| {
+        let mut entry = toml_edit::InlineTable::new();
+        for (key, value) in credential_fields(credential) {
+            entry.insert(key, value.into());
+        }
+        entry
+    }));
+    let lists = document
+        .entry("upstream_credentials")
+        .or_insert_with(toml_edit::table)
+        .as_table_like_mut()
+        .ok_or_else(|| ApplyError::Shape("upstream_credentials".to_owned()))?;
+    // A list that is there gives way where it is, so that the comment over it stays.
+    match lists.get_mut(name) {
+        Some(old) => *old = toml_edit::value(list),
+        None => {
+            lists.insert(name, toml_edit::value(list));
+        }
+    }
+    Ok(document.to_string())
+}
+
+/// [`set_upstream_credentials`] for JSONC.
+fn set_upstream_credentials_jsonc(
+    text: &str,
+    name: &str,
+    credentials: &[gr_config::file::Credential],
+) -> Result<String, ApplyError> {
+    let entries = credentials.iter().map(|credential| {
+        let fields = credential_fields(credential)
+            .into_iter()
+            .map(|(key, value)| {
+                let value = jsonc_parser::cst::CstInputValue::String(value.to_owned());
+                (key.to_owned(), value)
+            });
+        jsonc_parser::cst::CstInputValue::Object(fields.collect())
+    });
+    let list = jsonc_parser::cst::CstInputValue::Array(entries.collect());
+    set_jsonc_entry(text, "upstream_credentials", name, list)
 }
 
 /// Why the configuration file wasn't edited.
@@ -695,6 +986,245 @@ mod tests {
         );
         assert!(matches!(
             super::add_repository(crate::Format::Yaml, "{}", &rule),
+            Err(super::Error::Yaml)
+        ));
+    }
+
+    #[test]
+    fn a_rewrite_goes_in_first() {
+        let rewrite = gr_config::file::Rewrite {
+            path: "/new/*".to_owned(),
+            url: "git@github.com:new/*".to_owned(),
+        };
+        let paths = |format: crate::Format, text: &str| -> Vec<String> {
+            let rewrites = format.parse(text).unwrap().rewrites;
+            rewrites.into_iter().map(|rewrite| rewrite.path).collect()
+        };
+        let toml = indoc::indoc! {r#"
+            listen = "127.0.0.1:2222" # here
+
+            # the first rewrite
+            [[rewrites]]
+            path = "/gh/*"
+            url = "git@github.com:*"
+
+            [limits]
+            connections = 2
+        "#};
+        let added = super::add_rewrite(crate::Format::Toml, toml, &rewrite).unwrap();
+        assert_eq!(paths(crate::Format::Toml, &added), ["/new/*", "/gh/*"]);
+        assert_eq!(
+            crate::Format::Toml.parse(&added).unwrap().rewrites[0],
+            rewrite
+        );
+        assert!(
+            added.contains("# here") && added.contains("# the first rewrite"),
+            "{added}"
+        );
+        assert!(added.find("/new/*").unwrap() < added.find("# the first rewrite").unwrap());
+        assert!(
+            added.find("[limits]").unwrap() > added.find("/gh/*").unwrap(),
+            "{added}"
+        );
+        let alone = super::add_rewrite(crate::Format::Toml, "listen = \"127.0.0.1:1\"\n", &rewrite);
+        assert_eq!(paths(crate::Format::Toml, &alone.unwrap()), ["/new/*"]);
+
+        let jsonc = indoc::indoc! {r#"
+            {
+              // the rewrites
+              "rewrites": [
+                {"path": "/gh/*", "url": "git@github.com:*"}, // the first
+              ],
+            }
+        "#};
+        let added = super::add_rewrite(crate::Format::Jsonc, jsonc, &rewrite).unwrap();
+        assert_eq!(paths(crate::Format::Jsonc, &added), ["/new/*", "/gh/*"]);
+        assert!(added.contains("// the rewrites") && added.contains("// the first"));
+        let alone = super::add_rewrite(crate::Format::Jsonc, "{}", &rewrite).unwrap();
+        assert_eq!(paths(crate::Format::Jsonc, &alone), ["/new/*"]);
+        assert!(matches!(
+            super::add_rewrite(crate::Format::Yaml, "{}", &rewrite),
+            Err(super::Error::Yaml)
+        ));
+    }
+
+    #[test]
+    fn a_host_is_set_in_place_of_what_was_there() {
+        let host = gr_config::file::Host {
+            case: Some(gr_config::file::Case::Insensitive),
+            leading_slash: None,
+            git_suffix: Some(gr_config::file::GitSuffix::Ignored),
+            keys: vec![
+                "ssh-ed25519 AAAA one".to_owned(),
+                "ssh-ed25519 BBBB two".to_owned(),
+            ],
+        };
+        let toml = indoc::indoc! {r#"
+            listen = "127.0.0.1:2222" # here
+
+            # the forge
+            [hosts."git.example"]
+            case = "sensitive"
+            leading_slash = "ignored"
+
+            # another
+            [hosts."other.example"]
+            case = "insensitive"
+
+            [limits]
+            connections = 2
+        "#};
+        // An entry that is there is replaced whole, where it was, under its comment.
+        let set = super::set_host(crate::Format::Toml, toml, "git.example", &host).unwrap();
+        let hosts = crate::Format::Toml.parse(&set).unwrap().hosts;
+        assert_eq!(hosts["git.example"], host);
+        assert_eq!(
+            hosts["other.example"].case,
+            Some(gr_config::file::Case::Insensitive)
+        );
+        assert!(set.contains("# here") && set.contains("# the forge") && set.contains("# another"));
+        let forge = set.find("[hosts.\"git.example\"]").unwrap();
+        assert!(set.find("# the forge").unwrap() < forge, "{set}");
+        assert!(forge < set.find("# another").unwrap(), "{set}");
+        assert!(
+            set.find("[limits]").unwrap() > set.find("other.example").unwrap(),
+            "{set}"
+        );
+        // A key is on a line of its own.
+        assert!(
+            set.contains("keys = [\n    \"ssh-ed25519 AAAA one\",\n"),
+            "{set}"
+        );
+        // A new host goes with the others, and a file with none gets its first.
+        let added = super::set_host(crate::Format::Toml, toml, "new.example", &host).unwrap();
+        assert_eq!(crate::Format::Toml.parse(&added).unwrap().hosts.len(), 3);
+        assert!(
+            added.find("[limits]").unwrap() > added.find("new.example").unwrap(),
+            "{added}"
+        );
+        let alone = "listen = \"127.0.0.1:1\"\n";
+        let alone = super::set_host(crate::Format::Toml, alone, "new.example", &host).unwrap();
+        assert_eq!(
+            crate::Format::Toml.parse(&alone).unwrap().hosts["new.example"],
+            host
+        );
+        assert!(!alone.contains("[hosts]\n"), "{alone}");
+        let inline = "hosts = { \"a.example\" = { case = \"sensitive\" } }\n";
+        let set = super::set_host(crate::Format::Toml, inline, "a.example", &host).unwrap();
+        assert_eq!(
+            crate::Format::Toml.parse(&set).unwrap().hosts["a.example"],
+            host
+        );
+
+        let jsonc = indoc::indoc! {r#"
+            {
+              "hosts": {
+                // the forge
+                "git.example": {"case": "sensitive"},
+              },
+            }
+        "#};
+        let set = super::set_host(crate::Format::Jsonc, jsonc, "git.example", &host).unwrap();
+        assert_eq!(
+            crate::Format::Jsonc.parse(&set).unwrap().hosts["git.example"],
+            host
+        );
+        assert!(set.contains("// the forge"), "{set}");
+        let added = super::set_host(crate::Format::Jsonc, &set, "new.example", &host).unwrap();
+        assert_eq!(crate::Format::Jsonc.parse(&added).unwrap().hosts.len(), 2);
+        let alone = super::set_host(crate::Format::Jsonc, "{}", "new.example", &host).unwrap();
+        assert_eq!(
+            crate::Format::Jsonc.parse(&alone).unwrap().hosts["new.example"],
+            host
+        );
+        assert!(matches!(
+            super::set_host(crate::Format::Yaml, "{}", "x", &host),
+            Err(super::Error::Yaml)
+        ));
+        assert!(super::set_host(crate::Format::Toml, "hosts = 1\n", "x", &host).is_err());
+    }
+
+    #[test]
+    fn a_list_of_credentials_is_set_in_place_of_what_was_there() {
+        let credentials = vec![
+            gr_config::file::Credential {
+                agent: Some("SHA256:abc".to_owned()),
+                key_file: None,
+                passphrase_env: None,
+            },
+            gr_config::file::Credential {
+                agent: None,
+                key_file: Some("~/.ssh/deploy".to_owned()),
+                passphrase_env: Some("DEPLOY_PASSPHRASE".to_owned()),
+            },
+        ];
+        let toml = indoc::indoc! {r#"
+            listen = "127.0.0.1:2222" # here
+
+            [upstream_credentials]
+            # mine
+            me = [{ agent = "*" }]
+            # theirs
+            deploy = [{ key_file = "k" }]
+
+            [limits]
+            connections = 2
+        "#};
+        let lists =
+            |format: crate::Format, text: &str| format.parse(text).unwrap().upstream_credentials;
+        let set = super::set_upstream_credentials(crate::Format::Toml, toml, "me", &credentials);
+        let set = set.unwrap();
+        assert_eq!(lists(crate::Format::Toml, &set)["me"], credentials);
+        assert_eq!(lists(crate::Format::Toml, &set)["deploy"].len(), 1);
+        assert!(set.contains("# here") && set.contains("# mine") && set.contains("# theirs"));
+        assert!(
+            set.find("# mine").unwrap() < set.find("SHA256:abc").unwrap(),
+            "{set}"
+        );
+        assert!(
+            set.find("SHA256:abc").unwrap() < set.find("# theirs").unwrap(),
+            "{set}"
+        );
+        // A new list goes with the others, and a file with none gets its first.
+        let added = super::set_upstream_credentials(crate::Format::Toml, toml, "new", &credentials);
+        let added = added.unwrap();
+        assert_eq!(lists(crate::Format::Toml, &added).len(), 3);
+        assert!(
+            added.find("[limits]").unwrap() > added.find("SHA256:abc").unwrap(),
+            "{added}"
+        );
+        let alone = "listen = \"127.0.0.1:1\"\n";
+        let alone =
+            super::set_upstream_credentials(crate::Format::Toml, alone, "new", &credentials);
+        assert_eq!(
+            lists(crate::Format::Toml, &alone.unwrap())["new"],
+            credentials
+        );
+        // A list written as tables of its own is replaced too.
+        let tables = "[[upstream_credentials.me]]\nagent = \"*\"\n";
+        let set = super::set_upstream_credentials(crate::Format::Toml, tables, "me", &credentials);
+        assert_eq!(lists(crate::Format::Toml, &set.unwrap())["me"], credentials);
+
+        let jsonc = indoc::indoc! {r#"
+            {
+              "upstream_credentials": {
+                // mine
+                "me": [{"agent": "*"}],
+              },
+            }
+        "#};
+        let set = super::set_upstream_credentials(crate::Format::Jsonc, jsonc, "me", &credentials);
+        let set = set.unwrap();
+        assert_eq!(lists(crate::Format::Jsonc, &set)["me"], credentials);
+        assert!(set.contains("// mine"), "{set}");
+        let alone =
+            super::set_upstream_credentials(crate::Format::Jsonc, "{}", "new", &credentials);
+        assert_eq!(
+            lists(crate::Format::Jsonc, &alone.unwrap())["new"],
+            credentials
+        );
+        assert!(matches!(
+            super::set_upstream_credentials(crate::Format::Yaml, "{}", "x", &credentials),
             Err(super::Error::Yaml)
         ));
     }
