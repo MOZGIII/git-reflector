@@ -91,6 +91,21 @@
         }
       }
     },
+    "/metrics": {
+      "get": {
+        "summary": "The metrics",
+        "description": "What the reflector counted since it started: connections, logins, requests, upstream connects and failures, relayed bytes and reloads, in the Prometheus text format. The same page the `metrics_listen` listener serves, whether or not that listener runs.",
+        "operationId": "getMetrics",
+        "responses": {
+          "200": {
+            "description": "`text/plain; version=0.0.4`: the metrics.",
+            "content": {
+              "text/plain; charset=utf-8": {}
+            }
+          }
+        }
+      }
+    },
     "/prompts/{id}": {
       "post": {
         "summary": "Answer a prompt",

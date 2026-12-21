@@ -170,6 +170,9 @@ enum ControlCommand {
         prompts: bool,
     },
 
+    /// Prints the reflector's metrics as they are now, in the Prometheus text format.
+    Metrics,
+
     /// Stops keeping a key that belongs to no identity.
     ForgetKey {
         /// The unknown key's name, as the state has it.
@@ -660,6 +663,13 @@ fn control(
             ControlCommand::State => {
                 let snapshot = client.state().await?;
                 print(&gr_control_state::Message::Snapshot(snapshot))?;
+            }
+            ControlCommand::Metrics => {
+                let page = client.metrics().await?;
+                std::io::stdout()
+                    .lock()
+                    .write_all(page.as_bytes())
+                    .map_err(ControlCommandError::Output)?;
             }
             ControlCommand::ForgetKey { id } => client.forget_unknown_key(id).await?,
             ControlCommand::AddKey {

@@ -348,22 +348,26 @@ pub async fn start(
     let limits = gr_ssh_server_bringup::limits(&config.limits);
     // The configuration was loaded just before this, which is as close as its time is known.
     let loaded_at = std::time::SystemTime::now();
-    let metrics = match config.metrics_listen {
-        Some(listen) => Some(gr_metrics_bringup::start(listen, version, loaded_at).await?),
-        None => None,
-    };
-    // Without metrics, what the server and the reloader report is dropped.
+    // The recorder is there if anything serves it: the metrics listener, or the control API.
+    // Without either, what the server and the reloader report is dropped.
+    let recorder = (config.metrics_listen.is_some() || config.control_socket.is_some())
+        .then(|| gr_metrics_bringup::recorder(version, loaded_at));
     let (server_metrics, reload_metrics): (
         std::sync::Arc<dyn gr_ssh_server::Metrics>,
         std::sync::Arc<dyn gr_config_reload::Metrics>,
-    ) = match &metrics {
-        Some(metrics) => (
-            std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(&metrics.recorder),
-            std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(&metrics.recorder),
+    ) = match &recorder {
+        Some(recorder) => (
+            std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(recorder),
+            std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(recorder),
         ),
         None => (std::sync::Arc::new(()), std::sync::Arc::new(())),
     };
-    let metrics_listener = metrics.map(|metrics| metrics.listener);
+    let metrics_listener = match (config.metrics_listen, &recorder) {
+        (Some(listen), Some(recorder)) => {
+            Some(gr_metrics_bringup::start(listen, std::sync::Arc::clone(recorder)).await?)
+        }
+        _ => None,
+    };
     // The control API starts before there is anything to change the settings with, and is
     // handed it once there is.
     let late_settings = std::sync::Arc::new(settings::Late::default());
@@ -372,6 +376,18 @@ pub async fn start(
             socket.clone(),
             version,
             std::sync::Arc::<settings::Late>::clone(&late_settings),
+            gr_control_http::MetricsPage {
+                content_type: gr_metrics_prometheus::CONTENT_TYPE,
+                render: {
+                    let recorder = recorder.clone();
+                    std::sync::Arc::new(move || {
+                        recorder
+                            .as_ref()
+                            .map(|recorder| recorder.render())
+                            .unwrap_or_default()
+                    })
+                },
+            },
         )
         .await
         {

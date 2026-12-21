@@ -24,6 +24,33 @@ pub struct Api {
 
     /// The prompts that wait for an answer.
     pub prompts: gr_control_prompts::Prompts,
+
+    /// The reflector's metrics.
+    pub metrics: MetricsPage,
+}
+
+/// The reflector's metrics, as a page to serve.
+#[derive(Clone)]
+pub struct MetricsPage {
+    /// The `Content-Type` of what `render` returns.
+    pub content_type: &'static str,
+
+    /// Renders the metrics as they are now.
+    pub render: std::sync::Arc<dyn Fn() -> String + Send + Sync>,
+}
+
+impl std::fmt::Debug for MetricsPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MetricsPage")
+            .field("content_type", &self.content_type)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `GET` [`gr_control_http_types::METRICS_PATH`]: the metrics as they are now.
+async fn metrics(axum::extract::State(api): axum::extract::State<Api>) -> axum::response::Response {
+    let headers = [(axum::http::header::CONTENT_TYPE, api.metrics.content_type)];
+    axum::response::IntoResponse::into_response((headers, (api.metrics.render)()))
 }
 
 /// Changes the reflector's settings, a layer at a time. A change that is made is in the state
@@ -415,6 +442,23 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                     .response_with::<404, axum::Json<gr_control_http_types::ErrorResponse>, _>(
                         |response| response.description("No transfer of that name is in progress."),
                     )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::METRICS_PATH,
+            aide::axum::routing::get_with(metrics, |operation| {
+                operation
+                    .id("getMetrics")
+                    .summary("The metrics")
+                    .description(
+                        "What the reflector counted since it started: connections, logins, \
+                         requests, upstream connects and failures, relayed bytes and reloads, \
+                         in the Prometheus text format. The same page the `metrics_listen` \
+                         listener serves, whether or not that listener runs.",
+                    )
+                    .response_with::<200, String, _>(|response| {
+                        response.description("`text/plain; version=0.0.4`: the metrics.")
+                    })
             }),
         )
         .api_route(

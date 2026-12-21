@@ -249,6 +249,7 @@ checked with everything else, and one the settings wouldn't be valid with isn't 
 | `POST /layers/runtime/repositories` | Adds an access rule to the runtime layer, ahead of its others |
 | `DELETE /layers/runtime` | Empties the runtime layer |
 | `POST /reset` | Puts the settings back to the configuration file's: empties the runtime layer and reads the file anew, with connections and transfers going on |
+| `GET /metrics` | The metrics, in the Prometheus text format, whether or not `metrics_listen` is set |
 | `GET /openapi.json` | The API's description |
 
 A change to the settings answers with the revision that has it.
@@ -261,8 +262,8 @@ one run of the reflector, and revisions and transfer names mean nothing across r
 [`api/control.openapi.json`](api/control.openapi.json) is the same description, for clients not
 built from this code. The `git-reflector control` subcommands use the API and print JSON:
 `state`, `follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`,
-`add-key <layer> <identity> <key>`, `remove-identity <identity>`, `add-rule`, `clear` and
-`reset`; and `curl --unix-socket control.sock
+`add-key <layer> <identity> <key>`, `remove-identity <identity>`, `add-rule`, `clear`, `reset`
+and `metrics`; and `curl --unix-socket control.sock
 http://localhost/state` reads it with no client at all.
 
 ## Running as a service

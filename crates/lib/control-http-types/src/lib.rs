@@ -11,6 +11,9 @@ pub const STATE_STREAM_PATH: &str = "/state/stream";
 /// The path of one transfer: the transfers' path, then the transfer's name.
 pub const TRANSFER_PATH: &str = "/transfers/{id}";
 
+/// The path of the reflector's metrics, in the Prometheus text format.
+pub const METRICS_PATH: &str = "/metrics";
+
 /// The path of one prompt: the prompts' path, then the prompt's name.
 pub const PROMPT_PATH: &str = "/prompts/{id}";
 

@@ -225,6 +225,14 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         let mode = std::fs::metadata(&socket).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
 
+        // The metrics are on the socket too, the same ones the listener serves.
+        let (status, page) = unix_http(&socket, "GET", "/metrics", None).await;
+        assert_eq!(status, "200 OK");
+        assert!(
+            page.contains("git_reflector_logins_total{result=\"accepted\"} 1"),
+            "{page}"
+        );
+
         // The settings are the configuration file's, each item from that layer.
         let at_first = settings(&socket).await;
         assert_eq!(at_first["layers"][0]["name"], "config");

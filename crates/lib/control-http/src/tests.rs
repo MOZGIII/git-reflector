@@ -43,6 +43,10 @@ impl Served {
                 std::sync::Arc::clone(&store),
                 gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap(),
             ),
+            metrics: super::MetricsPage {
+                content_type: "text/plain; version=0.0.4; charset=utf-8",
+                render: std::sync::Arc::new(|| "up 1\n".to_owned()),
+            },
             store,
         };
         let task = tokio::spawn(super::serve_unix(listener, uid, api.clone(), "1.2.3"));
@@ -298,7 +302,7 @@ async fn a_transfer_is_terminated_by_its_name() {
 #[tokio::test(flavor = "multi_thread")]
 async fn other_paths_and_methods_are_refused_as_json() {
     let served = Served::start("refused");
-    for path in ["/", "/state/", "/transfers", "/transfers/1/x", "/metrics"] {
+    for path in ["/", "/state/", "/transfers", "/transfers/1/x", "/stats"] {
         let (status, body) = served.request("GET", path).await;
         assert_eq!(status, "HTTP/1.1 404 Not Found", "{path}");
         assert_eq!(
@@ -340,6 +344,7 @@ async fn the_description_names_every_path_and_the_messages() {
             "/layers/{layer}/identities/{identity}",
             "/layers/{layer}/identities/{identity}/keys",
             "/layers/{layer}/repositories",
+            "/metrics",
             "/prompts/{id}",
             "/reset",
             "/state",
@@ -511,6 +516,24 @@ async fn a_prompt_is_asked_only_while_a_stream_answers_prompts_and_is_answered_b
         .await
         .expect("the answerer outlived its stream");
     drop(plain);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_metrics_are_served_as_they_are_rendered() {
+    let served = Served::start("metrics");
+    let mut stream = tokio::net::UnixStream::connect(&served.path).await.unwrap();
+    stream
+        .write_all(b"GET /metrics HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+    assert!(
+        response.contains("content-type: text/plain; version=0.0.4; charset=utf-8\r\n"),
+        "{response}"
+    );
+    assert!(response.ends_with("\r\n\r\nup 1\n"), "{response}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

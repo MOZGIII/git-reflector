@@ -389,6 +389,9 @@ STATE=$(control state 2>&1 || true)
 if grep -q "\"unknown_keys\":{\"1\":{\"key\":\"$(cut -d' ' -f1,2 "$W/stranger.pub")\"" <<<"$STATE" && grep -q '"last_user":"git"' <<<"$STATE"; then
   ok "the key it offered is in the state"
 else bad "the unknown key isn't in the state"; echo "       $STATE"; fi
+if control metrics 2>/dev/null | grep -q '^git_reflector_requests_total{service="git-upload-pack",decision="allow",identity="alice"} [1-9]'; then
+  ok "the metrics are on the control socket too"
+else bad "the metrics over the control API"; fi
 # The stranger becomes a guest for a while: a key and a rule in the runtime layer.
 ADDED=$(control add-key runtime guest "$(cat "$W/stranger.pub")" 2>&1 || true)
 if grep -q '^{"revision":[0-9]*}$' <<<"$ADDED"; then ok "a key is added to the runtime layer"; else bad "adding a key"; echo "       $ADDED"; fi
