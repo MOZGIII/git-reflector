@@ -21,6 +21,16 @@ pub type ServerStream = platform::ServerStream;
 /// A connection, as the connecting end has it.
 pub type ClientStream = platform::ClientStream;
 
+/// What serving and asking over a connection take of it. Each platform's streams are held
+/// to it here, where both platforms' code is built, and not only where they are used.
+const fn is_a_connection<Stream>()
+where
+    Stream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+}
+const _: () = is_a_connection::<ServerStream>();
+const _: () = is_a_connection::<ClientStream>();
+
 /// Why an endpoint couldn't be listened on.
 #[derive(Debug, thiserror::Error)]
 pub enum BindError {

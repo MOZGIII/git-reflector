@@ -1,21 +1,27 @@
 //! The endpoint as a Windows named pipe. A pipe has a name and no file, so the endpoint's
 //! path is turned into a name, the same way on both ends.
 //!
-//! The pipe is made with the security Windows gives a pipe by default: its maker, the
-//! administrators and the system may use it in full, and everyone else may only read from
-//! it. That keeps other users from sending a request, and doesn't keep them from connecting
-//! and holding a connection, or from making a pipe of this name while the reflector isn't
-//! running: a pipe for its maker alone takes a security descriptor, which takes calls this
-//! workspace's ban on `unsafe` rules out. Clients on other machines are refused.
+//! The pipe is for its owner alone: its security descriptor grants access to the owner and
+//! to nobody else, so another user can't open it at all, to send a request or to hold a
+//! connection. Clients on other machines are refused. What it doesn't cover is a pipe of
+//! this name that somebody else made while the reflector wasn't running: the reflector then
+//! finds the name in use and doesn't start, and a client that connects isn't told whose
+//! pipe it reached.
 
 /// A connection, as the listening end has it.
-pub type ServerStream = tokio::net::windows::named_pipe::NamedPipeServer;
+pub type ServerStream = interprocess::os::windows::named_pipe::tokio::DuplexPipeStream<
+    interprocess::os::windows::named_pipe::pipe_mode::Bytes,
+>;
 
 /// A connection, as the connecting end has it.
 pub type ClientStream = tokio::net::windows::named_pipe::NamedPipeClient;
 
 /// Where pipes are named.
 const PIPE_PREFIX: &str = r"\\.\pipe\";
+
+/// The pipe's security, in the security descriptor string format: a protected list of who
+/// may use it, with one entry that gives the pipe's owner everything.
+const OWNER_ONLY: &widestring::U16CStr = widestring::u16cstr!("D:P(A;;GA;;;OW)");
 
 /// What Windows answers a client with when every instance of a pipe is taken.
 const ERROR_PIPE_BUSY: i32 = 231;
@@ -46,65 +52,52 @@ fn pipe_name(path: &std::path::Path) -> std::ffi::OsString {
 /// A named pipe that is listened on.
 #[derive(Debug)]
 pub struct Listener {
-    /// The pipe's name.
-    name: std::ffi::OsString,
-
-    /// The instance the next client connects to, made ahead so that a client finds one.
-    next: Option<ServerStream>,
+    /// The pipe.
+    listener: interprocess::os::windows::named_pipe::tokio::PipeListener<
+        interprocess::os::windows::named_pipe::pipe_mode::Bytes,
+        interprocess::os::windows::named_pipe::pipe_mode::Bytes,
+    >,
 }
 
 impl Listener {
     /// Listens on the pipe for the endpoint at `path`, as its first instance: a pipe of that
     /// name that is there already is somebody else's.
     pub async fn bind(path: &std::path::Path) -> Result<Self, crate::BindError> {
-        let name = pipe_name(path);
-        let first = tokio::net::windows::named_pipe::ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&name)
+        let failed = |error| crate::BindError::Io {
+            path: path.to_owned(),
+            error,
+        };
+        let name = widestring::U16CString::from_os_str(pipe_name(path)).map_err(|error| {
+            failed(std::io::Error::new(std::io::ErrorKind::InvalidInput, error))
+        })?;
+        let owner_only =
+            interprocess::os::windows::security_descriptor::SecurityDescriptor::deserialize(
+                OWNER_ONLY,
+            )
+            .map_err(failed)?;
+        let listener = interprocess::os::windows::named_pipe::PipeListenerOptions::new()
+            .path(name.as_ucstr())
+            .security_descriptor(Some(owner_only))
+            .create_tokio_duplex::<interprocess::os::windows::named_pipe::pipe_mode::Bytes>()
             .map_err(|error| {
                 if error.kind() == std::io::ErrorKind::PermissionDenied {
                     crate::BindError::InUse(path.to_owned())
                 } else {
-                    crate::BindError::Io {
-                        path: path.to_owned(),
-                        error,
-                    }
+                    failed(error)
                 }
             })?;
-        Ok(Self {
-            name,
-            next: Some(first),
-        })
+        Ok(Self { listener })
     }
 
     /// The next connection.
     pub async fn accept(&mut self) -> ServerStream {
         loop {
-            let instance = match self.next.take() {
-                Some(instance) => instance,
-                None => {
-                    let made =
-                        tokio::net::windows::named_pipe::ServerOptions::new().create(&self.name);
-                    match made {
-                        Ok(instance) => instance,
-                        Err(error) => {
-                            tracing::warn!("making a control pipe instance: {error}");
-                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                            continue;
-                        }
-                    }
+            match self.listener.accept().await {
+                Ok(stream) => return stream,
+                Err(error) => {
+                    tracing::warn!("accepting a control connection: {error}");
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                 }
-            };
-            match instance.connect().await {
-                Ok(()) => {
-                    // The instance for the client after this one; if it can't be made now,
-                    // it is tried again when that client is waited for.
-                    self.next = tokio::net::windows::named_pipe::ServerOptions::new()
-                        .create(&self.name)
-                        .ok();
-                    return instance;
-                }
-                Err(error) => tracing::warn!("accepting a control connection: {error}"),
             }
         }
     }

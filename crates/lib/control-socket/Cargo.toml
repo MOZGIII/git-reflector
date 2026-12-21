@@ -9,6 +9,10 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["net", "time"] }
 tracing = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+interprocess = { workspace = true, features = ["tokio"] }
+widestring = { workspace = true }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread"] }
 
