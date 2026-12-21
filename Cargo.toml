@@ -14,6 +14,7 @@ gr-config-bringup = { path = "crates/lib/config-bringup" }
 gr-config-loader = { path = "crates/lib/config-loader" }
 gr-config-reload = { path = "crates/lib/config-reload" }
 gr-config-reload-bringup = { path = "crates/lib/config-reload-bringup" }
+gr-control-state = { path = "crates/lib/control-state" }
 gr-git-push-inspection = { path = "crates/lib/git-push-inspection" }
 gr-metrics-bringup = { path = "crates/lib/metrics-bringup" }
 gr-metrics-http = { path = "crates/lib/metrics-http" }

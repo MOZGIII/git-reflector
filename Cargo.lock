@@ -1015,6 +1015,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-control-store"
+version = "0.1.0"
+dependencies = [
+ "gr-control-state",
+ "tokio",
+]
+
+[[package]]
 name = "gr-git-push-inspection"
 version = "0.1.0"
 dependencies = [
