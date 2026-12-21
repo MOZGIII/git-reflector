@@ -171,11 +171,19 @@ enum Operation {
     Write,
 }
 
+/// What to do about a configuration file that wasn't found.
+fn find_config_hint(error: &gr_config_bringup::FindError) -> &'static str {
+    match error {
+        gr_config_bringup::FindError::NoDefaultDir(_) => "pass --config",
+        gr_config_bringup::FindError::NoFile { .. } => "run `git-reflector init`, or pass --config",
+    }
+}
+
 /// Why a command failed.
 #[derive(Debug, thiserror::Error)]
 enum CliError {
     /// There is no configuration file to use.
-    #[error(transparent)]
+    #[error("{0}; {hint}", hint = find_config_hint(.0))]
     FindConfig(#[from] gr_config_bringup::FindError),
 
     /// `serve` failed.
@@ -239,8 +247,8 @@ enum ServeCommandError {
 #[derive(Debug, thiserror::Error)]
 enum InitCommandError {
     /// No configuration file was named, and the platform has no configuration directory.
-    #[error(transparent)]
-    NoConfigDir(#[from] gr_config_bringup::NoConfigDirError),
+    #[error("{0}; pass --config")]
+    NoConfigDir(#[from] gr_config_bringup::NoDefaultDirError),
 
     /// The starter configuration couldn't be written.
     #[error(transparent)]
@@ -501,9 +509,13 @@ fn validate(
 /// Why the policy refuses what `check` asks about.
 #[derive(Debug, thiserror::Error)]
 enum DenialError {
-    /// The policy refuses the request.
+    /// The policy refuses the fetch.
     #[error(transparent)]
-    Policy(#[from] gr_policy::DenyError),
+    Read(#[from] gr_policy::DecideReadError),
+
+    /// The policy refuses the push.
+    #[error(transparent)]
+    Write(#[from] gr_policy::DecideWriteError),
 
     /// The rule doesn't let the push change the ref.
     #[error(transparent)]
@@ -537,15 +549,11 @@ fn check(
     let policy = &config.policy;
     let decision = (|| match operation {
         Operation::Read => {
-            let (repo, grant) = policy
-                .decide_read(identity, path)
-                .map_err(|denied| denied.error)?;
+            let (repo, grant) = policy.decide_read(identity, path)?;
             Ok::<_, DenialError>((repo, grant.index, grant.rule))
         }
         Operation::Write => {
-            let (repo, grant) = policy
-                .decide_write(identity, path)
-                .map_err(|denied| denied.error)?;
+            let (repo, grant) = policy.decide_write(identity, path)?;
             if let Some(refname) = refname {
                 grant
                     .push

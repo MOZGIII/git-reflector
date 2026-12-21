@@ -13,23 +13,23 @@ pub fn load(
 
 /// The platform has no configuration directory to look in.
 #[derive(Debug, thiserror::Error)]
-#[error("no configuration directory on this platform; pass --config")]
-pub struct NoConfigDirError;
+#[error("no configuration directory on this platform")]
+pub struct NoDefaultDirError;
 
 /// Why no configuration file was found.
 #[derive(Debug, thiserror::Error)]
 pub enum FindError {
     /// No configuration file was named, and the platform has no configuration directory.
     #[error(transparent)]
-    NoConfigDir(#[from] NoConfigDirError),
+    NoDefaultDir(#[from] NoDefaultDirError),
 
     /// No configuration file was named, and the configuration directory has none.
     #[error(
-        "no configuration in {} (looked for {}); run `git-reflector init`, or pass --config",
+        "no configuration in {} (looked for {})",
         dir.display(),
         gr_config_loader::FILE_NAMES.join(", ")
     )]
-    NoConfig {
+    NoFile {
         /// The configuration directory.
         dir: std::path::PathBuf,
     },
@@ -46,18 +46,18 @@ pub fn find(
             shadowed: Vec::new(),
         });
     }
-    let dir = gr_config_loader::default_dir().ok_or(NoConfigDirError)?;
-    gr_config_loader::locate(&dir).ok_or(FindError::NoConfig { dir })
+    let dir = gr_config_loader::default_dir().ok_or(NoDefaultDirError)?;
+    gr_config_loader::locate(&dir).ok_or(FindError::NoFile { dir })
 }
 
 /// Where a starter configuration goes: `explicit` if one is named, or else its place in the
 /// platform's configuration directory.
 pub fn starter_config_path(
     explicit: Option<std::path::PathBuf>,
-) -> Result<std::path::PathBuf, NoConfigDirError> {
+) -> Result<std::path::PathBuf, NoDefaultDirError> {
     if let Some(path) = explicit {
         return Ok(path);
     }
-    let dir = gr_config_loader::default_dir().ok_or(NoConfigDirError)?;
+    let dir = gr_config_loader::default_dir().ok_or(NoDefaultDirError)?;
     Ok(gr_starter_config::path_in(&dir))
 }

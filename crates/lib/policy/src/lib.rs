@@ -59,30 +59,58 @@ pub enum AuthorizeWriteError {
     },
 }
 
-/// A request the policy refuses.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Denied {
-    /// The repository the request path names, if it names one.
-    pub repo: Option<gr_repo_url::Url>,
-
-    /// Why the request is refused.
-    pub error: DenyError,
+impl AuthorizeWriteError {
+    /// The repository the identity asked for.
+    pub fn repo(&self) -> &gr_repo_url::Url {
+        match self {
+            Self::NoRule(error) => &error.repo,
+            Self::ReadOnly { repo, .. } => repo,
+        }
+    }
 }
 
-/// Why the policy refuses a request.
+/// Why the policy refuses a fetch.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum DenyError {
+pub enum DecideReadError {
     /// The request path names no repository.
     #[error(transparent)]
     Resolve(#[from] rewrite::ResolveError),
 
     /// No rule lets the identity fetch from the repository.
     #[error(transparent)]
-    Read(#[from] NoRuleError),
+    NoRule(#[from] NoRuleError),
+}
+
+impl DecideReadError {
+    /// The repository the request path names, if it names one.
+    pub fn repo(&self) -> Option<&gr_repo_url::Url> {
+        match self {
+            Self::Resolve(_) => None,
+            Self::NoRule(error) => Some(&error.repo),
+        }
+    }
+}
+
+/// Why the policy refuses a push.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DecideWriteError {
+    /// The request path names no repository.
+    #[error(transparent)]
+    Resolve(#[from] rewrite::ResolveError),
 
     /// No rule lets the identity push to the repository.
     #[error(transparent)]
-    Write(#[from] AuthorizeWriteError),
+    Authorize(#[from] AuthorizeWriteError),
+}
+
+impl DecideWriteError {
+    /// The repository the request path names, if it names one.
+    pub fn repo(&self) -> Option<&gr_repo_url::Url> {
+        match self {
+            Self::Resolve(_) => None,
+            Self::Authorize(error) => Some(error.repo()),
+        }
+    }
 }
 
 impl<Credential> Policy<Credential> {
@@ -92,18 +120,10 @@ impl<Credential> Policy<Credential> {
         &self,
         identity: &IdentityName,
         request: &str,
-    ) -> Result<(gr_repo_url::Url, access::ReadGrant<'_, Credential>), Box<Denied>> {
-        let repo = self.resolve(request).map_err(|error| Denied {
-            repo: None,
-            error: error.into(),
-        })?;
-        match self.authorize_read(identity, &repo) {
-            Ok(grant) => Ok((repo, grant)),
-            Err(error) => Err(Box::new(Denied {
-                repo: Some(repo),
-                error: error.into(),
-            })),
-        }
+    ) -> Result<(gr_repo_url::Url, access::ReadGrant<'_, Credential>), DecideReadError> {
+        let repo = self.resolve(request)?;
+        let grant = self.authorize_read(identity, &repo)?;
+        Ok((repo, grant))
     }
 
     /// Decides a push by `identity` to the repository the request path `request` names: the
@@ -112,18 +132,10 @@ impl<Credential> Policy<Credential> {
         &self,
         identity: &IdentityName,
         request: &str,
-    ) -> Result<(gr_repo_url::Url, access::WriteGrant<'_, Credential>), Box<Denied>> {
-        let repo = self.resolve(request).map_err(|error| Denied {
-            repo: None,
-            error: error.into(),
-        })?;
-        match self.authorize_write(identity, &repo) {
-            Ok(grant) => Ok((repo, grant)),
-            Err(error) => Err(Box::new(Denied {
-                repo: Some(repo),
-                error: error.into(),
-            })),
-        }
+    ) -> Result<(gr_repo_url::Url, access::WriteGrant<'_, Credential>), DecideWriteError> {
+        let repo = self.resolve(request)?;
+        let grant = self.authorize_write(identity, &repo)?;
+        Ok((repo, grant))
     }
 
     /// This policy with each access rule's credential replaced by what `map` makes of it.
@@ -311,13 +323,16 @@ mod tests {
 
         // A refusal says whether the path named a repository.
         let nowhere = p.decide_read(&id("alice"), "/nowhere/x").unwrap_err();
-        assert_eq!(nowhere.repo, None);
-        assert!(matches!(nowhere.error, crate::DenyError::Resolve(_)));
+        assert_eq!(nowhere.repo(), None);
+        assert!(matches!(nowhere, crate::DecideReadError::Resolve(_)));
         let read_only = p
             .decide_write(&id("bob"), "/github/myorg/backend")
             .unwrap_err();
-        assert!(read_only.repo.is_some());
-        assert!(matches!(read_only.error, crate::DenyError::Write(_)));
+        assert_eq!(
+            read_only.repo(),
+            Some(&p.resolve("/github/myorg/backend").unwrap())
+        );
+        assert!(matches!(read_only, crate::DecideWriteError::Authorize(_)));
     }
 
     #[test]

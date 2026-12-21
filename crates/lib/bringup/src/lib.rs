@@ -245,8 +245,9 @@ pub enum RunError {
     End(#[from] EndError),
 }
 
-/// Runs a reflector from [`start`] to its end. Stop signals stop it: the first one gracefully,
-/// and a second one, or `grace` later, at once.
+/// Runs a reflector from [`start`] to its end. Stop signals stop it, as
+/// [`gr_shutdown_signals::watch`] turns them into a graceful stop and a forced one, with `grace`
+/// between the two at most.
 pub async fn run(
     config_path: std::path::PathBuf,
     loaded: Loaded,

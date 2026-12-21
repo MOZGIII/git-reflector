@@ -276,9 +276,13 @@ enum RefusalError {
     #[error(transparent)]
     Command(#[from] crate::command::ParseError),
 
-    /// The policy refuses the request.
+    /// The policy refuses the fetch.
     #[error(transparent)]
-    Policy(#[from] gr_policy::DenyError),
+    Read(#[from] gr_policy::DecideReadError),
+
+    /// The policy refuses the push.
+    #[error(transparent)]
+    Write(#[from] gr_policy::DecideWriteError),
 }
 
 /// A refused request: how far it had got, and why it went no further.
@@ -308,34 +312,29 @@ fn decide(
         }
     };
     let path = command.path.as_str();
-    let decided = match command.service {
-        crate::command::GitService::UploadPack => policy
-            .decide_read(identity, path)
-            .map(|(repo, grant)| (repo, grant.index, grant.rule, AllowedService::UploadPack)),
-        crate::command::GitService::UploadArchive => policy
-            .decide_read(identity, path)
-            .map(|(repo, grant)| (repo, grant.index, grant.rule, AllowedService::UploadArchive)),
-        crate::command::GitService::ReceivePack => {
-            policy.decide_write(identity, path).map(|(repo, grant)| {
+    let asked =
+        |repo: &gr_repo_url::Url| gr_audit_log::Asked::new(command.service, repo.exact_spelling());
+    // How far a request the policy refuses had got: to a repository, if its path named one.
+    let reached = |repo: Option<&gr_repo_url::Url>| match repo {
+        Some(repo) => gr_audit_log::Reached::Repository(asked(repo)),
+        None => gr_audit_log::Reached::service(command.service),
+    };
+    let read = |service| match policy.decide_read(identity, path) {
+        Ok((repo, grant)) => Ok((repo, grant.index, grant.rule, service)),
+        Err(error) => Err(refused(reached(error.repo()), error.into())),
+    };
+    let (repo, index, access_rule, service) = match command.service {
+        crate::command::GitService::UploadPack => read(AllowedService::UploadPack)?,
+        crate::command::GitService::UploadArchive => read(AllowedService::UploadArchive)?,
+        crate::command::GitService::ReceivePack => match policy.decide_write(identity, path) {
+            Ok((repo, grant)) => {
                 let service = AllowedService::ReceivePack {
                     push_rules: grant.push.clone(),
                 };
                 (repo, grant.index, grant.rule, service)
-            })
-        }
-    };
-    let asked =
-        |repo: &gr_repo_url::Url| gr_audit_log::Asked::new(command.service, repo.exact_spelling());
-    let (repo, index, access_rule, service) = match decided {
-        Ok(decided) => decided,
-        Err(denied) => {
-            let gr_policy::Denied { repo, error } = *denied;
-            let reached = match &repo {
-                Some(repo) => gr_audit_log::Reached::Repository(asked(repo)),
-                None => gr_audit_log::Reached::service(command.service),
-            };
-            return Err(refused(reached, error.into()));
-        }
+            }
+            Err(error) => return Err(refused(reached(error.repo()), error.into())),
+        },
     };
     let asked = asked(&repo);
     let credential = &access_rule.upstream_credential;
@@ -577,10 +576,10 @@ async fn relay<Log: gr_audit_log::Log>(
         let _ = client_tx.close().await;
     })
     .await;
-    // The channel is closed on this side, so what it held goes now: the upstream connection,
-    // and its place among the connection's open channels.
-    within_grace(upstream.disconnect()).await;
+    // The channel is closed on this side, so what it held goes now: its place among the
+    // connection's open channels, and the upstream connection.
     drop(place);
+    within_grace(upstream.disconnect()).await;
     // The relay itself counts as running a while longer, because the server ends its sessions
     // once its relays are done, and a disconnect can overtake what is still on its way to the
     // client. The SSH library doesn't pass on the client's answer to a close the reflector

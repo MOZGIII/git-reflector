@@ -151,7 +151,7 @@ impl Host {
 }
 
 /// Runs a service manager command, given as a program and its arguments.
-type Execute<'a> = &'a mut dyn FnMut(&str, &[&str]) -> Result<(), RunCommandError>;
+type ExecuteFn<'a> = &'a mut dyn FnMut(&str, &[&str]) -> Result<(), RunCommandError>;
 
 /// Does `action` for the reflector as a service of the current user, which runs this binary
 /// with the configuration at `config_path` and gets `stop_timeout` to stop. What a user is to
@@ -179,7 +179,7 @@ fn apply(
     action: Action,
     definition: &dyn Fn(bool) -> Result<gr_service_definition::Definition, DefinitionError>,
     say: &mut dyn FnMut(String),
-    execute: Execute<'_>,
+    execute: ExecuteFn<'_>,
 ) -> Result<(), Error> {
     match host {
         Host::Systemd { units_dir } => {
@@ -342,7 +342,7 @@ fn remove_service_file(path: &std::path::Path) -> Result<(), FileError> {
 /// Shows the command `program` with `args` and runs it with `execute`.
 fn run_command(
     say: &mut dyn FnMut(String),
-    execute: Execute<'_>,
+    execute: ExecuteFn<'_>,
     program: &str,
     args: &[&str],
 ) -> Result<(), RunCommandError> {
