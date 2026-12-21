@@ -18,6 +18,9 @@ pub struct Config {
     /// Where to append the audit log, if anywhere.
     pub audit_log: Option<std::path::PathBuf>,
 
+    /// The address to serve metrics on over HTTP, if anywhere.
+    pub metrics_listen: Option<std::net::SocketAddr>,
+
     /// A `known_hosts` file with more upstream host keys.
     pub known_hosts: Option<std::path::PathBuf>,
 
@@ -463,6 +466,7 @@ impl Config {
             limits: Limits::from_file(raw.limits)?,
             host_keys,
             audit_log: raw.audit_log.map(|p| bases.resolve(&p)),
+            metrics_listen: raw.metrics_listen,
             known_hosts: raw.known_hosts.map(|p| bases.resolve(&p)),
             agent: raw.agent.map(|agent| match agent.as_str() {
                 "pageant" => gr_ssh_client_core::AgentLocation::Pageant,

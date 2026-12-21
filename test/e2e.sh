@@ -308,6 +308,7 @@ if grep -q "cut off" "$W/held.err"; then ok "the client is told why"; else bad "
 
 echo "== limits"
 cp "$W/reflector/config.toml.orig" "$W/reflector/limits.toml"
+sed -i '0,/^listen = /s//metrics_listen = "127.0.0.1:9464"\nlisten = /' "$W/reflector/limits.toml"
 printf '\n[limits]\nconnections = 2\nconnections_per_identity = 1\nlogin_timeout_seconds = 2\n' >> "$W/reflector/limits.toml"
 "$BIN" -c "$W/reflector/config.toml" host-key "[127.0.0.1]:2224" >> "$W/client_known_hosts"
 "$BIN" -c "$W/reflector/limits.toml" serve --listen 127.0.0.1:2224 > "$W/limits.log" 2>&1 &
@@ -335,7 +336,27 @@ sleep 6
 # is what shows the connection was served.
 FREED=$(lsr alice /up/myorg/backend.git 2>/dev/null || true)
 if grep -q refs/heads/main <<<"$FREED"; then ok "slots are freed when connections end"; else bad "a freed slot was still taken"; sed 's/^/       /' "$W/limits.log"; fi
+
+echo "== metrics"
+# The response to a GET of $1 from the metrics listener, headers and all.
+metrics_get() { timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/9464
+  printf "GET %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" "$1" >&3; cat <&3' _ "$1" | tr -d '\r'; }
+M=$(metrics_get /metrics || true)
+# The value of the series $1, or nothing if it isn't there.
+metric() { grep -F -- "$1 " <<<"$M" | head -1 | awk '{print $NF}' || true; }
+at_least_one() { local d=$1 v; v=$(metric "$2"); if [ -n "$v" ] && [ "${v%.*}" -ge 1 ]; then ok "$d"; else bad "$d (got: ${v:-nothing})"; sed 's/^/       /' <<<"$M" | head -60; fi; }
+if head -1 <<<"$M" | grep -q '^HTTP/1.1 200' && grep -q '^content-type: text/plain; version=0.0.4' <<<"$M"; then
+  ok "the metrics are served as Prometheus text"
+else bad "the metrics page"; head -5 <<<"$M"; fi
+at_least_one "a fetch that went through is counted" 'git_reflector_requests_total{service="git-upload-pack",decision="allow",identity="alice"}'
+at_least_one "the connection over the limit is counted" 'git_reflector_connections_total{result="refused"}'
+at_least_one "the login over the identity's limit is counted" 'git_reflector_logins_total{result="identity_over_limit"}'
+at_least_one "the client that never logged in is counted" 'git_reflector_logins_total{result="timed_out"}'
+at_least_one "bytes relayed to the client are counted" 'git_reflector_relayed_bytes_total{direction="to_client"}'
+if grep -q '^git_reflector_build_info{version="[0-9][^"]*"} 1$' <<<"$M"; then ok "the build is named"; else bad "no build info"; fi
+if metrics_get /other | head -1 | grep -q '^HTTP/1.1 404'; then ok "nothing else is served there"; else bad "another path was served"; fi
 kill -TERM "$LIMITED"; exits_within "$LIMITED" 10 || true
+if (echo > /dev/tcp/127.0.0.1/9464) 2>/dev/null; then bad "the metrics listener outlived the reflector"; else ok "the metrics listener stops with the reflector"; fi
 
 echo "== audit"
 A=$W/reflector/audit.jsonl

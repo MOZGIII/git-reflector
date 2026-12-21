@@ -25,6 +25,9 @@ host_keys = ["host_mldsa44-ed25519_key", "host_ed25519_key"]
 # from peers without a post-quantum hybrid; "post-quantum-only" turns those peers away.
 key_exchange = "post-quantum-first"
 audit_log = "audit.jsonl"
+# Metrics for Prometheus, over plain HTTP at /metrics, with no login: anyone who reaches the
+# address reads the identity names and how much each one does.
+# metrics_listen = "127.0.0.1:9464"
 # known_hosts = "~/.ssh/known_hosts"  # host keys for upstreams not pinned under [hosts]
 # agent = "/path/to/agent.sock"       # default: $SSH_AUTH_SOCK; on Windows the OpenSSH pipe, or "pageant"
 

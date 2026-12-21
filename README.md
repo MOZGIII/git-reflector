@@ -37,6 +37,7 @@ git clone ssh://git@gw:2222/github/myorg/backend
 - **Live config.** Edits apply without a restart, and the reflector reads nothing from disk
   between reloads.
 - **Audit log.** One JSON line per request.
+- **Metrics.** For Prometheus, on a listener of its own, off unless asked for.
 
 ## Quick start
 
@@ -175,6 +176,29 @@ repository, decision (`allow`, `deny` or `error`), the rule and credential that 
 unless it went through, refs pushed, exit status. It can be rotated by renaming it, as logrotate
 does by default: the reflector notices and starts a new file.
 
+### Metrics
+
+`metrics_listen = "127.0.0.1:9464"` serves metrics for Prometheus at `/metrics` on that address,
+over plain HTTP. There is no login and no TLS, and the page names the identities and how much
+each one does, so the address should be one only the scraper reaches. Without the key nothing
+listens and nothing is counted. A change to it takes a restart.
+
+| Metric | Labels | |
+|---|---|---|
+| `git_reflector_requests_total` | `service`, `decision`, `identity` | Requests that ended; `decision` is `allow`, `deny` or `error`, as in the audit log, and `service` is `none` for a command that names no git service |
+| `git_reflector_request_duration_seconds` | `service` | Histogram of how long requests took |
+| `git_reflector_connections_open` | | Client connections open now |
+| `git_reflector_connections_total` | `result` | `accepted`, or `refused` for one over the limit |
+| `git_reflector_logins_total` | `result` | `accepted`, `unknown_key`, `identity_over_limit` or `timed_out`; a client that offers several keys counts once for each |
+| `git_reflector_upstream_connect_duration_seconds` | | Histogram of connecting and logging in to an upstream |
+| `git_reflector_upstream_failures_total` | `reason` | `timed_out`, `unreached`, `host_key`, `login`, `not_started` or `vanished` |
+| `git_reflector_relayed_bytes_total` | `direction` | `to_upstream` or `to_client` |
+| `git_reflector_config_reloads_total` | `result` | `applied` or `failed` |
+| `git_reflector_config_last_reload_timestamp_seconds` | | When the configuration in use was loaded |
+| `git_reflector_build_info` | `version` | Always 1 |
+
+No metric carries a repository: the audit log has those.
+
 ## Running as a service
 
 `git-reflector service install` runs the reflector as a service of your own user, with the
@@ -239,7 +263,8 @@ didn't check.
 OpenSSH upstream, logged in through a real `ssh-agent`. It covers clone, fetch, protocol v0 and v2,
 shallow clones, pushes, signed pushes, ref rules, deletions, key-file credentials, a wrong agent
 key, known_hosts and pinned host keys, case-sensitive paths, no shell, exec, forwarding or sftp,
-path and quote injection, live config reload, post-quantum-only key exchange and the audit log.
+path and quote injection, live config reload, post-quantum-only key exchange, the limits, the
+metrics and the audit log.
 
 `test/pq-interop-in-docker.sh [binary]` checks post-quantum interop with OpenSSH 10.6 or later,
 both ways: ML-DSA host and login keys, upstream logins from a key file and from `ssh-agent`, and

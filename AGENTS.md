@@ -24,6 +24,11 @@ On top of the guide:
   values and spawns the tasks; `gr-bringup` chains the others in startup order. The
   crates that do the work, such as `gr-ssh-server` and `gr-ssh-client`, hold no setup and don't
   depend on `gr-config`, and the binary holds the command line and what each subcommand prints.
+- A subsystem owns the trait for what it reports. The server's events are
+  `gr_ssh_server::Metrics` and the reloader's are `gr_config_reload::Metrics`, each with only its
+  own events, so no part can report another's; a recorder such as the one in
+  `gr-metrics-prometheus` implements them all. A new subsystem that reports events gets a trait
+  of its own, not a method on a shared one.
 - A crate's prelude is imported whole, as preludes are meant to be, an exception to R-USE-1:
   `use mitsein::prelude::*;` in each module that needs it, then `Vec1` and `Slice1` by their bare
   names, not `mitsein::vec1::Vec1` or `mitsein::prelude::Vec1`.

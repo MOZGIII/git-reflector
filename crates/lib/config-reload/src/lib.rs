@@ -14,6 +14,28 @@ const WATCH_RETRY: gr_nonzero_duration::NonZeroDuration =
 /// The most symlinks followed while resolving one path, as the kernel limits them.
 const MAX_SYMLINKS: usize = 40;
 
+/// Takes the reloads a reloader reports, for a recorder to make metrics of.
+pub trait Metrics: std::fmt::Debug + Send + Sync {
+    /// A reload ended as `outcome` says, at `at`.
+    fn reloaded(&self, outcome: Outcome, at: std::time::SystemTime);
+}
+
+/// Keeps nothing of what a reloader reports.
+impl Metrics for () {
+    fn reloaded(&self, _outcome: Outcome, _at: std::time::SystemTime) {}
+}
+
+/// How a reload ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr, strum::VariantArray)]
+#[strum(serialize_all = "snake_case")]
+pub enum Outcome {
+    /// What was loaded is in use.
+    Applied,
+
+    /// It didn't load, and what was in use stays.
+    Failed,
+}
+
 /// What is loaded again: a configuration and the files it names, in use somewhere.
 pub trait Reload: Send + Sync + 'static {
     /// The files what is in use was read from.

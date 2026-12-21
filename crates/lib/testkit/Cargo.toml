@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 gr-audit-log = { workspace = true }
 gr-config-loader = { workspace = true }
+gr-metrics-prometheus = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-server = { workspace = true }

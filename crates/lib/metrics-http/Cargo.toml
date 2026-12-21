@@ -1,0 +1,20 @@
+[package]
+name = "gr-metrics-http"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-nonzero-duration = { workspace = true }
+
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+tokio = { workspace = true, features = ["net", "rt"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

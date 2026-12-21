@@ -64,6 +64,9 @@ struct ConfigReload {
     /// Where the audit log gets its path.
     audit_path: tokio::sync::watch::Sender<Option<std::path::PathBuf>>,
 
+    /// What counts the reloads.
+    metrics: std::sync::Arc<dyn gr_config_reload::Metrics>,
+
     /// Held while a reload runs, so reloads finish in the order they started.
     reloading: tokio::sync::Mutex<()>,
 }
@@ -92,10 +95,12 @@ impl gr_config_reload::Reload for ConfigReload {
             Ok(Ok(loaded)) => loaded,
             Ok(Err(error)) => {
                 tracing::error!("reloading the configuration: {error}; keeping the one in use");
+                targets.reloaded(gr_config_reload::Outcome::Failed);
                 return;
             }
             Err(error) => {
                 tracing::error!("the configuration reload failed: {error}; keeping the one in use");
+                targets.reloaded(gr_config_reload::Outcome::Failed);
                 return;
             }
         };
@@ -106,6 +111,7 @@ impl gr_config_reload::Reload for ConfigReload {
             let old = targets.config.borrow();
             for (field, changed) in [
                 ("listen", old.listen != new.listen),
+                ("metrics_listen", old.metrics_listen != new.metrics_listen),
                 ("host_keys", old.host_keys != new.host_keys),
                 (
                     "limits",
@@ -125,6 +131,14 @@ impl gr_config_reload::Reload for ConfigReload {
         targets.params.send_replace(std::sync::Arc::new(params));
         targets.config.send_replace(std::sync::Arc::new(new));
         tracing::info!("reloaded the configuration");
+        targets.reloaded(gr_config_reload::Outcome::Applied);
+    }
+}
+
+impl ConfigReload {
+    /// Counts a reload that ended now as `outcome` says.
+    fn reloaded(&self, outcome: gr_config_reload::Outcome) {
+        self.metrics.reloaded(outcome, std::time::SystemTime::now());
     }
 }
 
@@ -145,6 +159,10 @@ pub struct Started {
     /// The audit log writer's task. It ends once the server has let go of the log, with every
     /// entry written.
     pub audit_log_writer: tokio::task::JoinHandle<()>,
+
+    /// The listener that serves the metrics, if the configuration asks for one. It goes on
+    /// until it is aborted.
+    pub metrics_listener: Option<gr_metrics_bringup::Listener>,
 }
 
 /// Why a reflector that ran didn't end well.
@@ -174,10 +192,14 @@ impl Started {
             server,
             reload,
             audit_log_writer,
+            metrics_listener,
         } = self;
         let result = server.await;
         reload.hangups.abort();
         reload.changes.abort();
+        if let Some(listener) = metrics_listener {
+            listener.task.abort();
+        }
         if let Err(error) = audit_log_writer.await {
             tracing::warn!("the audit log writer failed: {error}");
         }
@@ -194,6 +216,10 @@ pub enum StartError {
     #[error(transparent)]
     HostKeys(#[from] gr_ssh_server_bringup::host_keys::LoadOrCreateError),
 
+    /// The metrics listener couldn't listen on its address.
+    #[error(transparent)]
+    Metrics(#[from] gr_metrics_bringup::StartError),
+
     /// The server couldn't listen on its address.
     #[error(transparent)]
     Server(#[from] gr_ssh_server_bringup::StartError),
@@ -207,22 +233,59 @@ pub async fn start(
     config_path: std::path::PathBuf,
     loaded: Loaded,
     listen: std::net::SocketAddr,
+    version: &str,
     shutdown: gr_ssh_server::ShutdownTokens,
 ) -> Result<Started, StartError> {
     let Loaded { config, params } = loaded;
     // Nothing runs yet, so generating a key here holds nothing up.
     let host_keys = gr_ssh_server_bringup::host_keys::load_or_create(&config.host_keys)?;
     let limits = gr_ssh_server_bringup::limits(&config.limits);
+    // The configuration was loaded just before this, which is as close as its time is known.
+    let loaded_at = std::time::SystemTime::now();
+    let metrics = match config.metrics_listen {
+        Some(listen) => Some(gr_metrics_bringup::start(listen, version, loaded_at).await?),
+        None => None,
+    };
+    // Without metrics, what the server and the reloader report is dropped.
+    let (server_metrics, reload_metrics): (
+        std::sync::Arc<dyn gr_ssh_server::Metrics>,
+        std::sync::Arc<dyn gr_config_reload::Metrics>,
+    ) = match &metrics {
+        Some(metrics) => (
+            std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(&metrics.recorder),
+            std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(&metrics.recorder),
+        ),
+        None => (std::sync::Arc::new(()), std::sync::Arc::new(())),
+    };
+    let metrics_listener = metrics.map(|metrics| metrics.listener);
     let audit_log = gr_audit_log_bringup::start(config.audit_log.clone());
-    let server =
-        gr_ssh_server_bringup::start(params, limits, host_keys, listen, audit_log.log, shutdown)
-            .await?;
+    let server = gr_ssh_server_bringup::start(
+        params,
+        limits,
+        host_keys,
+        listen,
+        audit_log.log,
+        server_metrics,
+        shutdown,
+    )
+    .await;
+    let server = match server {
+        Ok(server) => server,
+        Err(error) => {
+            // Nothing is left running behind a reflector that didn't start.
+            if let Some(listener) = metrics_listener {
+                listener.task.abort();
+            }
+            return Err(error.into());
+        }
+    };
     let (config, _) = tokio::sync::watch::channel(std::sync::Arc::new(config));
     let reload = gr_config_reload_bringup::start(ConfigReload {
         config_path,
         config,
         params: server.params,
         audit_path: audit_log.path,
+        metrics: reload_metrics,
         reloading: tokio::sync::Mutex::default(),
     });
     Ok(Started {
@@ -230,6 +293,7 @@ pub async fn start(
         server: server.task,
         reload,
         audit_log_writer: audit_log.writer,
+        metrics_listener,
     })
 }
 
@@ -252,6 +316,7 @@ pub async fn run(
     config_path: std::path::PathBuf,
     loaded: Loaded,
     listen: std::net::SocketAddr,
+    version: &str,
     grace: gr_nonzero_duration::NonZeroDuration,
 ) -> Result<(), RunError> {
     let shutdown = gr_ssh_server::ShutdownTokens::default();
@@ -260,7 +325,7 @@ pub async fn run(
         shutdown.abort.clone(),
         grace,
     ));
-    let started = start(config_path, loaded, listen, shutdown).await;
+    let started = start(config_path, loaded, listen, version, shutdown).await;
     let ended = match started {
         Ok(started) => started.ended().await.map_err(RunError::from),
         Err(error) => Err(RunError::Start(error)),

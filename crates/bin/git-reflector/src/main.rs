@@ -455,7 +455,13 @@ fn serve(
     }
     let listen = listen.unwrap_or(loaded.config.listen);
     let runtime = tokio::runtime::Runtime::new().map_err(ServeCommandError::Runtime)?;
-    runtime.block_on(gr_bringup::run(config_path, loaded, listen, SHUTDOWN_GRACE))?;
+    runtime.block_on(gr_bringup::run(
+        config_path,
+        loaded,
+        listen,
+        env!("CARGO_PKG_VERSION"),
+        SHUTDOWN_GRACE,
+    ))?;
     Ok(std::process::ExitCode::SUCCESS)
 }
 

@@ -35,6 +35,9 @@ pub struct OpenSession<Log> {
 
     /// Where audit entries go.
     pub audit: Log,
+
+    /// What counts the requests.
+    pub metrics: std::sync::Arc<dyn crate::Metrics>,
 }
 
 impl<Log: gr_audit_log::Log> OpenSession<Log> {
@@ -89,6 +92,7 @@ impl<Log: gr_audit_log::Log> OpenSession<Log> {
             shutdown,
             relays,
             audit,
+            metrics,
         } = self;
         let params = std::sync::Arc::clone(&params.borrow());
         let command = String::from_utf8_lossy(command).into_owned();
@@ -112,6 +116,7 @@ impl<Log: gr_audit_log::Log> OpenSession<Log> {
             git_protocol,
             shutdown,
             audit,
+            metrics,
         };
         relays.spawn(crate::relay::handle(request));
     }

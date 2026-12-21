@@ -1,0 +1,16 @@
+[package]
+name = "gr-metrics-bringup"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-metrics-http = { workspace = true }
+gr-metrics-prometheus = { workspace = true }
+
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net", "rt"] }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

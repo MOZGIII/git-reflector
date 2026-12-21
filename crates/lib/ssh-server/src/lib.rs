@@ -4,6 +4,7 @@
 mod channel;
 pub mod command;
 mod identity_slots;
+pub mod metrics;
 mod relay;
 
 use mitsein::prelude::*;
@@ -11,6 +12,7 @@ use mitsein::prelude::*;
 use self::identity_slots::{IdentitySlot, IdentitySlots};
 
 pub use self::command::Command;
+pub use self::metrics::Metrics;
 
 /// How long a client gets between a failed login attempt and the next.
 const AUTH_REJECTION_TIME: gr_nonzero_duration::NonZeroDuration =
@@ -122,7 +124,7 @@ impl ShutdownTokens {
 }
 
 /// Serves clients on `listener` until `shutdown` says to stop, then waits for every connection
-/// to end. Each request goes in `audit`.
+/// to end. Each request goes in `audit`, and `metrics` counts what the server does.
 ///
 /// `params` holds the current [`Params`], and may be given new ones while the server runs.
 pub async fn serve_on<Log: gr_audit_log::Log>(
@@ -131,6 +133,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
     host_keys: Vec1<ssh_key::PrivateKey>,
     limits: Limits,
     audit: Log,
+    metrics: std::sync::Arc<dyn Metrics>,
     shutdown: ShutdownTokens,
 ) -> std::io::Result<()> {
     let configs = SessionConfigs::new(&host_keys);
@@ -155,6 +158,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
         };
         let Ok(permit) = std::sync::Arc::clone(&connections).try_acquire_owned() else {
             tracing::warn!(%peer, "refusing a connection: {} are open already", limits.connections);
+            metrics.connection_refused();
             continue;
         };
         // The parameters the connection logs in under.
@@ -170,13 +174,17 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
             shutdown: shutdown.clone(),
             relays: relays.clone(),
             audit: audit.clone(),
+            metrics: std::sync::Arc::clone(&metrics),
             identity_slots: identity_slots.clone(),
             login: LoginState::Pending(logged_in),
         };
         let deadline = tokio::time::Instant::now() + limits.login_timeout.get();
         let disconnect = disconnect.clone();
+        let metrics = std::sync::Arc::clone(&metrics);
+        metrics.connection_opened();
         sessions.spawn(async move {
             serve_connection(config, stream, connection, login, deadline, disconnect).await;
+            metrics.connection_closed();
             drop(permit);
         });
     }
@@ -255,12 +263,14 @@ async fn serve_connection<Log: gr_audit_log::Log>(
         tracing::debug!("setting TCP_NODELAY: {error}");
     }
     let peer = connection.peer;
+    let metrics = std::sync::Arc::clone(&connection.metrics);
     let started = tokio::select! {
         started = russh::server::run_stream(config, stream, connection) => started,
         // Dropping the half-set-up session closes the stream.
         () = disconnect.cancelled() => return,
         () = tokio::time::sleep_until(deadline) => {
             tracing::info!(%peer, "the SSH handshake timed out");
+            metrics.login_finished(metrics::LoginResult::TimedOut);
             return;
         }
     };
@@ -300,6 +310,7 @@ async fn serve_connection<Log: gr_audit_log::Log>(
         }
         () = tokio::time::sleep_until(deadline) => {
             tracing::info!(%peer, "the login timed out");
+            metrics.login_finished(metrics::LoginResult::TimedOut);
             Err(goodbye(&mut session, "the login timed out").await)
         }
         // A login that fails for good drops the sender, which ends the wait too.
@@ -348,6 +359,9 @@ struct Connection<Log> {
 
     /// Where audit entries go.
     audit: Log,
+
+    /// What counts the logins and the requests.
+    metrics: std::sync::Arc<dyn Metrics>,
 
     /// The server's count of connections per identity.
     identity_slots: IdentitySlots,
@@ -410,6 +424,10 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
         Ok(if self.identify(offer.public_key).is_some() {
             russh::server::Auth::Accept
         } else {
+            // A client whose offer is turned down doesn't go on to sign with the key, so this
+            // is where its login ends.
+            self.metrics
+                .login_finished(metrics::LoginResult::UnknownKey);
             russh::server::Auth::reject()
         })
     }
@@ -427,9 +445,12 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
                         %identity,
                         "refused: the identity has as many connections open as it may"
                     );
+                    self.metrics
+                        .login_finished(metrics::LoginResult::IdentityOverLimit);
                     return Ok(russh::server::Auth::reject());
                 };
                 tracing::debug!(peer = %self.peer, %identity, "logged in");
+                self.metrics.login_finished(metrics::LoginResult::Accepted);
                 let logged_in = LoginState::LoggedIn {
                     identity,
                     key: key.public_key.key_data().clone(),
@@ -444,6 +465,8 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
             None => {
                 let fingerprint = key.public_key.fingerprint(ssh_key::HashAlg::Sha256);
                 tracing::info!(peer = %self.peer, user, %fingerprint, "unknown key refused");
+                self.metrics
+                    .login_finished(metrics::LoginResult::UnknownKey);
                 Ok(russh::server::Auth::reject())
             }
         }
@@ -477,6 +500,7 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
             shutdown: self.shutdown.clone(),
             relays: self.relays.clone(),
             audit: self.audit.clone(),
+            metrics: std::sync::Arc::clone(&self.metrics),
         };
         reply.accept().await;
         tokio::spawn(open_session.run());

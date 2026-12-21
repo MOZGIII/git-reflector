@@ -31,6 +31,9 @@ pub struct Request<Log> {
 
     /// Where the audit entry goes.
     pub audit: Log,
+
+    /// What counts the request.
+    pub metrics: std::sync::Arc<dyn crate::Metrics>,
 }
 
 /// How long the client gets to acknowledge the end of its channel, and how long any last
@@ -229,7 +232,19 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
         git_protocol,
         shutdown,
         audit,
+        metrics,
     } = request;
+    let records = Records {
+        audit: &audit,
+        metrics: metrics.as_ref(),
+        // The service is the command's own claim, which is all a refused request has.
+        service: command
+            .parse::<crate::Command>()
+            .ok()
+            .map(|command| command.service),
+        identity: identity.as_ref(),
+        started: std::time::Instant::now(),
+    };
     let received = ReceivedRequest {
         at: received_at,
         peer,
@@ -239,7 +254,7 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
     if shutdown.is_stopping() {
         let reason = "the reflector is shutting down".to_owned();
         let entry = received.denied(gr_audit_log::Reached::Command, reason.clone());
-        record(&audit, entry).await;
+        records.record(entry).await;
         crate::refuse(&client, reason).await;
         return;
     }
@@ -253,7 +268,7 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
             relay(
                 ClientChannel { client, place },
                 &params,
-                &audit,
+                &records,
                 authorized,
                 plan,
                 git_protocol,
@@ -263,7 +278,9 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
         }
         Err(refusal) => {
             let Refusal { reached, error } = *refusal;
-            record(&audit, received.denied(reached, error.to_string())).await;
+            records
+                .record(received.denied(reached, error.to_string()))
+                .await;
             crate::refuse(&client, format!("access denied: {error}")).await;
         }
     }
@@ -347,10 +364,46 @@ fn decide(
     Ok((plan, asked, rule))
 }
 
-/// Records `entry` in the reflector's log and in `audit`.
-async fn record<Log: gr_audit_log::Log>(audit: &Log, entry: gr_audit_log::Entry) {
-    tracing::info!(target: "audit", "{}", entry.to_line());
-    audit.append(entry).await;
+/// Where a request's outcome goes, with what of the request the metrics count it by.
+struct Records<'a, Log> {
+    /// The audit log.
+    audit: &'a Log,
+
+    /// What counts the request.
+    metrics: &'a dyn crate::Metrics,
+
+    /// The git service the request's command named, if it named one.
+    service: Option<crate::command::GitService>,
+
+    /// The identity that made the request.
+    identity: &'a str,
+
+    /// When the request came in.
+    started: std::time::Instant,
+}
+
+impl<Log: gr_audit_log::Log> Records<'_, Log> {
+    /// Records `entry`, the request's outcome, in the reflector's log, in the audit log and in
+    /// the metrics.
+    async fn record(&self, entry: gr_audit_log::Entry) {
+        tracing::info!(target: "audit", "{}", entry.to_line());
+        self.metrics.request_finished(&crate::metrics::Request {
+            service: self.service,
+            decision: match &entry.outcome {
+                gr_audit_log::Outcome::Allow { .. } => crate::metrics::Decision::Allow,
+                gr_audit_log::Outcome::Deny { .. } => crate::metrics::Decision::Deny,
+                gr_audit_log::Outcome::Error { .. } => crate::metrics::Decision::Error,
+            },
+            identity: self.identity,
+            took: self.started.elapsed(),
+        });
+        self.audit.append(entry).await;
+    }
+}
+
+/// `bytes` as a count for the metrics; a length beyond what the count holds stays at its top.
+fn byte_count(bytes: usize) -> u64 {
+    u64::try_from(bytes).unwrap_or(u64::MAX)
 }
 
 /// A client's channel, with what it holds while its request runs.
@@ -367,13 +420,14 @@ struct ClientChannel {
 async fn relay<Log: gr_audit_log::Log>(
     channel: ClientChannel,
     params: &crate::Params,
-    audit: &Log,
+    records: &Records<'_, Log>,
     authorized: AuthorizedRequest,
     plan: Plan,
     git_protocol: Option<crate::command::GitProtocol>,
     abort: &tokio_util::sync::CancellationToken,
 ) {
     let ClientChannel { client, place } = channel;
+    let metrics = records.metrics;
     let target = gr_ssh_client::Target {
         address: &plan.repo.address,
         host_key_trust: gr_ssh_client::host_key::Trust::choose(
@@ -384,21 +438,37 @@ async fn relay<Log: gr_audit_log::Log>(
         key_exchange: params.key_exchange,
         timeout: params.upstream_timeout,
     };
+    let connecting_since = std::time::Instant::now();
     let connecting =
         gr_ssh_client::connect(target, &plan.credentials.credentials, &params.key_files);
     let connected = tokio::select! {
         connected = connecting => connected,
         () = abort.cancelled() => {
-            record(audit, authorized.failed(ABORTED_REASON.to_owned())).await;
+            records
+                .record(authorized.failed(ABORTED_REASON.to_owned()))
+                .await;
             crate::refuse(&client, ABORTED_REASON.to_owned()).await;
             return;
         }
     };
     let upstream = match connected {
-        Ok(upstream) => upstream,
+        Ok(upstream) => {
+            metrics.upstream_connected(connecting_since.elapsed());
+            upstream
+        }
         Err(error) => {
             tracing::warn!("upstream {}: {error}", plan.repo.exact_spelling());
-            record(audit, authorized.failed(error.to_string())).await;
+            metrics.upstream_failed(match &error {
+                gr_ssh_client::ConnectError::Timeout(_) => {
+                    crate::metrics::UpstreamFailure::TimedOut
+                }
+                gr_ssh_client::ConnectError::Connect { .. } => {
+                    crate::metrics::UpstreamFailure::Unreached
+                }
+                gr_ssh_client::ConnectError::HostKey(_) => crate::metrics::UpstreamFailure::HostKey,
+                gr_ssh_client::ConnectError::Login(_) => crate::metrics::UpstreamFailure::Login,
+            });
+            records.record(authorized.failed(error.to_string())).await;
             crate::refuse(&client, UPSTREAM_UNREACHED_MESSAGE.to_owned()).await;
             return;
         }
@@ -418,7 +488,7 @@ async fn relay<Log: gr_audit_log::Log>(
         () = abort.cancelled() => {
             let entry =
                 authorized.failed_to_start(upstream.credential_index, ABORTED_REASON.to_owned());
-            record(audit, entry).await;
+            records.record(entry).await;
             crate::refuse(&client, ABORTED_REASON.to_owned()).await;
             within_grace(upstream.disconnect()).await;
             return;
@@ -429,7 +499,8 @@ async fn relay<Log: gr_audit_log::Log>(
         Ok(Err(error)) => {
             let reason = format!("running {command}: {error}");
             let entry = authorized.failed_to_start(upstream.credential_index, reason);
-            record(audit, entry).await;
+            metrics.upstream_failed(crate::metrics::UpstreamFailure::NotStarted);
+            records.record(entry).await;
             crate::refuse(&client, "the upstream refused the request".to_owned()).await;
             within_grace(upstream.disconnect()).await;
             return;
@@ -437,7 +508,8 @@ async fn relay<Log: gr_audit_log::Log>(
         Err(_) => {
             let reason = format!("running {command}: timed out");
             let entry = authorized.failed_to_start(upstream.credential_index, reason);
-            record(audit, entry).await;
+            metrics.upstream_failed(crate::metrics::UpstreamFailure::TimedOut);
+            records.record(entry).await;
             crate::refuse(&client, "the upstream didn't start the request".to_owned()).await;
             within_grace(upstream.disconnect()).await;
             return;
@@ -455,9 +527,11 @@ async fn relay<Log: gr_audit_log::Log>(
         while let Some(msg) = up_rx.wait().await {
             match msg {
                 russh::ChannelMsg::Data { data } => {
+                    let bytes = data.len();
                     if client_tx.data_bytes(data).await.is_err() {
                         return UpstreamEnd::ClientGone;
                     }
+                    metrics.bytes_relayed(crate::metrics::Direction::ToClient, byte_count(bytes));
                 }
                 russh::ChannelMsg::ExtendedData { data, ext } => {
                     // Lost stderr output is no reason to stop the transfer.
@@ -495,14 +569,20 @@ async fn relay<Log: gr_audit_log::Log>(
                         }
                         AllowedService::UploadPack | AllowedService::UploadArchive => data.to_vec(),
                     };
+                    let bytes = out.len();
                     if !out.is_empty() && up_tx.data_bytes(out).await.is_err() {
                         return Ok(ClientEnd::UpstreamGone);
                     }
+                    metrics.bytes_relayed(crate::metrics::Direction::ToUpstream, byte_count(bytes));
                 }
                 russh::ChannelMsg::Eof => {
                     let held = std::mem::take(&mut inspector).finish();
-                    if !held.is_empty() {
-                        let _ = up_tx.data_bytes(held).await;
+                    let bytes = held.len();
+                    if !held.is_empty() && up_tx.data_bytes(held).await.is_ok() {
+                        metrics.bytes_relayed(
+                            crate::metrics::Direction::ToUpstream,
+                            byte_count(bytes),
+                        );
                     }
                     let _ = up_tx.eof().await;
                 }
@@ -520,6 +600,7 @@ async fn relay<Log: gr_audit_log::Log>(
         end = &mut down => match end {
             UpstreamEnd::Exited(status) => Ending::Finished(status),
             UpstreamEnd::Vanished => {
+                metrics.upstream_failed(crate::metrics::UpstreamFailure::Vanished);
                 let message = UPSTREAM_UNFINISHED_MESSAGE.as_bytes().to_vec();
                 within_grace(client_tx.extended_data_bytes(1, message)).await;
                 Ending::Failed(UPSTREAM_VANISHED_REASON.to_owned())
@@ -555,6 +636,7 @@ async fn relay<Log: gr_audit_log::Log>(
                     Ending::Failed("the client went away".to_owned())
                 }
                 Ok(ClientEnd::UpstreamGone) => {
+                    metrics.upstream_failed(crate::metrics::UpstreamFailure::Vanished);
                     let message = UPSTREAM_UNFINISHED_MESSAGE.as_bytes().to_vec();
                     within_grace(client_tx.extended_data_bytes(1, message)).await;
                     Ending::Failed(UPSTREAM_VANISHED_REASON.to_owned())
@@ -568,7 +650,7 @@ async fn relay<Log: gr_audit_log::Log>(
     let entry = authorized.relayed(relayed, ending);
     let status = entry.exit_status();
     // The outcome is settled, so it is recorded now: what follows only winds the request down.
-    record(audit, entry).await;
+    records.record(entry).await;
     // The client may have gone already.
     within_grace(async {
         let _ = client_tx.exit_status(status).await;

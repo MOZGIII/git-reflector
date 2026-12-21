@@ -92,6 +92,80 @@ async fn a_request_does_not_wait_on_delayed_acknowledgements() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_metrics_count_connections_logins_and_requests() {
+    let scenario = pushing("").await;
+    let alice = scenario.alice().await;
+    let push = alice
+        .run("git-receive-pack '/up/repo'", gr_testkit::pkt::FLUSH)
+        .await;
+    assert_eq!(push.exit_status, Some(0), "{push:?}");
+    let nowhere = alice.run("git-upload-pack '/nowhere/x'", b"").await;
+    assert_eq!(nowhere.exit_status, Some(1), "{nowhere:?}");
+    let no_command = alice.run("ls", b"").await;
+    assert_eq!(no_command.exit_status, Some(1), "{no_command:?}");
+    scenario.reflector.audit.wait_for(2).await;
+
+    let text = scenario.reflector.metrics.render();
+    let has = |line: &str| text.lines().any(|have| have == line);
+    for line in [
+        "git_reflector_connections_open 1",
+        "git_reflector_connections_total{result=\"accepted\"} 1",
+        "git_reflector_logins_total{result=\"accepted\"} 1",
+        "git_reflector_logins_total{result=\"unknown_key\"} 0",
+        "git_reflector_requests_total{service=\"git-receive-pack\",decision=\"allow\",identity=\"alice\"} 1",
+        "git_reflector_requests_total{service=\"git-upload-pack\",decision=\"deny\",identity=\"alice\"} 1",
+        "git_reflector_requests_total{service=\"none\",decision=\"deny\",identity=\"alice\"} 1",
+        "git_reflector_request_duration_seconds_count{service=\"git-receive-pack\"} 1",
+        // Only the allowed request reached the upstream.
+        "git_reflector_upstream_connect_duration_seconds_count 1",
+        "git_reflector_upstream_failures_total{reason=\"vanished\"} 0",
+        // The push's flush packet went up, and the upstream's advertisement came down.
+        "git_reflector_relayed_bytes_total{direction=\"to_upstream\"} 4",
+    ] {
+        assert!(has(line), "no line {line:?} in\n{text}");
+    }
+    let advertisement = gr_testkit::pkt::receive_pack_advertisement().len();
+    assert!(
+        has(&format!(
+            "git_reflector_relayed_bytes_total{{direction=\"to_client\"}} {advertisement}"
+        )),
+        "{text}"
+    );
+
+    // A connection that ends is no longer open.
+    alice.vanish().await;
+    let closed = async {
+        loop {
+            let text = scenario.reflector.metrics.render();
+            if text
+                .lines()
+                .any(|have| have == "git_reflector_connections_open 0")
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), closed)
+        .await
+        .expect("the connection never counted as closed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_metrics_count_a_login_with_an_unknown_key() {
+    let scenario = pushing("").await;
+    let stranger = gr_testkit::keys::generate();
+    assert!(!gr_testkit::Client::logs_in(scenario.reflector.addr, &stranger).await);
+    let text = scenario.reflector.metrics.render();
+    for line in [
+        "git_reflector_logins_total{result=\"unknown_key\"} 1",
+        "git_reflector_logins_total{result=\"accepted\"} 0",
+    ] {
+        assert!(text.lines().any(|have| have == line), "{line}\n{text}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_empty_git_protocol_is_refused() {
     let scenario = pushing("").await;
     let alice = scenario.alice().await;

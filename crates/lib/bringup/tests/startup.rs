@@ -23,6 +23,17 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
 /// # Panics
 ///
 /// If it doesn't within the test kit's wait.
+/// The whole response to a `GET` of `path` at `addr`.
+async fn http_get(addr: std::net::SocketAddr, path: &str) -> String {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let request = format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    response
+}
+
 async fn wait_for_text(path: &std::path::Path, needle: &str) -> String {
     let found = async {
         loop {
@@ -59,7 +70,10 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
     // The test kit's standard configuration, with the files a real one names before it.
     let rules = gr_testkit::Scenario::config(&upstream, &alice_key, "");
     let config = |audit_log: &str| {
-        format!("host_keys = [\"host_ed25519_key\"]\naudit_log = \"{audit_log}\"\n{rules}")
+        format!(
+            "host_keys = [\"host_ed25519_key\"]\naudit_log = \"{audit_log}\"\n\
+             metrics_listen = \"127.0.0.1:0\"\n{rules}"
+        )
     };
     let config_path = dir.join("config.toml");
     std::fs::write(&config_path, config("audit.jsonl")).unwrap();
@@ -68,9 +82,15 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
     assert!(warnings.is_empty(), "{warnings:?}");
     let shutdown = gr_ssh_server::ShutdownTokens::default();
     let listen = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
-    let started = gr_bringup::start(config_path.clone(), loaded, listen, shutdown.clone())
-        .await
-        .unwrap();
+    let started = gr_bringup::start(
+        config_path.clone(),
+        loaded,
+        listen,
+        "0.0.0-test",
+        shutdown.clone(),
+    )
+    .await
+    .unwrap();
     assert_ne!(started.addr.port(), 0);
     // The host key the configuration names didn't exist, and was generated.
     assert!(dir.join("host_ed25519_key").is_file());
@@ -100,11 +120,48 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         .expect("the reload never moved the audit log");
     wait_for_text(&dir.join("audit-2.jsonl"), "\"decision\":\"allow\"").await;
 
+    // The metrics the configuration asks for are served, with what happened so far.
+    let metrics_addr = started.metrics_listener.as_ref().unwrap().addr;
+    assert_ne!(metrics_addr.port(), 0);
+    let metrics = http_get(metrics_addr, "/metrics").await;
+    assert!(metrics.starts_with("HTTP/1.1 200 OK\r\n"), "{metrics}");
+    for line in [
+        "git_reflector_build_info{version=\"0.0.0-test\"} 1",
+        "git_reflector_connections_open 1",
+        "git_reflector_logins_total{result=\"accepted\"} 1",
+        "git_reflector_config_reloads_total{result=\"failed\"} 0",
+    ] {
+        assert!(
+            metrics.lines().any(|have| have == line),
+            "{line}\n{metrics}"
+        );
+    }
+    let count = |name: &str| -> u64 {
+        let line = metrics.lines().find(|line| line.starts_with(name));
+        let value = line.and_then(|line| line.rsplit(' ').next());
+        value.and_then(|value| value.parse().ok()).unwrap_or(0)
+    };
+    let fetches = "git_reflector_requests_total{service=\"git-upload-pack\",decision=\"allow\",identity=\"alice\"}";
+    assert!(count(fetches) >= 2, "{metrics}");
+    assert!(
+        count("git_reflector_config_reloads_total{result=\"applied\"}") >= 1,
+        "{metrics}"
+    );
+
     alice.vanish().await;
     shutdown.drain.cancel();
     tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), started.ended())
         .await
         .expect("the reflector never ended")
         .unwrap();
+    // The metrics listener goes with the reflector.
+    let gone = async {
+        while tokio::net::TcpStream::connect(metrics_addr).await.is_ok() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), gone)
+        .await
+        .expect("the metrics listener outlived the reflector");
     std::fs::remove_dir_all(&dir).unwrap();
 }

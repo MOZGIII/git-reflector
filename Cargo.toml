@@ -15,6 +15,9 @@ gr-config-loader = { path = "crates/lib/config-loader" }
 gr-config-reload = { path = "crates/lib/config-reload" }
 gr-config-reload-bringup = { path = "crates/lib/config-reload-bringup" }
 gr-git-push-inspection = { path = "crates/lib/git-push-inspection" }
+gr-metrics-bringup = { path = "crates/lib/metrics-bringup" }
+gr-metrics-http = { path = "crates/lib/metrics-http" }
+gr-metrics-prometheus = { path = "crates/lib/metrics-prometheus" }
 gr-nonzero-duration = { path = "crates/lib/nonzero-duration" }
 gr-policy = { path = "crates/lib/policy" }
 gr-repo-url = { path = "crates/lib/repo-url" }
@@ -37,10 +40,14 @@ dirs = "7"
 envfury = "0.3"
 futures = "0.3"
 hmac = "0.13"
+http-body-util = "0.1"
+hyper = "1"
+hyper-util = "0.1"
 indoc = "2"
 jsonc-parser = { version = "0.34", default-features = false }
 mitsein = "0.10"
 notify = "9"
+prometheus-client = "0.26"
 proptest = "1"
 rand = "0.10"
 # `ring` rather than the default `aws-lc-rs`, whose CMake build makes cross-compiling painful.

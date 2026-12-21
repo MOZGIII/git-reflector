@@ -52,6 +52,9 @@ pub struct Reflector {
     /// Its audit log.
     pub audit: crate::MemoryAuditLog,
 
+    /// Its metrics.
+    pub metrics: std::sync::Arc<gr_metrics_prometheus::Recorder>,
+
     /// How it is told to stop.
     pub shutdown: gr_ssh_server::ShutdownTokens,
 
@@ -77,6 +80,10 @@ impl Reflector {
         let host_key = crate::keys::generate();
         let public = host_key.public_key().clone();
         let audit = crate::MemoryAuditLog::default();
+        let metrics = std::sync::Arc::new(gr_metrics_prometheus::Recorder::new(
+            "0.0.0-test",
+            std::time::SystemTime::now(),
+        ));
         let shutdown = gr_ssh_server::ShutdownTokens::default();
         let started = gr_ssh_server_bringup::start(
             params,
@@ -84,6 +91,7 @@ impl Reflector {
             Vec1::from_one(host_key),
             std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
             audit.clone(),
+            std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(&metrics),
             shutdown.clone(),
         )
         .await
@@ -92,6 +100,7 @@ impl Reflector {
             addr: started.addr,
             host_key: public,
             audit,
+            metrics,
             shutdown,
             params: started.params,
             task: Some(started.task),

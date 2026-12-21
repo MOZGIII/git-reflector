@@ -41,6 +41,20 @@ impl russh::client::Handler for TrustAll {
 }
 
 impl Client {
+    /// Whether the reflector at `addr` lets `key` log in.
+    pub async fn logs_in(addr: std::net::SocketAddr, key: &ssh_key::PrivateKey) -> bool {
+        let config = std::sync::Arc::new(russh::client::Config::default());
+        let mut handle = russh::client::connect(config, addr, TrustAll)
+            .await
+            .expect("connecting to the reflector");
+        let key = russh::keys::PrivateKeyWithHashAlg::new(std::sync::Arc::new(key.clone()), None);
+        handle
+            .authenticate_publickey("git", key)
+            .await
+            .expect("logging in to the reflector")
+            .success()
+    }
+
     /// Connects to the reflector at `addr` and logs in with `key`.
     ///
     /// # Panics

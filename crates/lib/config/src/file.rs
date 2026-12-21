@@ -17,6 +17,10 @@ pub struct Config {
     #[serde(default, deserialize_with = "deserialize_present")]
     pub audit_log: Option<String>,
 
+    /// The address to serve metrics on over HTTP, if anywhere.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub metrics_listen: Option<std::net::SocketAddr>,
+
     /// A `known_hosts` file with more upstream host keys.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub known_hosts: Option<String>,
