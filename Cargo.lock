@@ -1164,6 +1164,7 @@ dependencies = [
  "gr-control-state",
  "schemars",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

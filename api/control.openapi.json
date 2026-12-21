@@ -106,6 +106,25 @@
         }
       }
     },
+    "/stats": {
+      "get": {
+        "summary": "The metrics, as data",
+        "description": "Every sample of the metrics page, with its name, its labels and its number, for a client that would rather not read the Prometheus text format. The names and labels are the page's.",
+        "operationId": "getStats",
+        "responses": {
+          "200": {
+            "description": "The reflector's metrics as data: every sample of the page at [`METRICS_PATH`].",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stats"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/prompts/{id}": {
       "post": {
         "summary": "Answers a prompt",
@@ -1564,6 +1583,33 @@
         "format": "uint64",
         "minimum": 0
       },
+      "Sample": {
+        "description": "One number the reflector counted or measured.",
+        "type": "object",
+        "properties": {
+          "labels": {
+            "description": "The sample's labels.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "description": "The metric's name, with the suffix of the sample: `_total` for a counter, `_bucket`,\n`_sum` or `_count` for a histogram's parts.",
+            "type": "string"
+          },
+          "value": {
+            "description": "The number.",
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "required": [
+          "name",
+          "labels",
+          "value"
+        ]
+      },
       "Settings": {
         "description": "The settings the reflector runs from: what its layers come to together, with the layer each\nitem is from.",
         "type": "object",
@@ -1677,6 +1723,22 @@
         },
         "required": [
           "transfers"
+        ]
+      },
+      "Stats": {
+        "description": "The reflector's metrics as data: every sample of the page at [`METRICS_PATH`].",
+        "type": "object",
+        "properties": {
+          "samples": {
+            "description": "The samples, in the page's order.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Sample"
+            }
+          }
+        },
+        "required": [
+          "samples"
         ]
       },
       "StreamQuery": {

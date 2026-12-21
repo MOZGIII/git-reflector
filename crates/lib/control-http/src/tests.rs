@@ -44,7 +44,7 @@ impl Served {
             ),
             metrics: gr_metrics_http::Page {
                 content_type: "text/plain; version=0.0.4; charset=utf-8",
-                render: std::sync::Arc::new(|| "up 1\n".to_owned()),
+                render: std::sync::Arc::new(|| "up{by=\"test\"} 1\n".to_owned()),
             },
             store,
         };
@@ -313,7 +313,7 @@ async fn a_transfer_is_terminated_by_its_name() {
 #[tokio::test(flavor = "multi_thread")]
 async fn other_paths_and_methods_are_refused_as_json() {
     let served = Served::start("refused").await;
-    for path in ["/", "/state/", "/transfers", "/transfers/1/x", "/stats"] {
+    for path in ["/", "/state/", "/transfers", "/transfers/1/x", "/nothing"] {
         let (status, body) = served.request("GET", path).await;
         assert_eq!(status, "HTTP/1.1 404 Not Found", "{path}");
         assert_eq!(
@@ -360,6 +360,7 @@ async fn the_description_names_every_path_and_the_messages() {
             "/reset",
             "/state",
             "/state/stream",
+            "/stats",
             "/transfers/{id}",
             "/unknown-keys/{id}"
         ]
@@ -544,7 +545,18 @@ async fn the_metrics_are_served_as_they_are_rendered() {
         response.contains("content-type: text/plain; version=0.0.4; charset=utf-8\r\n"),
         "{response}"
     );
-    assert!(response.ends_with("\r\n\r\nup 1\n"), "{response}");
+    assert!(
+        response.ends_with("\r\n\r\nup{by=\"test\"} 1\n"),
+        "{response}"
+    );
+
+    // The same numbers as data.
+    let (status, body) = served.request("GET", "/stats").await;
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    assert_eq!(
+        body,
+        "{\"samples\":[{\"name\":\"up\",\"labels\":{\"by\":\"test\"},\"value\":1.0}]}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

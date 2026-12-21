@@ -263,6 +263,7 @@ checked with everything else, and one the settings wouldn't be valid with isn't 
 | `DELETE /layers/runtime` | Empties the runtime layer |
 | `POST /reset` | Puts the settings back to the configuration file's: empties the runtime layer and reads the file anew, with connections and transfers going on |
 | `GET /metrics` | The metrics, in the Prometheus text format, whether or not `metrics_listen` is set |
+| `GET /stats` | The same metrics as JSON: every sample with its name, labels and number |
 | `GET /openapi.json` | The API's description |
 
 A change to the settings answers with the revision that has it.
@@ -276,7 +277,7 @@ one run of the reflector, and revisions and transfer names mean nothing across r
 built from this code. The `git-reflector control` subcommands use the API and print JSON:
 `state`, `follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`,
 `add-key <layer> <identity> <key>`, `remove-identity <identity>`, `add-rule`, `clear`, `reset`
-and `metrics`; and `curl --unix-socket control.sock
+and `metrics [--json]`; and `curl --unix-socket control.sock
 http://localhost/state` reads it with no client at all.
 
 ## Running as a service

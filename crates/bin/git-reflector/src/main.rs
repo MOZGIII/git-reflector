@@ -170,8 +170,13 @@ enum ControlCommand {
         prompts: bool,
     },
 
-    /// Prints the reflector's metrics as they are now, in the Prometheus text format.
-    Metrics,
+    /// Prints the reflector's metrics as they are now, in the Prometheus text format, or as
+    /// JSON.
+    Metrics {
+        /// Prints JSON: every sample with its name, its labels and its number.
+        #[arg(long)]
+        json: bool,
+    },
 
     /// Stops keeping a key that belongs to no identity.
     ForgetKey {
@@ -669,7 +674,14 @@ fn control(
                 let snapshot = client.state().await?;
                 print(&gr_control_state::Message::Snapshot(snapshot))?;
             }
-            ControlCommand::Metrics => {
+            ControlCommand::Metrics { json: true } => {
+                let stats = client.stats().await?;
+                // The samples are plain data, which always makes JSON.
+                let line = serde_json::to_string(&stats).unwrap_or_default();
+                writeln!(std::io::stdout().lock(), "{line}")
+                    .map_err(ControlCommandError::Output)?;
+            }
+            ControlCommand::Metrics { json: false } => {
                 let page = client.metrics().await?;
                 std::io::stdout()
                     .lock()
