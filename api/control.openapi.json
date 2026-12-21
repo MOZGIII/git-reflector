@@ -1,0 +1,518 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "git-reflector control API",
+    "description": "Shows what a running git-reflector does and acts on it. Served over HTTP on a local socket, to the reflector's own user.",
+    "version": "0.1.0"
+  },
+  "servers": [
+    {
+      "url": "http://localhost",
+      "description": "Over the reflector's control socket."
+    }
+  ],
+  "paths": {
+    "/state": {
+      "get": {
+        "summary": "The state",
+        "description": "The reflector's whole state as it is now, as the snapshot message the stream starts with.",
+        "operationId": "getState",
+        "responses": {
+          "200": {
+            "description": "One message of the stream that keeps a client's state in step: a snapshot first, and then\nthe changes after it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/state/stream": {
+      "get": {
+        "summary": "The state, then every change to it",
+        "description": "A response that stays open, with one JSON message to a line: first a snapshot of the whole state at some revision, then every change, each with the revision it takes the state to, one more than the one before. Applying the changes to the snapshot in order gives the reflector's state. The response ends when the reflector stops, or when the client has fallen too far behind; a client that sees it end, or sees a revision skipped, asks again and starts from the new snapshot.",
+        "operationId": "followState",
+        "responses": {
+          "200": {
+            "description": "`application/x-ndjson`: lines of the `Message` schema, a snapshot and then changes."
+          }
+        }
+      }
+    },
+    "/transfers/{id}": {
+      "delete": {
+        "summary": "Terminate a transfer",
+        "description": "Cuts a transfer in progress off. The answer doesn't wait for the transfer to end: the state loses it, with a `transfer_ended` change whose ending is `terminated`, once the reflector has ended it.",
+        "operationId": "terminateTransfer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "description": "The transfer's name, as the state has it.",
+            "required": true,
+            "schema": {
+              "description": "The transfer's name, as the state has it.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The transfer is being cut off."
+          },
+          "404": {
+            "description": "No transfer of that name is in progress.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Ending": {
+        "description": "How a transfer ended.",
+        "oneOf": [
+          {
+            "description": "The upstream ran it to the end.",
+            "type": "object",
+            "properties": {
+              "exit_status": {
+                "description": "The exit status the upstream gave.",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "const": "finished"
+              }
+            },
+            "required": [
+              "outcome",
+              "exit_status"
+            ]
+          },
+          {
+            "description": "The reflector stopped it: a push the rule's limits don't allow.",
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "const": "denied"
+              },
+              "reason": {
+                "description": "Why.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "outcome",
+              "reason"
+            ]
+          },
+          {
+            "description": "It failed on the way.",
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "const": "failed"
+              },
+              "reason": {
+                "description": "Why.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "outcome",
+              "reason"
+            ]
+          },
+          {
+            "description": "It was terminated through the control API.",
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "const": "terminated"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          }
+        ]
+      },
+      "Error": {
+        "description": "What went wrong with a request.",
+        "type": "object",
+        "properties": {
+          "code": {
+            "description": "Which kind of error it is, for a program.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCode"
+              }
+            ]
+          },
+          "message": {
+            "description": "What went wrong, for a person.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ]
+      },
+      "ErrorCode": {
+        "description": "The kinds of errors the API answers with.",
+        "oneOf": [
+          {
+            "description": "Nothing is served at the path.",
+            "type": "string",
+            "const": "not_found"
+          },
+          {
+            "description": "The path doesn't take the method.",
+            "type": "string",
+            "const": "method_not_allowed"
+          },
+          {
+            "description": "No transfer of that name is in progress.",
+            "type": "string",
+            "const": "no_such_transfer"
+          }
+        ]
+      },
+      "ErrorResponse": {
+        "description": "The body of a response that isn't a success.",
+        "type": "object",
+        "properties": {
+          "error": {
+            "description": "What went wrong.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Error"
+              }
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "InstanceId": {
+        "description": "Names one run of the reflector. Revisions and transfer names of two runs have nothing to do\nwith each other, so a client that sees another instance drops what it held.",
+        "type": "string"
+      },
+      "Message": {
+        "description": "One message of the stream that keeps a client's state in step: a snapshot first, and then\nthe changes after it.",
+        "anyOf": [
+          {
+            "description": "The whole state.",
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "snapshot"
+              }
+            },
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Snapshot"
+              }
+            ],
+            "required": [
+              "type"
+            ]
+          },
+          {
+            "description": "A change to it.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Revised"
+              }
+            ]
+          }
+        ]
+      },
+      "Relayed": {
+        "description": "How much of a transfer's data has gone either way.",
+        "type": "object",
+        "properties": {
+          "bytes_to_client": {
+            "description": "The bytes sent on to the client.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "bytes_to_upstream": {
+            "description": "The bytes sent on to the upstream.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "bytes_to_upstream",
+          "bytes_to_client"
+        ]
+      },
+      "Revised": {
+        "description": "A [`Change`], with the revision it takes the state to.",
+        "type": "object",
+        "properties": {
+          "revision": {
+            "description": "The state's revision once the change is made.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Revision"
+              }
+            ]
+          }
+        },
+        "oneOf": [
+          {
+            "description": "A transfer started. The state gains it, under `id`.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "The new transfer's name.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TransferId"
+                  }
+                ]
+              },
+              "transfer": {
+                "description": "The transfer.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/Transfer"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "const": "transfer_started"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "transfer"
+            ]
+          },
+          {
+            "description": "More of a transfer's data has gone on. The transfer's `relayed` becomes `relayed`.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "The transfer.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TransferId"
+                  }
+                ]
+              },
+              "relayed": {
+                "description": "How much has gone either way in all.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/Relayed"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "const": "transfer_progressed"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "relayed"
+            ]
+          },
+          {
+            "description": "A transfer ended. The state loses it.",
+            "type": "object",
+            "properties": {
+              "ending": {
+                "description": "How it ended.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/Ending"
+                  }
+                ]
+              },
+              "id": {
+                "description": "The transfer.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TransferId"
+                  }
+                ]
+              },
+              "relayed": {
+                "description": "How much went either way in all.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/Relayed"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "const": "transfer_ended"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "relayed",
+              "ending"
+            ]
+          }
+        ],
+        "required": [
+          "revision"
+        ]
+      },
+      "Revision": {
+        "description": "Counts the changes to a [`State`]: the state at revision `n` is the one `n` changes made.",
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "Snapshot": {
+        "description": "The whole [`State`] at one revision.",
+        "type": "object",
+        "properties": {
+          "instance": {
+            "description": "The run of the reflector the state is of.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InstanceId"
+              }
+            ]
+          },
+          "revision": {
+            "description": "The revision the state is at.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Revision"
+              }
+            ]
+          },
+          "state": {
+            "description": "The state.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/State"
+              }
+            ]
+          }
+        },
+        "required": [
+          "instance",
+          "revision",
+          "state"
+        ]
+      },
+      "State": {
+        "description": "The reflector's state.",
+        "type": "object",
+        "properties": {
+          "transfers": {
+            "description": "The transfers in progress.",
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Transfer"
+            }
+          }
+        },
+        "required": [
+          "transfers"
+        ]
+      },
+      "Transfer": {
+        "description": "A request the policy allowed, while the reflector relays it.",
+        "type": "object",
+        "properties": {
+          "identity": {
+            "description": "The identity that asked.",
+            "type": "string"
+          },
+          "peer": {
+            "description": "The client's address.",
+            "type": "string"
+          },
+          "relayed": {
+            "description": "How much of its data has gone either way so far.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Relayed"
+              }
+            ]
+          },
+          "repository": {
+            "description": "The upstream repository, as the policy spells it.",
+            "type": "string"
+          },
+          "service": {
+            "description": "The git service asked for, as the program git runs for it: `git-upload-pack` for a\nfetch, `git-receive-pack` for a push.",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "When the transfer started, in seconds of Unix time.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "identity",
+          "peer",
+          "service",
+          "repository",
+          "started_at",
+          "relayed"
+        ]
+      },
+      "TransferId": {
+        "description": "Names a transfer among those of one run of the reflector. A client keeps it as it is and doesn't read into it.",
+        "type": "string"
+      },
+      "TransferPath": {
+        "description": "What a transfer's path names.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The transfer's name, as the state has it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    }
+  },
+  "security": [
+    {}
+  ]
+}

@@ -76,6 +76,14 @@ enum Subcommand {
         command: ServiceCommand,
     },
 
+    /// Talks to a running reflector through its control API, on the `control_socket` of the
+    /// configuration. What comes back is printed as JSON.
+    Control {
+        /// What to do.
+        #[command(subcommand)]
+        command: ControlCommand,
+    },
+
     /// Manages identities in the configuration.
     Identities {
         /// What to do.
@@ -146,6 +154,23 @@ impl std::fmt::Display for KeySource {
     }
 }
 
+/// What to ask a running reflector.
+#[derive(Debug, Clone, Copy, clap::Subcommand)]
+enum ControlCommand {
+    /// Prints the reflector's state as it is now: the transfers in progress.
+    State,
+
+    /// Prints the reflector's state and then every change to it, a JSON message to a line,
+    /// until the reflector stops.
+    Follow,
+
+    /// Cuts a transfer in progress off.
+    Terminate {
+        /// The transfer's name, as the state has it.
+        id: gr_control_state::TransferId,
+    },
+}
+
 /// What to do with the service.
 #[derive(Debug, Clone, Copy, clap::Subcommand)]
 enum ServiceCommand {
@@ -213,6 +238,10 @@ enum CliError {
     /// `service` failed.
     #[error(transparent)]
     Service(#[from] gr_service_bringup::Error),
+
+    /// `control` failed.
+    #[error(transparent)]
+    Control(#[from] ControlCommandError),
 
     /// `identities add` failed.
     #[error(transparent)]
@@ -422,6 +451,7 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
                 command: IdentitiesCommand::Add { name, key },
             } => identities_add(&find_config(config)?, &name, &key)?,
             Subcommand::Service { command } => service(&find_config(config)?, command)?,
+            Subcommand::Control { command } => control(&find_config(config)?, command)?,
         },
     )
 }
@@ -462,6 +492,74 @@ fn serve(
         env!("CARGO_PKG_VERSION"),
         SHUTDOWN_GRACE,
     ))?;
+    Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// Why `control` failed.
+#[derive(Debug, thiserror::Error)]
+enum ControlCommandError {
+    /// The configuration couldn't be loaded.
+    #[error(transparent)]
+    Config(#[from] gr_config_loader::LoadError),
+
+    /// The configuration names no control socket.
+    #[error("the configuration has no `control_socket`, so the reflector serves no control API")]
+    NoSocket,
+
+    /// The async runtime didn't start.
+    #[error("starting the async runtime: {0}")]
+    Runtime(std::io::Error),
+
+    /// The request to the reflector failed.
+    #[error(transparent)]
+    Request(#[from] gr_control_client::Error),
+
+    /// The output couldn't be written.
+    #[error("writing the output: {0}")]
+    Output(std::io::Error),
+}
+
+/// The `control` command: asks the reflector that runs with the configuration at
+/// `config_path`, and prints the answer as JSON.
+fn control(
+    config_path: &std::path::Path,
+    command: ControlCommand,
+) -> Result<std::process::ExitCode, ControlCommandError> {
+    use std::io::Write as _;
+
+    let config = gr_config_loader::load(config_path)?;
+    let socket = config.control_socket.ok_or(ControlCommandError::NoSocket)?;
+    let client = gr_control_client::Client::new(socket);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .build()
+        .map_err(ControlCommandError::Runtime)?;
+    // A line at a time, each flushed, so that a program reading the output gets every message
+    // as it comes.
+    let print = |message: &gr_control_state::Message| {
+        let mut out = std::io::stdout().lock();
+        // The messages are plain data with string keys, which always make JSON.
+        let line = serde_json::to_string(message).unwrap_or_default();
+        writeln!(out, "{line}")
+            .and_then(|()| out.flush())
+            .map_err(ControlCommandError::Output)
+    };
+    runtime.block_on(async {
+        match command {
+            ControlCommand::State => {
+                let snapshot = client.state().await?;
+                print(&gr_control_state::Message::Snapshot(snapshot))?;
+            }
+            ControlCommand::Follow => {
+                let mut stream = client.follow_state().await?;
+                while let Some(message) = stream.next().await {
+                    print(&message?)?;
+                }
+            }
+            ControlCommand::Terminate { id } => client.terminate_transfer(id).await?,
+        }
+        Ok::<_, ControlCommandError>(())
+    })?;
     Ok(std::process::ExitCode::SUCCESS)
 }
 

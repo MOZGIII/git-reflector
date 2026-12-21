@@ -1,0 +1,19 @@
+[package]
+name = "gr-control-client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-control-http-types = { workspace = true }
+gr-control-state = { workspace = true }
+
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net", "rt"] }
+
+[lints]
+workspace = true

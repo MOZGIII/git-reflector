@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+gr-control-http-types = { workspace = true }
 gr-control-state = { workspace = true }
 gr-control-store = { workspace = true }
 gr-control-transfers = { workspace = true }
@@ -21,6 +22,7 @@ tracing = { workspace = true }
 [dev-dependencies]
 gr-ssh-server = { workspace = true }
 
+envfury = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread"] }
 tokio-util = { workspace = true }
 

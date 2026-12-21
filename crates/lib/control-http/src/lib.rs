@@ -2,25 +2,10 @@
 //! it in step, and what a client may ask the reflector to do. It is served on a local socket,
 //! to the reflector's own user.
 //!
-//! [`openapi`] describes the API as it is served, and [`OPENAPI_PATH`] serves that description.
+//! [`openapi`] describes the API as it is served, and [`gr_control_http_types::OPENAPI_PATH`] serves that description.
 
 #[cfg(test)]
 mod tests;
-
-/// The path of the whole state, once.
-pub const STATE_PATH: &str = "/state";
-
-/// The path of the state followed by every change to it, a JSON value to a line.
-pub const STATE_STREAM_PATH: &str = "/state/stream";
-
-/// The path of one transfer: the transfers' path, then the transfer's name.
-pub const TRANSFER_PATH: &str = "/transfers/{id}";
-
-/// The path of the API's description.
-pub const OPENAPI_PATH: &str = "/openapi.json";
-
-/// The `Content-Type` of the state's stream.
-pub const STREAM_CONTENT_TYPE: &str = "application/x-ndjson";
 
 /// What the API reads and acts on.
 #[derive(Debug, Clone)]
@@ -32,56 +17,19 @@ pub struct Api {
     pub transfers: gr_control_transfers::Transfers,
 }
 
-/// The body of a response that isn't a success.
-#[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-pub struct ErrorResponse {
-    /// What went wrong.
-    pub error: Error,
-}
-
-/// What went wrong with a request.
-#[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-pub struct Error {
-    /// Which kind of error it is, for a program.
-    pub code: ErrorCode,
-
-    /// What went wrong, for a person.
-    pub message: String,
-}
-
-/// The kinds of errors the API answers with.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ErrorCode {
-    /// Nothing is served at the path.
-    NotFound,
-
-    /// The path doesn't take the method.
-    MethodNotAllowed,
-
-    /// No transfer of that name is in progress.
-    NoSuchTransfer,
-}
-
-/// A response that isn't a success: `status`, with an [`ErrorResponse`] of `code` and `message`.
+/// A response that isn't a success: `status`, with an [`gr_control_http_types::ErrorResponse`] of `code` and `message`.
 fn error(
     status: axum::http::StatusCode,
-    code: ErrorCode,
+    code: gr_control_http_types::ErrorCode,
     message: String,
 ) -> axum::response::Response {
-    let body = ErrorResponse {
-        error: Error { code, message },
+    let body = gr_control_http_types::ErrorResponse {
+        error: gr_control_http_types::Error { code, message },
     };
     axum::response::IntoResponse::into_response((status, axum::Json(body)))
 }
 
-/// `GET` [`STATE_PATH`]: the state as it is now.
+/// `GET` [`gr_control_http_types::STATE_PATH`]: the state as it is now.
 async fn state(
     axum::extract::State(api): axum::extract::State<Api>,
 ) -> axum::Json<gr_control_state::Message> {
@@ -96,7 +44,7 @@ fn line(message: &gr_control_state::Message) -> String {
     line
 }
 
-/// `GET` [`STATE_STREAM_PATH`]: the state as it is now, then every change, until the client
+/// `GET` [`gr_control_http_types::STATE_STREAM_PATH`]: the state as it is now, then every change, until the client
 /// leaves or falls too far behind.
 async fn state_stream(
     axum::extract::State(api): axum::extract::State<Api>,
@@ -112,14 +60,24 @@ async fn state_stream(
         futures::StreamExt::chain(futures::stream::once(std::future::ready(first)), rest),
         Ok::<_, std::convert::Infallible>,
     );
-    let headers = [(axum::http::header::CONTENT_TYPE, STREAM_CONTENT_TYPE)];
+    let headers = [(
+        axum::http::header::CONTENT_TYPE,
+        gr_control_http_types::STREAM_CONTENT_TYPE,
+    )];
     axum::response::IntoResponse::into_response((headers, axum::body::Body::from_stream(lines)))
 }
 
-/// `DELETE` [`TRANSFER_PATH`]: cuts the transfer off.
+/// What a transfer's path names.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+struct TransferPath {
+    /// The transfer's name, as the state has it.
+    id: String,
+}
+
+/// `DELETE` [`gr_control_http_types::TRANSFER_PATH`]: cuts the transfer off.
 async fn terminate_transfer(
     axum::extract::State(api): axum::extract::State<Api>,
-    axum::extract::Path(id): axum::extract::Path<String>,
+    axum::extract::Path(TransferPath { id }): axum::extract::Path<TransferPath>,
 ) -> axum::response::Response {
     // A name that isn't one the reflector gives is the name of no transfer.
     let terminated = id
@@ -130,7 +88,7 @@ async fn terminate_transfer(
         Some(()) => axum::response::IntoResponse::into_response(axum::http::StatusCode::ACCEPTED),
         None => error(
             axum::http::StatusCode::NOT_FOUND,
-            ErrorCode::NoSuchTransfer,
+            gr_control_http_types::ErrorCode::NoSuchTransfer,
             format!("there is no transfer {id} in progress"),
         ),
     }
@@ -140,7 +98,7 @@ async fn terminate_transfer(
 async fn not_found(uri: axum::http::Uri) -> axum::response::Response {
     error(
         axum::http::StatusCode::NOT_FOUND,
-        ErrorCode::NotFound,
+        gr_control_http_types::ErrorCode::NotFound,
         format!("nothing is served at {}", uri.path()),
     )
 }
@@ -152,7 +110,7 @@ async fn method_not_allowed(
 ) -> axum::response::Response {
     error(
         axum::http::StatusCode::METHOD_NOT_ALLOWED,
-        ErrorCode::MethodNotAllowed,
+        gr_control_http_types::ErrorCode::MethodNotAllowed,
         format!("{} doesn't take {method}", uri.path()),
     )
 }
@@ -161,7 +119,7 @@ async fn method_not_allowed(
 fn routes() -> aide::axum::ApiRouter<Api> {
     aide::axum::ApiRouter::new()
         .api_route(
-            STATE_PATH,
+            gr_control_http_types::STATE_PATH,
             aide::axum::routing::get_with(state, |operation| {
                 operation.id("getState").summary("The state").description(
                     "The reflector's whole state as it is now, as the snapshot message the \
@@ -170,7 +128,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
             }),
         )
         .api_route(
-            STATE_STREAM_PATH,
+            gr_control_http_types::STATE_STREAM_PATH,
             aide::axum::routing::get_with(state_stream, |operation| {
                 operation
                     .id("followState")
@@ -193,7 +151,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
             }),
         )
         .api_route(
-            TRANSFER_PATH,
+            gr_control_http_types::TRANSFER_PATH,
             aide::axum::routing::delete_with(terminate_transfer, |operation| {
                 operation
                     .id("terminateTransfer")
@@ -206,9 +164,9 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                     .response_with::<202, (), _>(|response| {
                         response.description("The transfer is being cut off.")
                     })
-                    .response_with::<404, axum::Json<ErrorResponse>, _>(|response| {
-                        response.description("No transfer of that name is in progress.")
-                    })
+                    .response_with::<404, axum::Json<gr_control_http_types::ErrorResponse>, _>(
+                        |response| response.description("No transfer of that name is in progress."),
+                    )
             }),
         )
 }
@@ -226,6 +184,14 @@ pub fn openapi(version: &str) -> aide::openapi::OpenApi {
             version: version.to_owned(),
             ..aide::openapi::Info::default()
         },
+        // The socket has no address of its own; any host name does over it.
+        servers: vec![aide::openapi::Server {
+            url: "http://localhost".to_owned(),
+            description: Some("Over the reflector's control socket.".to_owned()),
+            ..aide::openapi::Server::default()
+        }],
+        // Nothing in a request says who asks: the socket lets only the reflector's user in.
+        security: vec![aide::openapi::SecurityRequirement::default()],
         ..aide::openapi::OpenApi::default()
     };
     // The routes are made only to be described; the ones that serve are made in `router`.
@@ -270,7 +236,7 @@ pub fn router(api: Api, version: &str) -> axum::Router {
     routes()
         .finish_api(&mut unused)
         .route(
-            OPENAPI_PATH,
+            gr_control_http_types::OPENAPI_PATH,
             axum::routing::get(move || std::future::ready(axum::Json(description.clone()))),
         )
         .fallback(not_found)

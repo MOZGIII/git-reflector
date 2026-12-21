@@ -1,0 +1,12 @@
+[package]
+name = "gr-control-http-types"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+schemars = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+
+[lints]
+workspace = true

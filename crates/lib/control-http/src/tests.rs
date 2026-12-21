@@ -87,8 +87,8 @@ impl Drop for Served {
 }
 
 /// The error an answer's body holds.
-fn error_code(body: &str) -> super::ErrorCode {
-    serde_json::from_str::<super::ErrorResponse>(body)
+fn error_code(body: &str) -> gr_control_http_types::ErrorCode {
+    serde_json::from_str::<gr_control_http_types::ErrorResponse>(body)
         .unwrap_or_else(|error| panic!("{error}: {body}"))
         .error
         .code
@@ -177,7 +177,7 @@ async fn a_transfer_is_terminated_by_its_name() {
         assert_eq!(status, "HTTP/1.1 404 Not Found", "{name}");
         assert_eq!(
             error_code(&body),
-            super::ErrorCode::NoSuchTransfer,
+            gr_control_http_types::ErrorCode::NoSuchTransfer,
             "{name}"
         );
     }
@@ -190,7 +190,11 @@ async fn other_paths_and_methods_are_refused_as_json() {
     for path in ["/", "/state/", "/transfers", "/transfers/1/x", "/metrics"] {
         let (status, body) = served.request("GET", path).await;
         assert_eq!(status, "HTTP/1.1 404 Not Found", "{path}");
-        assert_eq!(error_code(&body), super::ErrorCode::NotFound, "{path}");
+        assert_eq!(
+            error_code(&body),
+            gr_control_http_types::ErrorCode::NotFound,
+            "{path}"
+        );
     }
     for (method, path) in [
         ("POST", "/state"),
@@ -199,7 +203,10 @@ async fn other_paths_and_methods_are_refused_as_json() {
     ] {
         let (status, body) = served.request(method, path).await;
         assert_eq!(status, "HTTP/1.1 405 Method Not Allowed", "{method} {path}");
-        assert_eq!(error_code(&body), super::ErrorCode::MethodNotAllowed);
+        assert_eq!(
+            error_code(&body),
+            gr_control_http_types::ErrorCode::MethodNotAllowed
+        );
     }
 }
 
@@ -260,4 +267,26 @@ async fn the_description_names_every_path_and_the_messages() {
         let name = target.strip_prefix("#/components/schemas/").expect(&target);
         assert!(schemas.contains_key(name), "{target} leads nowhere");
     }
+}
+
+/// The description as the repository publishes it, for clients that aren't built from this
+/// code. Running the tests with `GR_UPDATE_OPENAPI=1` writes it anew.
+#[test]
+fn the_published_description_is_the_one_served() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../api/control.openapi.json");
+    let description = super::openapi(env!("CARGO_PKG_VERSION"));
+    let mut text = serde_json::to_string_pretty(&description).unwrap();
+    text.push('\n');
+    if matches!(envfury::maybe::<String>("GR_UPDATE_OPENAPI"), Ok(Some(_))) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &text).unwrap();
+    }
+    let published = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        published == text,
+        "{} is not what the code describes; run the tests with GR_UPDATE_OPENAPI=1 to write it \
+         anew, and look at what changed",
+        path.display()
+    );
 }

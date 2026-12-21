@@ -17,7 +17,8 @@ On top of the guide:
   `crates/lib/repo-url` holds `gr-repo-url`. The binary keeps the project's full name,
   `git-reflector`, the one exception to the shared prefix.
 - Data types do no I/O. Types that hold data, such as those in `gr-config`, `-policy`,
-  `-repo-url`, `-audit-log`, `-ssh-core` and `-ssh-client-core`, don't touch the file system, the
+  `-repo-url`, `-audit-log`, `-ssh-core`, `-ssh-client-core`, `-control-state` and
+  `-control-http-types`, don't touch the file system, the
   clock, the environment or the network; the code that uses them does, and passes in what they
   need.
 - Setup lives in bringup crates. A `-bringup` crate takes configuration types, makes the runtime

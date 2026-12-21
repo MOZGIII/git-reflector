@@ -308,7 +308,7 @@ if grep -q "cut off" "$W/held.err"; then ok "the client is told why"; else bad "
 
 echo "== limits"
 cp "$W/reflector/config.toml.orig" "$W/reflector/limits.toml"
-sed -i '0,/^listen = /s//metrics_listen = "127.0.0.1:9464"\nlisten = /' "$W/reflector/limits.toml"
+sed -i '0,/^listen = /s//metrics_listen = "127.0.0.1:9464"\ncontrol_socket = "control.sock"\nlisten = /' "$W/reflector/limits.toml"
 printf '\n[limits]\nconnections = 2\nconnections_per_identity = 1\nlogin_timeout_seconds = 2\n' >> "$W/reflector/limits.toml"
 "$BIN" -c "$W/reflector/config.toml" host-key "[127.0.0.1]:2224" >> "$W/client_known_hosts"
 "$BIN" -c "$W/reflector/limits.toml" serve --listen 127.0.0.1:2224 > "$W/limits.log" 2>&1 &
@@ -355,7 +355,43 @@ at_least_one "the client that never logged in is counted" 'git_reflector_logins_
 at_least_one "bytes relayed to the client are counted" 'git_reflector_relayed_bytes_total{direction="to_client"}'
 if grep -q '^git_reflector_build_info{version="[0-9][^"]*"} 1$' <<<"$M"; then ok "the build is named"; else bad "no build info"; fi
 if metrics_get /other | head -1 | grep -q '^HTTP/1.1 404'; then ok "nothing else is served there"; else bad "another path was served"; fi
+
+echo "== control"
+control() { "$BIN" -c "$W/reflector/limits.toml" control "$@"; }
+SOCKET=$W/reflector/control.sock
+if [ -S "$SOCKET" ] && [ "$(stat -c %a "$SOCKET")" = 600 ]; then ok "the control socket is the user's alone"; else bad "the control socket"; ls -l "$SOCKET"; fi
+STATE=$(control state 2>&1 || true)
+if grep -q '^{"type":"snapshot",' <<<"$STATE" && grep -q '"transfers":{}' <<<"$STATE"; then ok "the state has no transfer at rest"; else bad "the state at rest"; echo "       $STATE"; fi
+control follow > "$W/follow.out" 2>&1 &
+FOLLOW=$!; PIDS+=("$FOLLOW")
+hold_fetch 30 2224 alice
+STATE=$(control state 2>&1 || true)
+TRANSFER=$(sed -n 's/.*"transfers":{"\([0-9]*\)":.*/\1/p' <<<"$STATE")
+if [ -n "$TRANSFER" ] && grep -q '"identity":"alice"' <<<"$STATE" && grep -q '"service":"git-upload-pack"' <<<"$STATE" && grep -q '"repository":"[^"]*myorg/backend' <<<"$STATE"; then
+  ok "a fetch in progress is in the state"
+else bad "the fetch isn't in the state"; echo "       $STATE"; fi
+START=$(date +%s)
+expect_ok "the transfer is terminated by its name" control terminate "$TRANSFER"
+# The client is told at once; its process stays for as long as the sleep that feeds it does.
+for _ in $(seq 50); do grep -q "the request was terminated" "$W/held.err" && break; sleep 0.1; done
+TOOK=$(($(date +%s) - START))
+if grep -q "the request was terminated" "$W/held.err" && [ "$TOOK" -le 3 ]; then
+  ok "the client is cut off and told so (${TOOK}s)"
+else bad "the terminated fetch (${TOOK}s)"; cat "$W/held.err"; fi
+for _ in $(seq 50); do control state 2>/dev/null | grep -q '"transfers":{}' && break; sleep 0.1; done
+expect_ok "the state loses the transfer" bash -c "'$BIN' -c '$W/reflector/limits.toml' control state | grep -q '\"transfers\":{}'"
+expect_deny "a transfer that isn't there can't be terminated" "there is no transfer 999" control terminate 999
+if grep -q '"reason":"the request was terminated"' "$W/reflector/audit.jsonl"; then ok "the audit log records the termination"; else bad "no termination in the audit log"; fi
+for _ in $(seq 50); do grep -q '"type":"transfer_ended"' "$W/follow.out" && break; sleep 0.1; done
+if head -1 "$W/follow.out" | grep -q '^{"type":"snapshot",' && grep -q '"type":"transfer_started"' "$W/follow.out" \
+  && grep '"type":"transfer_ended"' "$W/follow.out" | grep -q '"ending":{"outcome":"terminated"}'; then
+  ok "a follower saw the snapshot, the start and the terminated end"
+else bad "the followed stream"; sed 's/^/       /' "$W/follow.out"; fi
 kill -TERM "$LIMITED"; exits_within "$LIMITED" 10 || true
+if exits_within "$FOLLOW" 5; then ok "the followed stream ends with the reflector"; else bad "the follower outlived the reflector"; fi
+if [ -e "$SOCKET" ]; then bad "the control socket outlived the reflector"; else ok "the control socket is removed"; fi
+GONE=$("$BIN" -c "$W/reflector/limits.toml" control state 2>&1 || true)
+if grep -q "is the reflector running" <<<"$GONE"; then ok "a reflector that isn't running is said to be so"; else bad "the error without a reflector"; echo "       $GONE"; fi
 if (echo > /dev/tcp/127.0.0.1/9464) 2>/dev/null; then bad "the metrics listener outlived the reflector"; else ok "the metrics listener stops with the reflector"; fi
 
 echo "== audit"

@@ -38,6 +38,7 @@ git clone ssh://git@gw:2222/github/myorg/backend
   between reloads.
 - **Audit log.** One JSON line per request.
 - **Metrics.** For Prometheus, on a listener of its own, off unless asked for.
+- **Control API.** What it is doing now, and ending a transfer, over HTTP on a local socket.
 
 ## Quick start
 
@@ -203,6 +204,34 @@ No metric carries a repository: the audit log has those.
 metrics: requests by decision, service and identity, their durations, connections and logins,
 upstream connects and failures, relayed data and configuration reloads. It is imported as it is,
 and asks for the Prometheus data source; it filters by job, instance and identity.
+
+### Control API
+
+`control_socket = "control.sock"` serves the control API on a Unix socket at that path, over
+HTTP, to the user the reflector runs as and nobody else: the socket has mode 0600 and each
+connection's user is checked. Without the key there is no socket. A change to it takes a
+restart, and so far there is no socket on Windows.
+
+The reflector has one state document, which so far holds the transfers in progress: who asked,
+from where, for which service and repository, since when, and how many bytes have gone each way.
+Every change to the state has a revision, one more than the change before.
+
+| Request | |
+|---|---|
+| `GET /state` | The state as it is now, as one JSON snapshot |
+| `GET /state/stream` | A snapshot, then every change, a JSON message to a line, for as long as the connection stays open |
+| `DELETE /transfers/{id}` | Cuts a transfer off; the client is told, and the audit log records it as an error |
+| `GET /openapi.json` | The API's description |
+
+A client that applies the stream's changes to its snapshot in order holds the reflector's state.
+One that sees a revision skipped, or the stream end, asks again and starts from the new
+snapshot; a client 1024 changes behind is dropped for that. The `instance` in a snapshot names
+one run of the reflector, and revisions and transfer names mean nothing across runs.
+
+[`api/control.openapi.json`](api/control.openapi.json) is the same description, for clients not
+built from this code. `git-reflector control state`, `control follow` and
+`control terminate <id>` use the API and print JSON, and `curl --unix-socket control.sock
+http://localhost/state` reads it with no client at all.
 
 ## Running as a service
 
