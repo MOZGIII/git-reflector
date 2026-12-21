@@ -217,12 +217,13 @@ restart.
 
 On Windows the API is on a named pipe: `control_socket` names it if it starts with `\\.\pipe\`,
 and any other path is turned into a pipe's name, the same way by the reflector and by its
-clients. The pipe is for its owner alone, which is the user that runs the reflector: nobody else
-can open it, and it refuses clients on other machines. Two things it doesn't cover. Another user
-can make a pipe of that name while the reflector isn't running; the reflector then doesn't
-start, and a client that connects isn't told whose pipe it reached. And a reflector that runs
-elevated owns its pipe as the administrators' group, which a client that isn't elevated doesn't
-count as. That side is built and type-checked, and hasn't run on a Windows machine.
+clients. The pipe is for the user that runs the reflector and nobody else: its
+security names that user as its owner and as the only one with access, whether the reflector
+runs elevated or not, so nobody else can open it, and it refuses clients on other machines.
+Another user can still make a pipe of that name while the reflector isn't running. The
+reflector then doesn't start, and a client checks that the pipe it reached belongs to its own
+user before it sends anything. That side is built and type-checked, and hasn't run on a Windows
+machine.
 
 The reflector has one state document. It holds the transfers in progress (who asked, from
 where, for which service and repository, since when, and how many bytes have gone each way) and

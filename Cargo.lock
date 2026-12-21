@@ -1205,6 +1205,7 @@ dependencies = [
 name = "gr-control-socket"
 version = "0.1.0"
 dependencies = [
+ "gr-windows-sid",
  "interprocess",
  "thiserror",
  "tokio",
@@ -1501,6 +1502,13 @@ dependencies = [
  "russh",
  "ssh-key",
  "tokio",
+]
+
+[[package]]
+name = "gr-windows-sid"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

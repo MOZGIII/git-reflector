@@ -1,12 +1,17 @@
 //! The endpoint as a Windows named pipe. A pipe has a name and no file, so the endpoint's
 //! path is turned into a name, the same way on both ends.
 //!
-//! The pipe is for its owner alone: its security descriptor grants access to the owner and
-//! to nobody else, so another user can't open it at all, to send a request or to hold a
-//! connection. Clients on other machines are refused. What it doesn't cover is a pipe of
-//! this name that somebody else made while the reflector wasn't running: the reflector then
-//! finds the name in use and doesn't start, and a client that connects isn't told whose
-//! pipe it reached.
+//! The pipe is for the user that runs the reflector and nobody else. Its security descriptor
+//! names that user as its owner and as the only one with access, so another user can't open
+//! it at all, to send a request or to hold a connection, and clients on other machines are
+//! refused. The user is named, not left to what Windows would pick: an elevated process's
+//! objects otherwise belong to the administrators' group.
+//!
+//! A pipe has no place in a directory that only its user can write, so another user can make
+//! a pipe of the same name while the reflector isn't running. The reflector listens as the
+//! pipe's first instance, and so doesn't start beside such a pipe; and a client checks that
+//! the pipe it reached is owned by its own user before it sends anything, as nobody without
+//! administrative rights can make a pipe that another user owns.
 
 /// A connection, as the listening end has it.
 pub type ServerStream = interprocess::os::windows::named_pipe::tokio::DuplexPipeStream<
@@ -19,9 +24,12 @@ pub type ClientStream = tokio::net::windows::named_pipe::NamedPipeClient;
 /// Where pipes are named.
 const PIPE_PREFIX: &str = r"\\.\pipe\";
 
-/// The pipe's security, in the security descriptor string format: a protected list of who
-/// may use it, with one entry that gives the pipe's owner everything.
-const OWNER_ONLY: &widestring::U16CStr = widestring::u16cstr!("D:P(A;;GA;;;OW)");
+/// The security of a pipe for `user` alone, in the security descriptor string format: `user`
+/// owns it, and a protected list of who may use it has one entry, which gives `user`
+/// everything.
+fn only_for(user: &gr_windows_sid::Sid) -> String {
+    format!("O:{user}D:P(A;;GA;;;{user})")
+}
 
 /// What Windows answers a client with when every instance of a pipe is taken.
 const ERROR_PIPE_BUSY: i32 = 231;
@@ -70,14 +78,18 @@ impl Listener {
         let name = widestring::U16CString::from_os_str(pipe_name(path)).map_err(|error| {
             failed(std::io::Error::new(std::io::ErrorKind::InvalidInput, error))
         })?;
-        let owner_only =
+        let user = gr_windows_sid::current_user().map_err(failed)?;
+        let only_user = widestring::U16CString::from_str(only_for(&user)).map_err(|error| {
+            failed(std::io::Error::new(std::io::ErrorKind::InvalidInput, error))
+        })?;
+        let only_user =
             interprocess::os::windows::security_descriptor::SecurityDescriptor::deserialize(
-                OWNER_ONLY,
+                only_user.as_ucstr(),
             )
             .map_err(failed)?;
         let listener = interprocess::os::windows::named_pipe::PipeListenerOptions::new()
             .path(name.as_ucstr())
-            .security_descriptor(Some(owner_only))
+            .security_descriptor(Some(only_user))
             .create_tokio_duplex::<interprocess::os::windows::named_pipe::pipe_mode::Bytes>()
             .map_err(|error| {
                 if error.kind() == std::io::ErrorKind::PermissionDenied {
@@ -103,19 +115,29 @@ impl Listener {
     }
 }
 
-/// Connects to the pipe for the endpoint at `path`.
+/// Connects to the pipe for the endpoint at `path`, which has to be this user's own: a pipe
+/// that another user made under the name isn't spoken to.
 pub async fn connect(path: &std::path::Path) -> std::io::Result<ClientStream> {
     let name = pipe_name(path);
     let mut tries = 0;
-    loop {
+    let pipe = loop {
         match tokio::net::windows::named_pipe::ClientOptions::new().open(&name) {
             Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY) && tries < BUSY_RETRIES => {
                 tries += 1;
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
-            opened => return opened,
+            opened => break opened?,
         }
+    };
+    let owner = gr_windows_sid::owner(std::os::windows::io::AsHandle::as_handle(&pipe))?;
+    let user = gr_windows_sid::current_user()?;
+    if owner != user {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("the pipe belongs to another user ({owner}), not to this one ({user})"),
+        ));
     }
+    Ok(pipe)
 }
 
 /// Removes nothing: a pipe is gone with its last instance.
