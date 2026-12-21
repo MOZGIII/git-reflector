@@ -274,7 +274,8 @@ impl Client {
     ) -> Result<gr_control_state::Revision, Error> {
         let path = gr_control_http_types::LAYER_REPOSITORIES_PATH.replace("{layer}", layer);
         // The body is plain data, which always makes JSON.
-        let body = serde_json::to_string(rule).unwrap_or_default();
+        let body = gr_control_http_types::AddRepositoryRule::from(rule.clone());
+        let body = serde_json::to_string(&body).unwrap_or_default();
         self.change_settings(hyper::Method::POST, &path, Some(body))
             .await
     }

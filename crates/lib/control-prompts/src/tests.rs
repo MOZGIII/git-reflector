@@ -138,3 +138,23 @@ async fn a_question_that_is_dropped_withdraws_its_prompt() {
     let id = gr_control_state::PromptId(1);
     assert_eq!(prompts.answer(id, true), Err(super::AnswerError(id)));
 }
+
+#[tokio::test]
+async fn the_last_answerer_leaving_ends_the_prompts_that_wait() {
+    let (store, prompts) = prompts();
+    let first = prompts.answerer();
+    let second = prompts.answerer();
+    let transfer = push();
+    let asking = prompts.confirm(&transfer);
+    let leaving = async {
+        opened(&store).await;
+        // One of two leaving changes nothing.
+        drop(first);
+        tokio::task::yield_now().await;
+        assert_eq!(store.snapshot().state.prompts.len(), 1);
+        drop(second);
+    };
+    let (answer, ()) = tokio::join!(asking, leaving);
+    assert_eq!(answer, gr_ssh_server::confirmations::Answer::Unanswered);
+    assert!(store.snapshot().state.prompts.is_empty());
+}

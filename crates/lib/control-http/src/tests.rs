@@ -625,6 +625,17 @@ async fn a_change_that_is_not_made_says_why() {
             "400 Bad Request",
             gr_control_http_types::ErrorCode::InvalidBody,
         ),
+        // A limit that is misspelt is no limit left out.
+        (
+            "POST",
+            "/layers/runtime/repositories",
+            Some(
+                "{\"identities\":[\"a\"],\"url\":\"u\",\"allow\":\"ro\",\
+                 \"upstream_credential\":\"c\",\"confirmed\":true}",
+            ),
+            "400 Bad Request",
+            gr_control_http_types::ErrorCode::InvalidBody,
+        ),
         (
             "POST",
             "/layers/runtime/repositories",

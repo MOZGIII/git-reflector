@@ -443,11 +443,11 @@
           }
         ],
         "requestBody": {
-          "description": "An access rule: who may use which repositories how.",
+          "description": "The body of a request that adds an access rule: what a\n[`gr_control_state::RepositoryRule`] holds and nothing else, so that a limit that is\nmisspelt is refused and not left out.",
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RepositoryRule"
+                "$ref": "#/components/schemas/AddRepositoryRule"
               }
             }
           },
@@ -690,8 +690,69 @@
             "type": "string"
           }
         },
+        "additionalProperties": false,
         "required": [
           "key"
+        ]
+      },
+      "AddRepositoryRule": {
+        "description": "The body of a request that adds an access rule: what a\n[`gr_control_state::RepositoryRule`] holds and nothing else, so that a limit that is\nmisspelt is refused and not left out.",
+        "type": "object",
+        "properties": {
+          "allow": {
+            "description": "What the rule allows.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Permission"
+              }
+            ]
+          },
+          "allow_delete": {
+            "description": "Whether a push may delete refs; it may not if absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "confirm": {
+            "description": "Whether someone is asked before a request the rule allows goes ahead; nobody is if\nabsent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "identities": {
+            "description": "The identities the rule is for.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "push_refs": {
+            "description": "Globs over the refs a push may change; any ref if absent.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "upstream_credential": {
+            "description": "The name of the upstream credential list the reflector logs in with.",
+            "type": "string"
+          },
+          "url": {
+            "description": "A pattern over the URLs of the repositories the rule is for.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "identities",
+          "url",
+          "allow",
+          "upstream_credential"
         ]
       },
       "AnswerPrompt": {
@@ -707,6 +768,7 @@
             ]
           }
         },
+        "additionalProperties": false,
         "required": [
           "answer"
         ]
@@ -1236,65 +1298,6 @@
         "required": [
           "bytes_to_upstream",
           "bytes_to_client"
-        ]
-      },
-      "RepositoryRule": {
-        "description": "An access rule: who may use which repositories how.",
-        "type": "object",
-        "properties": {
-          "allow": {
-            "description": "What the rule allows.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/Permission"
-              }
-            ]
-          },
-          "allow_delete": {
-            "description": "Whether a push may delete refs; it may not if absent.",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "confirm": {
-            "description": "Whether someone is asked before a request the rule allows goes ahead; nobody is if\nabsent.",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "identities": {
-            "description": "The identities the rule is for.",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "push_refs": {
-            "description": "Globs over the refs a push may change; any ref if absent.",
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "type": "string"
-            }
-          },
-          "upstream_credential": {
-            "description": "The name of the upstream credential list the reflector logs in with.",
-            "type": "string"
-          },
-          "url": {
-            "description": "A pattern over the URLs of the repositories the rule is for.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "identities",
-          "url",
-          "allow",
-          "upstream_credential"
         ]
       },
       "RevisedChange": {

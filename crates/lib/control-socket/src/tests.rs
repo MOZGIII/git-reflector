@@ -13,7 +13,6 @@ fn place(name: &str) -> std::path::PathBuf {
 async fn both_ends_meet_at_the_same_place() {
     let path = place("meet");
     let mut listener = super::Listener::bind(&path).await.unwrap();
-    assert_eq!(listener.path(), path);
     let serving = tokio::spawn(async move {
         // Two clients, one after the other.
         for _ in 0..2 {
@@ -64,5 +63,24 @@ async fn a_socket_is_its_users_alone_and_one_left_behind_is_taken_over() {
     drop(again);
     super::remove(&path).unwrap();
     assert!(!path.exists());
+
+    // A file that is no socket is nobody's leftover: it stays, whatever is asked of the path.
+    std::fs::write(&path, "kept").unwrap();
+    assert!(matches!(
+        super::Listener::bind(&path).await,
+        Err(super::BindError::NotASocket(_))
+    ));
+    super::remove(&path).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
+    // A link is no socket either, and what it leads to is left alone.
+    let target = path.with_file_name("target");
+    std::fs::write(&target, "kept").unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    assert!(matches!(
+        super::Listener::bind(&path).await,
+        Err(super::BindError::NotASocket(_))
+    ));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept");
     let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
 }

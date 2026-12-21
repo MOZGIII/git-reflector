@@ -201,13 +201,13 @@ async fn add_repository(
     axum::extract::State(api): axum::extract::State<Api>,
     axum::extract::Path(path): axum::extract::Path<LayerPath>,
     body: Result<
-        axum::Json<gr_control_state::RepositoryRule>,
+        axum::Json<gr_control_http_types::AddRepositoryRule>,
         axum::extract::rejection::JsonRejection,
     >,
 ) -> axum::response::Response {
     match body {
         Ok(axum::Json(rule)) => {
-            settings_answer(api.settings.add_repository(&path.layer, rule)).await
+            settings_answer(api.settings.add_repository(&path.layer, rule.into())).await
         }
         Err(rejection) => invalid_body(&rejection),
     }
@@ -547,7 +547,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                             "Adds an access rule to a layer, ahead of the rules the layer has. \
                              A layer's rules come before those of the layers below it.",
                         )
-                        .input::<axum::Json<gr_control_state::RepositoryRule>>(),
+                        .input::<axum::Json<gr_control_http_types::AddRepositoryRule>>(),
                 )
             }),
         )

@@ -9,6 +9,15 @@ mod tests;
 /// and each one kept is in the state every follower holds.
 pub const KEPT_LIMIT: usize = 32;
 
+/// How long a key's line may be for the key to be kept. The longest keys in use, RSA ones of
+/// 16384 bits, take under three thousand characters; what a stranger sends is otherwise only
+/// as short as an SSH packet makes it.
+const KEY_LINE_LIMIT: usize = 8 * 1024;
+
+/// How much of the user name a key was offered with is kept. The server doesn't go by the
+/// name, and a stranger picks its length.
+const USER_NAME_LIMIT: usize = 64;
+
 /// How often at most a key that is offered again becomes a change to the state. A client that
 /// keeps trying offers its key many times a second.
 const SEEN_AGAIN_INTERVAL: gr_nonzero_duration::NonZeroDuration =
@@ -114,6 +123,10 @@ impl gr_ssh_server::UnknownKeys for UnknownKeys {
             // can't is none anyone could add.
             return;
         };
+        if line.len() > KEY_LINE_LIMIT {
+            return;
+        }
+        let user: String = attempt.user.chars().take(USER_NAME_LIMIT).collect();
         let fingerprint = attempt
             .key
             .fingerprint(ssh_key::HashAlg::Sha256)
@@ -127,7 +140,7 @@ impl gr_ssh_server::UnknownKeys for UnknownKeys {
             entry.unknown_key.attempts = entry.unknown_key.attempts.saturating_add(1);
             entry.unknown_key.last_seen = now;
             entry.unknown_key.last_peer = attempt.peer;
-            attempt.user.clone_into(&mut entry.unknown_key.last_user);
+            entry.unknown_key.last_user = user;
             if entry.told_at.elapsed() >= SEEN_AGAIN_INTERVAL.get() {
                 entry.told_at = std::time::Instant::now();
                 let change = gr_control_state::Change::UnknownKeySeen {
@@ -160,7 +173,7 @@ impl gr_ssh_server::UnknownKeys for UnknownKeys {
             first_seen: now,
             last_seen: now,
             last_peer: attempt.peer,
-            last_user: attempt.user.to_owned(),
+            last_user: user,
         };
         kept.keys.insert(
             fingerprint,

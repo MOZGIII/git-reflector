@@ -28,6 +28,10 @@ pub enum BindError {
     #[error("{} is in use: is another git-reflector running with it?", .0.display())]
     InUse(std::path::PathBuf),
 
+    /// Something that is no socket is there, and stays.
+    #[error("{} is there already and is no socket", .0.display())]
+    NotASocket(std::path::PathBuf),
+
     /// It couldn't be made.
     #[error("{}: {error}", path.display())]
     Io {
@@ -45,9 +49,6 @@ pub enum BindError {
 pub struct Listener {
     /// The endpoint, as its platform has it.
     inner: platform::Listener,
-
-    /// Where the endpoint is.
-    path: std::path::PathBuf,
 }
 
 impl Listener {
@@ -55,15 +56,7 @@ impl Listener {
     /// without removing it is taken over, and one that answers is in use.
     pub async fn bind(path: &std::path::Path) -> Result<Self, BindError> {
         let inner = platform::Listener::bind(path).await?;
-        Ok(Self {
-            inner,
-            path: path.to_owned(),
-        })
-    }
-
-    /// Where the endpoint is.
-    pub fn path(&self) -> &std::path::Path {
-        &self.path
+        Ok(Self { inner })
     }
 }
 

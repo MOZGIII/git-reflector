@@ -109,6 +109,7 @@ pub enum ErrorCode {
 #[derive(
     Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
+#[serde(deny_unknown_fields)]
 pub struct AddKey {
     /// The public key, in OpenSSH form.
     pub key: String,
@@ -128,6 +129,7 @@ pub struct Applied {
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
+#[serde(deny_unknown_fields)]
 pub struct AnswerPrompt {
     /// The answer.
     pub answer: PromptAnswer,
@@ -164,4 +166,66 @@ pub struct StreamQuery {
     /// once.
     #[serde(default)]
     pub prompts: bool,
+}
+
+/// The body of a request that adds an access rule: what a
+/// [`gr_control_state::RepositoryRule`] holds and nothing else, so that a limit that is
+/// misspelt is refused and not left out.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct AddRepositoryRule {
+    /// The identities the rule is for.
+    pub identities: Vec<String>,
+
+    /// A pattern over the URLs of the repositories the rule is for.
+    pub url: String,
+
+    /// What the rule allows.
+    pub allow: gr_control_state::Permission,
+
+    /// The name of the upstream credential list the reflector logs in with.
+    pub upstream_credential: String,
+
+    /// Globs over the refs a push may change; any ref if absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_refs: Option<Vec<String>>,
+
+    /// Whether a push may delete refs; it may not if absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_delete: Option<bool>,
+
+    /// Whether someone is asked before a request the rule allows goes ahead; nobody is if
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+}
+
+impl From<AddRepositoryRule> for gr_control_state::RepositoryRule {
+    fn from(body: AddRepositoryRule) -> Self {
+        Self {
+            identities: body.identities,
+            url: body.url,
+            allow: body.allow,
+            upstream_credential: body.upstream_credential,
+            push_refs: body.push_refs,
+            allow_delete: body.allow_delete,
+            confirm: body.confirm,
+        }
+    }
+}
+
+impl From<gr_control_state::RepositoryRule> for AddRepositoryRule {
+    fn from(rule: gr_control_state::RepositoryRule) -> Self {
+        Self {
+            identities: rule.identities,
+            url: rule.url,
+            allow: rule.allow,
+            upstream_credential: rule.upstream_credential,
+            push_refs: rule.push_refs,
+            allow_delete: rule.allow_delete,
+            confirm: rule.confirm,
+        }
+    }
 }

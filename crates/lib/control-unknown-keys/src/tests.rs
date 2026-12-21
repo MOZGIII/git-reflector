@@ -129,3 +129,29 @@ fn a_key_is_forgotten_by_name_or_once_it_is_known() {
             .contains_key(&gr_control_state::UnknownKeyId(4))
     );
 }
+
+#[test]
+fn what_a_stranger_sends_is_kept_only_so_long() {
+    let (store, unknown_keys) = unknown_keys();
+    let long_name = "x".repeat(100_000);
+    unknown_keys.seen(&attempt(&key(7), &long_name));
+    let state = store.snapshot().state;
+    let kept = state.unknown_keys.values().next().unwrap();
+    assert_eq!(kept.last_user, "x".repeat(super::USER_NAME_LIMIT));
+    // Offered again, the name is cut the same.
+    std::thread::sleep(super::SEEN_AGAIN_INTERVAL.get());
+    unknown_keys.seen(&attempt(&key(7), &long_name));
+    let state = store.snapshot().state;
+    assert_eq!(
+        state.unknown_keys.values().next().unwrap().last_user.len(),
+        super::USER_NAME_LIMIT
+    );
+
+    // A key whose line is longer than any key in use is not kept at all.
+    let huge = ssh_key::PublicKey::new(
+        ssh_key::public::KeyData::Ed25519(ssh_key::public::Ed25519PublicKey([9; 32])),
+        "c".repeat(super::KEY_LINE_LIMIT),
+    );
+    unknown_keys.seen(&attempt(&huge, "git"));
+    assert_eq!(store.snapshot().state.unknown_keys.len(), 1);
+}

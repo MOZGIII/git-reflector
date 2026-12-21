@@ -45,10 +45,16 @@ pub struct Answerer {
 }
 
 impl Drop for Answerer {
+    /// With the last answerer gone, the prompts that wait have nobody to answer them, and
+    /// stop waiting: letting go of where their answers go ends each as unanswered.
     fn drop(&mut self) {
-        self.shared
+        let left = self
+            .shared
             .answerers
             .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        if left == 1 {
+            self.shared.waiting().clear();
+        }
     }
 }
 
@@ -176,18 +182,30 @@ impl gr_ssh_server::Confirmations for Prompts {
                 id,
                 outcome: None,
             };
-            let (outcome, answer) = match tokio::time::timeout(shared.timeout.get(), answered).await
-            {
-                Ok(Ok(true)) => (
+            let mut answered = answered;
+            let allowed = tokio::select! {
+                answer = &mut answered => answer.ok(),
+                () = tokio::time::sleep(shared.timeout.get()) => {
+                    // Whoever takes the prompt out of the waiting ones decides it. Taken out
+                    // here, it timed out; gone already, its answer is on the way.
+                    if shared.waiting().remove(&id).is_some() {
+                        None
+                    } else {
+                        answered.await.ok()
+                    }
+                }
+            };
+            let (outcome, answer) = match allowed {
+                Some(true) => (
                     gr_control_state::PromptOutcome::Allowed,
                     gr_ssh_server::confirmations::Answer::Allowed,
                 ),
-                Ok(Ok(false)) => (
+                Some(false) => (
                     gr_control_state::PromptOutcome::Denied,
                     gr_ssh_server::confirmations::Answer::Denied,
                 ),
-                // The answer's sender is gone only with the prompt itself.
-                Ok(Err(_)) | Err(_) => (
+                // No answer in time, or nobody left to give one.
+                None => (
                     gr_control_state::PromptOutcome::Unanswered,
                     gr_ssh_server::confirmations::Answer::Unanswered,
                 ),

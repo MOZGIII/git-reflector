@@ -25,12 +25,21 @@ impl Listener {
             path: path.to_owned(),
             error,
         };
-        // A socket nobody answers on was left by a reflector that didn't get to remove it.
-        if path.exists() {
-            if tokio::net::UnixStream::connect(path).await.is_ok() {
-                return Err(crate::BindError::InUse(path.to_owned()));
+        // A socket nobody listens on was left by a reflector that didn't get to remove it. Only
+        // that is taken over: anything else at the path is somebody's, and a socket that
+        // doesn't plainly refuse may be one that is busy.
+        match std::fs::symlink_metadata(path) {
+            Ok(found) if std::os::unix::fs::FileTypeExt::is_socket(&found.file_type()) => {
+                match tokio::net::UnixStream::connect(path).await {
+                    Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+                        std::fs::remove_file(path).map_err(failed)?;
+                    }
+                    _ => return Err(crate::BindError::InUse(path.to_owned())),
+                }
             }
-            std::fs::remove_file(path).map_err(failed)?;
+            Ok(_) => return Err(crate::BindError::NotASocket(path.to_owned())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(failed(error)),
         }
         // The socket's directory is made if it is missing, for its user alone: in the default
         // place it is the reflector's own.
@@ -45,7 +54,12 @@ impl Listener {
         // The file's mode keeps other users from connecting, and each connection's user is
         // checked besides, which also covers the moment before the mode is set.
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(failed)?;
-        let uid = std::fs::metadata(path).map_err(failed)?.uid();
+        // The user is read off the socket itself, not off anything the path might lead to.
+        let made = std::fs::symlink_metadata(path).map_err(failed)?;
+        if !std::os::unix::fs::FileTypeExt::is_socket(&made.file_type()) {
+            return Err(crate::BindError::NotASocket(path.to_owned()));
+        }
+        let uid = made.uid();
         Ok(Self { listener, uid })
     }
 
@@ -79,7 +93,11 @@ pub async fn connect(path: &std::path::Path) -> std::io::Result<ClientStream> {
     tokio::net::UnixStream::connect(path).await
 }
 
-/// Removes the socket's file.
+/// Removes the socket's file, if what is at the path is a socket.
 pub fn remove(path: &std::path::Path) -> std::io::Result<()> {
+    let found = std::fs::symlink_metadata(path)?;
+    if !std::os::unix::fs::FileTypeExt::is_socket(&found.file_type()) {
+        return Ok(());
+    }
     std::fs::remove_file(path)
 }
