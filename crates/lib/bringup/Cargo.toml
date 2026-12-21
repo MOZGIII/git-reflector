@@ -11,6 +11,7 @@ gr-config-bringup = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-config-reload = { workspace = true }
 gr-config-reload-bringup = { workspace = true }
+gr-control-bringup = { workspace = true }
 gr-metrics-bringup = { workspace = true }
 gr-metrics-prometheus = { workspace = true }
 gr-nonzero-duration = { workspace = true }
@@ -26,6 +27,7 @@ tracing = { workspace = true }
 [dev-dependencies]
 gr-testkit = { workspace = true }
 
+serde_json = { workspace = true }
 ssh-key = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 

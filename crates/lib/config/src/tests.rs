@@ -23,6 +23,7 @@ fn full() -> String {
 listen = "0.0.0.0:2200"
 audit_log = "audit.jsonl"
 metrics_listen = "127.0.0.1:9464"
+control_socket = "control.sock"
 agent = "pageant"
 
 [identities]
@@ -112,6 +113,7 @@ fn full_config() {
     assert_eq!(c.host_keys.as_slice(), [base().join("host_ed25519_key")]);
     assert_eq!(c.audit_log, Some(base().join("audit.jsonl")));
     assert_eq!(c.metrics_listen, Some("127.0.0.1:9464".parse().unwrap()));
+    assert_eq!(c.control_socket, Some(base().join("control.sock")));
     assert_eq!(c.agent, Some(gr_ssh_client_core::AgentLocation::Pageant));
     assert_eq!(c.identities.len(), 3);
     assert_eq!(c.credentials.len(), 3);

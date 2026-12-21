@@ -55,6 +55,12 @@ pub struct Reflector {
     /// Its metrics.
     pub metrics: std::sync::Arc<gr_metrics_prometheus::Recorder>,
 
+    /// Its state, as the control API shows it.
+    pub state: std::sync::Arc<gr_control_store::Store>,
+
+    /// Its transfers in progress, and what ends one.
+    pub transfers: gr_control_transfers::Transfers,
+
     /// How it is told to stop.
     pub shutdown: gr_ssh_server::ShutdownTokens,
 
@@ -84,6 +90,10 @@ impl Reflector {
             "0.0.0-test",
             std::time::SystemTime::now(),
         ));
+        let state = std::sync::Arc::new(gr_control_store::Store::new(
+            gr_control_state::InstanceId("test".to_owned()),
+        ));
+        let transfers = gr_control_transfers::Transfers::new(std::sync::Arc::clone(&state));
         let shutdown = gr_ssh_server::ShutdownTokens::default();
         let started = gr_ssh_server_bringup::start(
             params,
@@ -93,7 +103,7 @@ impl Reflector {
             gr_ssh_server::Reports {
                 audit: audit.clone(),
                 metrics: std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(&metrics),
-                activity: std::sync::Arc::new(()),
+                activity: std::sync::Arc::new(transfers.clone()),
             },
             shutdown.clone(),
         )
@@ -104,6 +114,8 @@ impl Reflector {
             host_key: public,
             audit,
             metrics,
+            state,
+            transfers,
             shutdown,
             params: started.params,
             task: Some(started.task),

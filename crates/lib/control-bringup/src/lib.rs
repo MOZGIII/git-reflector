@@ -1,0 +1,108 @@
+//! Bringup for the control API: the reflector's state, what puts the server's transfers in it,
+//! and the local socket the API is served on.
+
+/// The control API, as it runs.
+#[derive(Debug)]
+pub struct Started {
+    /// The reflector's state.
+    pub store: std::sync::Arc<gr_control_store::Store>,
+
+    /// What the server tells of its transfers, and what ends one.
+    pub transfers: gr_control_transfers::Transfers,
+
+    /// The socket the API is served on.
+    pub socket: std::path::PathBuf,
+
+    /// The API's task. It goes on until it is aborted.
+    pub task: tokio::task::JoinHandle<()>,
+}
+
+impl Started {
+    /// Stops serving the API and removes its socket.
+    pub fn stop(self) {
+        self.task.abort();
+        if let Err(error) = std::fs::remove_file(&self.socket) {
+            tracing::debug!("removing {}: {error}", self.socket.display());
+        }
+    }
+}
+
+/// Why the control API couldn't start.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    /// The platform has no socket the API is served on yet.
+    #[error("the control API isn't supported on this platform yet")]
+    Unsupported,
+
+    /// Something answers on the socket already: most likely another reflector.
+    #[error("{} is in use: is another git-reflector running with it?", .0.display())]
+    InUse(std::path::PathBuf),
+
+    /// The socket couldn't be made.
+    #[error("{}: {error}", path.display())]
+    Socket {
+        /// The socket.
+        path: std::path::PathBuf,
+
+        /// What failed.
+        error: std::io::Error,
+    },
+}
+
+/// The state and the transfers of a reflector that starts now.
+fn state() -> (
+    std::sync::Arc<gr_control_store::Store>,
+    gr_control_transfers::Transfers,
+) {
+    // A name no other run has, so a client can tell the runs apart.
+    let instance = gr_control_state::InstanceId(format!("{:016x}", rand::random::<u64>()));
+    let store = std::sync::Arc::new(gr_control_store::Store::new(instance));
+    let transfers = gr_control_transfers::Transfers::new(std::sync::Arc::clone(&store));
+    (store, transfers)
+}
+
+/// Starts the control API of a reflector of `version` on the socket at `socket`, for the user
+/// the reflector runs as and nobody else.
+#[cfg(unix)]
+pub async fn start(socket: std::path::PathBuf, version: &str) -> Result<Started, StartError> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    let failed = |error| StartError::Socket {
+        path: socket.clone(),
+        error,
+    };
+    // A socket nobody answers on was left by a reflector that didn't get to remove it.
+    if socket.exists() {
+        if tokio::net::UnixStream::connect(&socket).await.is_ok() {
+            return Err(StartError::InUse(socket));
+        }
+        std::fs::remove_file(&socket).map_err(failed)?;
+    }
+    let listener = tokio::net::UnixListener::bind(&socket).map_err(failed)?;
+    // The file's mode keeps other users from connecting, and the listener checks each
+    // connection's user besides, which also covers the moment before the mode is set.
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).map_err(failed)?;
+    let uid = std::fs::metadata(&socket).map_err(failed)?.uid();
+    tracing::info!("serving the control API on {}", socket.display());
+    let (store, transfers) = state();
+    let api = gr_control_http::Api {
+        store: std::sync::Arc::clone(&store),
+        transfers: transfers.clone(),
+    };
+    let version = version.to_owned();
+    let task = tokio::spawn(async move {
+        gr_control_http::serve_unix(listener, uid, api, &version).await;
+    });
+    Ok(Started {
+        store,
+        transfers,
+        socket,
+        task,
+    })
+}
+
+/// Starts the control API, which this platform has no socket for yet.
+#[cfg(not(unix))]
+pub async fn start(_socket: std::path::PathBuf, _version: &str) -> Result<Started, StartError> {
+    Err(StartError::Unsupported)
+}

@@ -21,6 +21,10 @@ pub struct Config {
     #[serde(default, deserialize_with = "deserialize_present")]
     pub metrics_listen: Option<std::net::SocketAddr>,
 
+    /// The local socket to serve the control API on, if anywhere.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub control_socket: Option<String>,
+
     /// A `known_hosts` file with more upstream host keys.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub known_hosts: Option<String>,

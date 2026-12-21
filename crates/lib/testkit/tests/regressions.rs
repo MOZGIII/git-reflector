@@ -165,6 +165,138 @@ async fn the_metrics_count_a_login_with_an_unknown_key() {
     }
 }
 
+/// Waits until the reflector's state has `count` transfers, and returns their names.
+async fn wait_for_transfers(
+    reflector: &gr_testkit::Reflector,
+    count: usize,
+) -> Vec<gr_control_state::TransferId> {
+    let reached = async {
+        loop {
+            let state = reflector.state.snapshot().state;
+            if state.transfers.len() == count {
+                return state.transfers.keys().copied().collect();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), reached)
+        .await
+        .unwrap_or_else(|_| panic!("the state never had {count} transfer(s)"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transfer_is_in_the_state_and_one_is_terminated_alone() {
+    let scenario = gr_testkit::Scenario::start(
+        gr_testkit::fake_upstream::LoginReply::Accept,
+        gr_testkit::fake_upstream::ExecReply::Run,
+        "",
+        stubborn_upload_pack,
+    )
+    .await;
+    let reflector = &scenario.reflector;
+    let alice = scenario.alice().await;
+    let mut following = reflector.state.follow();
+    assert!(following.snapshot.state.transfers.is_empty());
+
+    // Two fetches that never end by themselves.
+    let mut first = alice.channel().await;
+    first
+        .exec(true, "git-upload-pack '/up/repo'")
+        .await
+        .unwrap();
+    let first_id = wait_for_transfers(reflector, 1).await[0];
+    let mut second = alice.channel().await;
+    second
+        .exec(true, "git-upload-pack '/up/other'")
+        .await
+        .unwrap();
+    let ids = wait_for_transfers(reflector, 2).await;
+    let second_id = ids.into_iter().find(|id| *id != first_id).unwrap();
+    let state = reflector.state.snapshot().state;
+    let transfer = &state.transfers[&first_id];
+    assert_eq!(transfer.identity, "alice");
+    assert_eq!(transfer.service, "git-upload-pack");
+    assert!(transfer.repository.ends_with("/srv/repo"), "{transfer:?}");
+    // A request the policy refuses is no transfer.
+    let refused = alice.run("git-upload-pack '/nowhere/x'", b"").await;
+    assert_eq!(refused.exit_status, Some(1));
+    assert_eq!(reflector.state.snapshot().state.transfers.len(), 2);
+
+    // The first one is terminated: its client is told, and it is recorded as an error.
+    reflector.transfers.terminate(first_id).unwrap();
+    let output = gr_testkit::client::collect_output(&mut first).await;
+    assert_eq!(output.exit_status, Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("the request was terminated"), "{stderr}");
+    assert_eq!(wait_for_transfers(reflector, 1).await, [second_id]);
+    let entry = reflector.audit.wait_for(1).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit_log::Outcome::Error { reason, .. } if reason == "the request was terminated"),
+        "{entry:?}"
+    );
+    assert_eq!(
+        reflector.transfers.terminate(first_id),
+        Err(gr_control_transfers::NoTransferError(first_id))
+    );
+
+    // The second one goes on, and still gets what its upstream sends.
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(300), second.wait())
+            .await
+            .is_ok(),
+        "the other transfer got nothing"
+    );
+    assert_eq!(reflector.state.snapshot().state.transfers.len(), 1);
+
+    // What a follower saw, applied in order, is the state: two starts and the terminated end,
+    // with progress between.
+    let mut state = following.snapshot.state.clone();
+    let mut revision = following.snapshot.revision;
+    let mut endings = Vec::new();
+    while let Ok(revised) = following.changes.try_recv() {
+        assert_eq!(revised.revision, revision.next());
+        state.apply(&revised.change).unwrap();
+        revision = revised.revision;
+        if let gr_control_state::Change::TransferEnded { id, ending, .. } = &revised.change {
+            endings.push((*id, ending.clone()));
+        }
+    }
+    assert_eq!(endings, [(first_id, gr_control_state::Ending::Terminated)]);
+    assert_eq!(state, reflector.state.snapshot().state);
+    drop(second);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transfer_that_finishes_leaves_the_state_with_its_count() {
+    let scenario = pushing("").await;
+    let alice = scenario.alice().await;
+    let mut following = scenario.reflector.state.follow();
+    let push = alice
+        .run("git-receive-pack '/up/repo'", gr_testkit::pkt::FLUSH)
+        .await;
+    assert_eq!(push.exit_status, Some(0), "{push:?}");
+    wait_for_transfers(&scenario.reflector, 0).await;
+    let mut ended = None;
+    while let Ok(revised) = following.changes.try_recv() {
+        if let gr_control_state::Change::TransferEnded {
+            relayed, ending, ..
+        } = &revised.change
+        {
+            ended = Some((*relayed, ending.clone()));
+        }
+    }
+    let (relayed, ending) = ended.expect("the transfer never ended in the state");
+    assert_eq!(
+        ending,
+        gr_control_state::Ending::Finished { exit_status: 0 }
+    );
+    assert_eq!(relayed.bytes_to_upstream, 4);
+    assert_eq!(
+        usize::try_from(relayed.bytes_to_client).unwrap(),
+        gr_testkit::pkt::receive_pack_advertisement().len()
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_empty_git_protocol_is_refused() {
     let scenario = pushing("").await;

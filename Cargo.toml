@@ -14,8 +14,11 @@ gr-config-bringup = { path = "crates/lib/config-bringup" }
 gr-config-loader = { path = "crates/lib/config-loader" }
 gr-config-reload = { path = "crates/lib/config-reload" }
 gr-config-reload-bringup = { path = "crates/lib/config-reload-bringup" }
+gr-control-bringup = { path = "crates/lib/control-bringup" }
+gr-control-http = { path = "crates/lib/control-http" }
 gr-control-state = { path = "crates/lib/control-state" }
 gr-control-store = { path = "crates/lib/control-store" }
+gr-control-transfers = { path = "crates/lib/control-transfers" }
 gr-git-push-inspection = { path = "crates/lib/git-push-inspection" }
 gr-metrics-bringup = { path = "crates/lib/metrics-bringup" }
 gr-metrics-http = { path = "crates/lib/metrics-http" }
@@ -36,6 +39,8 @@ gr-ssh-server-bringup = { path = "crates/lib/ssh-server-bringup" }
 gr-starter-config = { path = "crates/lib/starter-config" }
 gr-testkit = { path = "crates/lib/testkit" }
 
+aide = { version = "0.16.0-alpha.4", default-features = false }
+axum = { version = "0.8", default-features = false }
 base64ct = "1"
 clap = "4"
 dirs = "7"
@@ -67,6 +72,7 @@ russh = { version = "0.66", default-features = false, features = [
   "key-rsa",
   "ring",
 ] }
+schemars = "1"
 serde = "1"
 serde-saphyr = { version = "3", default-features = false }
 serde_json = "1"

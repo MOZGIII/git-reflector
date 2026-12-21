@@ -28,6 +28,9 @@ audit_log = "audit.jsonl"
 # Metrics for Prometheus, over plain HTTP at /metrics, with no login: anyone who reaches the
 # address reads the identity names and how much each one does.
 # metrics_listen = "127.0.0.1:9464"
+# The control API, over HTTP on a local socket, for the user the reflector runs as: what it is
+# doing now, and ending a transfer.
+# control_socket = "control.sock"
 # known_hosts = "~/.ssh/known_hosts"  # host keys for upstreams not pinned under [hosts]
 # agent = "/path/to/agent.sock"       # default: $SSH_AUTH_SOCK; on Windows the OpenSSH pipe, or "pageant"
 

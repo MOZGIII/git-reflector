@@ -1,0 +1,263 @@
+//! Tests of the API over a real Unix socket.
+
+use gr_ssh_server::Activity as _;
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
+
+/// An API being served, and what a test needs to use and to change it.
+struct Served {
+    /// The socket.
+    path: std::path::PathBuf,
+
+    /// The directory the socket is in, removed with this value.
+    dir: std::path::PathBuf,
+
+    /// What the API acts on.
+    api: super::Api,
+
+    /// The server.
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Served {
+    /// Serves a fresh API on a socket of its own, named after the test.
+    fn start(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("gr-control-http-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("control.sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let uid = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&path).unwrap());
+        let store = std::sync::Arc::new(gr_control_store::Store::new(
+            gr_control_state::InstanceId("test".to_owned()),
+        ));
+        let api = super::Api {
+            transfers: gr_control_transfers::Transfers::new(std::sync::Arc::clone(&store)),
+            store,
+        };
+        let task = tokio::spawn(super::serve_unix(listener, uid, api.clone(), "1.2.3"));
+        Self {
+            path,
+            dir,
+            api,
+            task,
+        }
+    }
+
+    /// Sends `method` for `path` and returns the status line and the body.
+    async fn request(&self, method: &str, path: &str) -> (String, String) {
+        let mut stream = tokio::net::UnixStream::connect(&self.path).await.unwrap();
+        let request = format!("{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        (head.lines().next().unwrap().to_owned(), body.to_owned())
+    }
+
+    /// Starts a fetch by `identity`, and returns what ends it and what the server would
+    /// report on.
+    fn start_transfer(
+        &self,
+        identity: &str,
+    ) -> (
+        tokio_util::sync::CancellationToken,
+        Box<dyn gr_ssh_server::activity::RunningTransfer>,
+    ) {
+        let terminate = tokio_util::sync::CancellationToken::new();
+        let transfer = gr_ssh_server::activity::Transfer {
+            identity,
+            peer: std::net::SocketAddr::from(([192, 0, 2, 7], 50000)),
+            service: gr_ssh_server::command::GitService::UploadPack,
+            repository: "git@github.com:org/repo.git",
+        };
+        let running = self
+            .api
+            .transfers
+            .transfer_started(&transfer, terminate.clone());
+        (terminate, running)
+    }
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.task.abort();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The error an answer's body holds.
+fn error_code(body: &str) -> super::ErrorCode {
+    serde_json::from_str::<super::ErrorResponse>(body)
+        .unwrap_or_else(|error| panic!("{error}: {body}"))
+        .error
+        .code
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_state_is_served_as_a_snapshot() {
+    let served = Served::start("state");
+    let (_terminate, _running) = served.start_transfer("alice");
+    let (status, body) = served.request("GET", "/state").await;
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    let gr_control_state::Message::Snapshot(snapshot) = serde_json::from_str(&body).unwrap() else {
+        panic!("{body}");
+    };
+    assert_eq!(snapshot.instance.0, "test");
+    assert_eq!(snapshot.revision, gr_control_state::Revision(1));
+    assert_eq!(snapshot.state, served.api.store.snapshot().state);
+    assert_eq!(snapshot.state.transfers.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_stream_is_a_snapshot_and_then_every_change() {
+    let served = Served::start("stream");
+    let (_terminate, first) = served.start_transfer("alice");
+    let mut stream = tokio::net::UnixStream::connect(&served.path).await.unwrap();
+    stream
+        .write_all(b"GET /state/stream HTTP/1.1\r\nHost: x\r\n\r\n")
+        .await
+        .unwrap();
+    let mut lines = tokio::io::BufReader::new(stream).lines();
+    // Reads on to the next line that is a message; the lines between are the response's head
+    // and the sizes of its chunks.
+    let mut head = String::new();
+    let mut next_message = async || loop {
+        let line = lines.next_line().await.unwrap().expect("the stream ended");
+        if line.starts_with('{') {
+            return serde_json::from_str::<gr_control_state::Message>(&line).unwrap();
+        }
+        head.push_str(&line);
+        head.push('\n');
+    };
+    let gr_control_state::Message::Snapshot(snapshot) = next_message().await else {
+        panic!("the stream didn't start with a snapshot");
+    };
+    let mut state = snapshot.state;
+    let mut revision = snapshot.revision;
+    assert_eq!(state.transfers.len(), 1);
+
+    let (_terminate, second) = served.start_transfer("bob");
+    first.ended(&gr_ssh_server::activity::Ending::Finished(0));
+    second.ended(&gr_ssh_server::activity::Ending::Terminated);
+    for _ in 0..3 {
+        let gr_control_state::Message::Change(revised) = next_message().await else {
+            panic!("a second snapshot");
+        };
+        assert_eq!(revised.revision, revision.next());
+        state.apply(&revised.change).unwrap();
+        revision = revised.revision;
+    }
+    // The copy kept from the stream is the reflector's state.
+    let now = served.api.store.snapshot();
+    assert_eq!(revision, now.revision);
+    assert_eq!(state, now.state);
+    assert!(head.starts_with("HTTP/1.1 200 OK\n"), "{head}");
+    assert!(
+        head.contains("content-type: application/x-ndjson\n"),
+        "{head}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transfer_is_terminated_by_its_name() {
+    let served = Served::start("terminate");
+    let (first, _running_first) = served.start_transfer("alice");
+    let (second, _running_second) = served.start_transfer("bob");
+    let (status, body) = served.request("DELETE", "/transfers/2").await;
+    assert_eq!(status, "HTTP/1.1 202 Accepted");
+    assert_eq!(body, "");
+    assert!(second.is_cancelled());
+    assert!(!first.is_cancelled());
+
+    for name in ["7", "abc", "-1", "1%2F2"] {
+        let (status, body) = served
+            .request("DELETE", &format!("/transfers/{name}"))
+            .await;
+        assert_eq!(status, "HTTP/1.1 404 Not Found", "{name}");
+        assert_eq!(
+            error_code(&body),
+            super::ErrorCode::NoSuchTransfer,
+            "{name}"
+        );
+    }
+    assert!(!first.is_cancelled());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_paths_and_methods_are_refused_as_json() {
+    let served = Served::start("refused");
+    for path in ["/", "/state/", "/transfers", "/transfers/1/x", "/metrics"] {
+        let (status, body) = served.request("GET", path).await;
+        assert_eq!(status, "HTTP/1.1 404 Not Found", "{path}");
+        assert_eq!(error_code(&body), super::ErrorCode::NotFound, "{path}");
+    }
+    for (method, path) in [
+        ("POST", "/state"),
+        ("DELETE", "/state/stream"),
+        ("GET", "/transfers/1"),
+    ] {
+        let (status, body) = served.request(method, path).await;
+        assert_eq!(status, "HTTP/1.1 405 Method Not Allowed", "{method} {path}");
+        assert_eq!(error_code(&body), super::ErrorCode::MethodNotAllowed);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_description_names_every_path_and_the_messages() {
+    let served = Served::start("openapi");
+    let (status, body) = served.request("GET", "/openapi.json").await;
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    let description: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        description,
+        serde_json::to_value(super::openapi("1.2.3")).unwrap()
+    );
+    assert_eq!(description["info"]["version"], "1.2.3");
+    let paths = description["paths"].as_object().unwrap();
+    assert_eq!(
+        paths.keys().collect::<Vec<_>>(),
+        ["/state", "/state/stream", "/transfers/{id}"]
+    );
+    assert!(paths["/transfers/{id}"]["delete"]["responses"]["404"].is_object());
+    let schemas = description["components"]["schemas"].as_object().unwrap();
+    for name in [
+        "Message",
+        "Snapshot",
+        "State",
+        "Transfer",
+        "TransferId",
+        "Revised",
+        "Ending",
+        "ErrorResponse",
+        "ErrorCode",
+    ] {
+        assert!(schemas.contains_key(name), "{name}: {:?}", schemas.keys());
+    }
+    // Every reference in the description leads to a schema that is there.
+    fn references(value: &serde_json::Value, found: &mut Vec<String>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, value) in map {
+                    if let ("$ref", serde_json::Value::String(target)) = (key.as_str(), value) {
+                        found.push(target.clone());
+                    }
+                    references(value, found);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    references(item, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    references(&description, &mut found);
+    assert!(!found.is_empty());
+    for target in found {
+        let name = target.strip_prefix("#/components/schemas/").expect(&target);
+        assert!(schemas.contains_key(name), "{target} leads nowhere");
+    }
+}

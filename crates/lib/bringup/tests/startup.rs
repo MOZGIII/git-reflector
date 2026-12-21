@@ -34,6 +34,18 @@ async fn http_get(addr: std::net::SocketAddr, path: &str) -> String {
     response
 }
 
+/// The whole response to a `GET` of `path` on the Unix socket at `socket`.
+#[cfg(unix)]
+async fn unix_http_get(socket: &std::path::Path, path: &str) -> String {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut stream = tokio::net::UnixStream::connect(socket).await.unwrap();
+    let request = format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    response
+}
+
 async fn wait_for_text(path: &std::path::Path, needle: &str) -> String {
     let found = async {
         loop {
@@ -70,9 +82,15 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
     // The test kit's standard configuration, with the files a real one names before it.
     let rules = gr_testkit::Scenario::config(&upstream, &alice_key, "");
     let config = |audit_log: &str| {
+        // The control API has a socket on Unix only, so far.
+        let control = if cfg!(unix) {
+            "control_socket = \"control.sock\"\n"
+        } else {
+            ""
+        };
         format!(
             "host_keys = [\"host_ed25519_key\"]\naudit_log = \"{audit_log}\"\n\
-             metrics_listen = \"127.0.0.1:0\"\n{rules}"
+             metrics_listen = \"127.0.0.1:0\"\n{control}{rules}"
         )
     };
     let config_path = dir.join("config.toml");
@@ -148,6 +166,30 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         "{metrics}"
     );
 
+    // The control API the configuration asks for is served on its socket.
+    #[cfg(unix)]
+    {
+        let socket = dir.join("control.sock");
+        assert_eq!(started.control.as_ref().unwrap().socket, socket);
+        let state = unix_http_get(&socket, "/state").await;
+        assert!(state.starts_with("HTTP/1.1 200 OK\r\n"), "{state}");
+        let body = state.split_once("\r\n\r\n").unwrap().1;
+        let snapshot: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(snapshot["type"], "snapshot");
+        assert_eq!(snapshot["instance"].as_str().unwrap().len(), 16);
+        // The fetches are over, each having come and gone.
+        assert_eq!(snapshot["state"]["transfers"], serde_json::json!({}));
+        assert!(snapshot["revision"].as_u64().unwrap() >= 4, "{snapshot}");
+        let description = unix_http_get(&socket, "/openapi.json").await;
+        assert!(
+            description.contains("\"version\":\"0.0.0-test\""),
+            "{description}"
+        );
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&socket).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
     alice.vanish().await;
     shutdown.drain.cancel();
     tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), started.ended())
@@ -163,5 +205,7 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
     tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), gone)
         .await
         .expect("the metrics listener outlived the reflector");
+    // The control socket goes with the reflector too.
+    assert!(!dir.join("control.sock").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }

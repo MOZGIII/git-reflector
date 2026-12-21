@@ -112,6 +112,7 @@ impl gr_config_reload::Reload for ConfigReload {
             for (field, changed) in [
                 ("listen", old.listen != new.listen),
                 ("metrics_listen", old.metrics_listen != new.metrics_listen),
+                ("control_socket", old.control_socket != new.control_socket),
                 ("host_keys", old.host_keys != new.host_keys),
                 (
                     "limits",
@@ -163,6 +164,9 @@ pub struct Started {
     /// The listener that serves the metrics, if the configuration asks for one. It goes on
     /// until it is aborted.
     pub metrics_listener: Option<gr_metrics_bringup::Listener>,
+
+    /// The control API, if the configuration asks for it. It goes on until it is stopped.
+    pub control: Option<gr_control_bringup::Started>,
 }
 
 /// Why a reflector that ran didn't end well.
@@ -193,12 +197,16 @@ impl Started {
             reload,
             audit_log_writer,
             metrics_listener,
+            control,
         } = self;
         let result = server.await;
         reload.hangups.abort();
         reload.changes.abort();
         if let Some(listener) = metrics_listener {
             listener.task.abort();
+        }
+        if let Some(control) = control {
+            control.stop();
         }
         if let Err(error) = audit_log_writer.await {
             tracing::warn!("the audit log writer failed: {error}");
@@ -219,6 +227,10 @@ pub enum StartError {
     /// The metrics listener couldn't listen on its address.
     #[error(transparent)]
     Metrics(#[from] gr_metrics_bringup::StartError),
+
+    /// The control API couldn't start on its socket.
+    #[error(transparent)]
+    Control(#[from] gr_control_bringup::StartError),
 
     /// The server couldn't listen on its address.
     #[error(transparent)]
@@ -258,6 +270,23 @@ pub async fn start(
         None => (std::sync::Arc::new(()), std::sync::Arc::new(())),
     };
     let metrics_listener = metrics.map(|metrics| metrics.listener);
+    let control = match &config.control_socket {
+        Some(socket) => match gr_control_bringup::start(socket.clone(), version).await {
+            Ok(control) => Some(control),
+            Err(error) => {
+                if let Some(listener) = metrics_listener {
+                    listener.task.abort();
+                }
+                return Err(error.into());
+            }
+        },
+        None => None,
+    };
+    // Without the control API, what the server tells of its transfers is dropped.
+    let activity: std::sync::Arc<dyn gr_ssh_server::Activity> = match &control {
+        Some(control) => std::sync::Arc::new(control.transfers.clone()),
+        None => std::sync::Arc::new(()),
+    };
     let audit_log = gr_audit_log_bringup::start(config.audit_log.clone());
     let server = gr_ssh_server_bringup::start(
         params,
@@ -267,7 +296,7 @@ pub async fn start(
         gr_ssh_server::Reports {
             audit: audit_log.log,
             metrics: server_metrics,
-            activity: std::sync::Arc::new(()),
+            activity,
         },
         shutdown,
     )
@@ -278,6 +307,9 @@ pub async fn start(
             // Nothing is left running behind a reflector that didn't start.
             if let Some(listener) = metrics_listener {
                 listener.task.abort();
+            }
+            if let Some(control) = control {
+                control.stop();
             }
             return Err(error.into());
         }
@@ -297,6 +329,7 @@ pub async fn start(
         reload,
         audit_log_writer: audit_log.writer,
         metrics_listener,
+        control,
     })
 }
 

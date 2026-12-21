@@ -1,0 +1,19 @@
+[package]
+name = "gr-control-bringup"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-control-http = { workspace = true }
+gr-control-state = { workspace = true }
+gr-control-store = { workspace = true }
+gr-control-transfers = { workspace = true }
+
+rand = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net", "rt"] }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

@@ -11,7 +11,9 @@
 mod tests;
 
 /// The reflector's state.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 pub struct State {
     /// The transfers in progress.
     pub transfers: std::collections::BTreeMap<TransferId, Transfer>,
@@ -40,6 +42,20 @@ impl<'de> serde::Deserialize<'de> for TransferId {
     }
 }
 
+impl schemars::JsonSchema for TransferId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "TransferId".into()
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "description": "Names a transfer among those of one run of the reflector. A client \
+                            keeps it as it is and doesn't read into it.",
+        })
+    }
+}
+
 impl std::fmt::Display for TransferId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
@@ -55,7 +71,9 @@ impl std::str::FromStr for TransferId {
 }
 
 /// A request the policy allowed, while the reflector relays it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 pub struct Transfer {
     /// The identity that asked.
     pub identity: String,
@@ -78,7 +96,17 @@ pub struct Transfer {
 }
 
 /// How much of a transfer's data has gone either way.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
 pub struct Relayed {
     /// The bytes sent on to the upstream.
     pub bytes_to_upstream: u64,
@@ -88,7 +116,9 @@ pub struct Relayed {
 }
 
 /// How a transfer ended.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Ending {
     /// The upstream ran it to the end.
@@ -114,7 +144,9 @@ pub enum Ending {
 }
 
 /// A change to the [`State`].
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Change {
     /// A transfer started. The state gains it, under `id`.
@@ -203,6 +235,7 @@ impl State {
     Hash,
     serde::Serialize,
     serde::Deserialize,
+    schemars::JsonSchema,
 )]
 #[serde(transparent)]
 pub struct Revision(pub u64);
@@ -223,12 +256,16 @@ impl std::fmt::Display for Revision {
 
 /// Names one run of the reflector. Revisions and transfer names of two runs have nothing to do
 /// with each other, so a client that sees another instance drops what it held.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(transparent)]
 pub struct InstanceId(pub String);
 
 /// The whole [`State`] at one revision.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 pub struct Snapshot {
     /// The run of the reflector the state is of.
     pub instance: InstanceId,
@@ -241,7 +278,9 @@ pub struct Snapshot {
 }
 
 /// A [`Change`], with the revision it takes the state to.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 pub struct Revised {
     /// The state's revision once the change is made.
     pub revision: Revision,
@@ -253,7 +292,9 @@ pub struct Revised {
 
 /// One message of the stream that keeps a client's state in step: a snapshot first, and then
 /// the changes after it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Message {
     /// The whole state.
