@@ -343,8 +343,7 @@ pub enum Warning {
 /// Where the control API's socket is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ControlSocket {
-    /// In the place a client looks in without being told: the user's runtime directory, which
-    /// the code that makes the socket finds.
+    /// In the place a client looks in without being told.
     Default,
 
     /// At this path.

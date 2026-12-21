@@ -17,6 +17,10 @@ pub enum Error {
     #[error("talking to the reflector: {0}")]
     Http(#[from] hyper::Error),
 
+    /// A name that was to go in the request's path makes no path.
+    #[error("{0:?} is no path the API has")]
+    Path(String),
+
     /// The reflector answered with an error.
     #[error("{}", .0.message)]
     Api(gr_control_http_types::Error),
@@ -32,11 +36,25 @@ pub enum Error {
     },
 }
 
+/// `name` as one segment of a path: whatever a path's segment can't hold as it is goes in
+/// percent-encoded, so that a name never reads as more of the path.
+fn segment(name: &str) -> String {
+    let mut encoded = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
 /// A client of the control API on one socket. Each request makes its own connection.
 #[derive(Debug, Clone)]
 pub struct Client {
-    /// The socket.
-    socket: std::path::PathBuf,
+    /// The socket the API is served on.
+    pub socket: std::path::PathBuf,
 }
 
 /// The stream that keeps a copy of the reflector's state in step.
@@ -49,19 +67,26 @@ pub struct StateStream {
     pending: Vec<u8>,
 }
 
+/// Why a stream's next message couldn't be had.
+#[derive(Debug, thiserror::Error)]
+pub enum NextError {
+    /// The exchange over the socket failed.
+    #[error("talking to the reflector: {0}")]
+    Http(#[from] hyper::Error),
+
+    /// The reflector sent a line this client can't read.
+    #[error("the reflector sent a message this client can't read: {0}")]
+    Message(#[from] serde_json::Error),
+}
+
 impl StateStream {
     /// The next message: a snapshot first, and then each change. `None` once the reflector
     /// ended the stream, which it does when it stops and when this client fell too far behind.
-    pub async fn next(&mut self) -> Option<Result<gr_control_state::Message, Error>> {
+    pub async fn next(&mut self) -> Option<Result<gr_control_state::Message, NextError>> {
         loop {
             if let Some(end) = self.pending.iter().position(|byte| *byte == b'\n') {
                 let line: Vec<u8> = self.pending.drain(..=end).collect();
-                return Some(
-                    serde_json::from_slice(&line).map_err(|error| Error::Answer {
-                        status: hyper::StatusCode::OK,
-                        error,
-                    }),
-                );
+                return Some(serde_json::from_slice(&line).map_err(NextError::from));
             }
             let frame = match http_body_util::BodyExt::frame(&mut self.body).await? {
                 Ok(frame) => frame,
@@ -75,11 +100,6 @@ impl StateStream {
 }
 
 impl Client {
-    /// A client of the API served on `socket`.
-    pub fn new(socket: std::path::PathBuf) -> Self {
-        Self { socket }
-    }
-
     /// Sends `method` for `path` and returns the answer, whose body is still to be read.
     async fn request(
         &self,
@@ -118,10 +138,7 @@ impl Client {
             );
         }
         *request.method_mut() = method;
-        // The method and the path are this client's own, and so are well formed.
-        if let Ok(uri) = path.parse() {
-            *request.uri_mut() = uri;
-        }
+        *request.uri_mut() = path.parse().map_err(|_| Error::Path(path.to_owned()))?;
         request.headers_mut().insert(
             hyper::header::HOST,
             hyper::header::HeaderValue::from_static("git-reflector"),
@@ -238,8 +255,8 @@ impl Client {
         key: &str,
     ) -> Result<gr_control_state::Revision, Error> {
         let path = gr_control_http_types::LAYER_IDENTITY_KEYS_PATH
-            .replace("{layer}", layer)
-            .replace("{identity}", identity);
+            .replace("{layer}", &segment(layer))
+            .replace("{identity}", &segment(identity));
         // The body is plain data, which always makes JSON.
         let body = serde_json::to_string(&gr_control_http_types::AddKey {
             key: key.to_owned(),
@@ -256,8 +273,8 @@ impl Client {
         identity: &str,
     ) -> Result<gr_control_state::Revision, Error> {
         let path = gr_control_http_types::LAYER_IDENTITY_PATH
-            .replace("{layer}", layer)
-            .replace("{identity}", identity);
+            .replace("{layer}", &segment(layer))
+            .replace("{identity}", &segment(identity));
         self.change_settings(hyper::Method::DELETE, &path, None)
             .await
     }
@@ -268,7 +285,8 @@ impl Client {
         layer: &str,
         rule: &gr_control_state::RepositoryRule,
     ) -> Result<gr_control_state::Revision, Error> {
-        let path = gr_control_http_types::LAYER_REPOSITORIES_PATH.replace("{layer}", layer);
+        let path =
+            gr_control_http_types::LAYER_REPOSITORIES_PATH.replace("{layer}", &segment(layer));
         // The body is plain data, which always makes JSON.
         let body = gr_control_http_types::AddRepositoryRule::from(rule.clone());
         let body = serde_json::to_string(&body).unwrap_or_default();
@@ -278,7 +296,7 @@ impl Client {
 
     /// Empties the layer `layer` of the settings.
     pub async fn clear_layer(&self, layer: &str) -> Result<gr_control_state::Revision, Error> {
-        let path = gr_control_http_types::LAYER_PATH.replace("{layer}", layer);
+        let path = gr_control_http_types::LAYER_PATH.replace("{layer}", &segment(layer));
         self.change_settings(hyper::Method::DELETE, &path, None)
             .await
     }

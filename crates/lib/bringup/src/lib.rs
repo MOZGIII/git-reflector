@@ -338,6 +338,10 @@ pub enum StartError {
     #[error(transparent)]
     Metrics(#[from] gr_metrics_bringup::StartError),
 
+    /// The control API's socket was to go in a default place the platform doesn't have.
+    #[error(transparent)]
+    ControlSocket(#[from] gr_config_loader::NoDefaultControlSocketError),
+
     /// The control API couldn't start on its socket.
     #[error(transparent)]
     Control(#[from] gr_control_bringup::StartError),
@@ -368,9 +372,10 @@ pub async fn start(
     let limits = gr_ssh_server_bringup::limits(&config.limits);
     // The configuration was loaded just before this, which is as close as its time is known.
     let loaded_at = std::time::SystemTime::now();
+    let control_socket = gr_config_loader::control_socket(&config)?;
     // The recorder is there if anything serves it: the metrics listener, or the control API.
     // Without either, what the server and the reloader report is dropped.
-    let recorder = (config.metrics_listen.is_some() || config.control_socket.is_some())
+    let recorder = (config.metrics_listen.is_some() || control_socket.is_some())
         .then(|| gr_metrics_bringup::recorder(version, loaded_at));
     let (server_metrics, reload_metrics): (
         std::sync::Arc<dyn gr_ssh_server::Metrics>,
@@ -391,37 +396,23 @@ pub async fn start(
     // The control API starts before there is anything to change the settings with, and is
     // handed it once there is.
     let late_layers = settings::LateLayers::default();
-    let control = match gr_config_loader::control_socket(&config) {
-        Some(socket) => match gr_control_bringup::start(
-            socket,
-            version,
-            std::sync::Arc::new(gr_control_settings::Settings {
+    let control = match (control_socket, &recorder) {
+        (Some(socket), Some(recorder)) => {
+            let settings = std::sync::Arc::new(gr_control_settings::Settings {
                 layers: late_layers.clone(),
-            }),
-            gr_control_http::MetricsPage {
-                content_type: gr_metrics_prometheus::CONTENT_TYPE,
-                render: {
-                    let recorder = recorder.clone();
-                    std::sync::Arc::new(move || {
-                        recorder
-                            .as_ref()
-                            .map(|recorder| recorder.render())
-                            .unwrap_or_default()
-                    })
-                },
-            },
-        )
-        .await
-        {
-            Ok(control) => Some(control),
-            Err(error) => {
-                if let Some(listener) = metrics_listener {
-                    listener.task.abort();
+            });
+            let page = gr_metrics_bringup::page(std::sync::Arc::clone(recorder));
+            match gr_control_bringup::start(socket, version, settings, page).await {
+                Ok(control) => Some(control),
+                Err(error) => {
+                    if let Some(listener) = metrics_listener {
+                        listener.task.abort();
+                    }
+                    return Err(error.into());
                 }
-                return Err(error.into());
             }
-        },
-        None => None,
+        }
+        _ => None,
     };
     // Without the control API, what the server tells of its transfers is dropped.
     let activity: std::sync::Arc<dyn gr_ssh_server::Activity> = match &control {

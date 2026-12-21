@@ -26,25 +26,7 @@ pub struct Api {
     pub prompts: gr_control_prompts::Prompts,
 
     /// The reflector's metrics.
-    pub metrics: MetricsPage,
-}
-
-/// The reflector's metrics, as a page to serve.
-#[derive(Clone)]
-pub struct MetricsPage {
-    /// The `Content-Type` of what `render` returns.
-    pub content_type: &'static str,
-
-    /// Renders the metrics as they are now.
-    pub render: std::sync::Arc<dyn Fn() -> String + Send + Sync>,
-}
-
-impl std::fmt::Debug for MetricsPage {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MetricsPage")
-            .field("content_type", &self.content_type)
-            .finish_non_exhaustive()
-    }
+    pub metrics: gr_metrics_http::Page,
 }
 
 /// `GET` [`gr_control_http_types::METRICS_PATH`]: the metrics as they are now.

@@ -610,8 +610,8 @@ enum ControlCommandError {
     NoSocket,
 
     /// The socket is in the default place, and the platform has none.
-    #[error("there is no default place for the control socket on this platform")]
-    NoDefaultPlace,
+    #[error(transparent)]
+    NoDefaultPlace(#[from] gr_config_loader::NoDefaultControlSocketError),
 
     /// The async runtime didn't start.
     #[error("starting the async runtime: {0}")]
@@ -620,6 +620,10 @@ enum ControlCommandError {
     /// The request to the reflector failed.
     #[error(transparent)]
     Request(#[from] gr_control_client::Error),
+
+    /// The stream of the reflector's state broke off.
+    #[error(transparent)]
+    Stream(#[from] gr_control_client::NextError),
 
     /// The output couldn't be written.
     #[error("writing the output: {0}")]
@@ -635,10 +639,8 @@ fn control(
     use std::io::Write as _;
 
     let config = gr_config_loader::load(config_path)?;
-    let socket = gr_config_loader::control_socket(&config)
-        .ok_or(ControlCommandError::NoSocket)?
-        .ok_or(ControlCommandError::NoDefaultPlace)?;
-    let client = gr_control_client::Client::new(socket);
+    let socket = gr_config_loader::control_socket(&config)?.ok_or(ControlCommandError::NoSocket)?;
+    let client = gr_control_client::Client { socket };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .build()

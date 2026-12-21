@@ -12,6 +12,7 @@ gr-control-state = { workspace = true }
 gr-control-store = { workspace = true }
 gr-control-transfers = { workspace = true }
 gr-control-unknown-keys = { workspace = true }
+gr-metrics-http = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 
 aide = { workspace = true, features = ["axum", "axum-json", "axum-query"] }

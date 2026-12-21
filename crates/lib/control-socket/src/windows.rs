@@ -3,7 +3,10 @@
 //!
 //! The pipe is made with the security Windows gives a pipe by default: its maker, the
 //! administrators and the system may use it in full, and everyone else may only read from
-//! it, which is not enough to send a request. Clients on other machines are refused.
+//! it. That keeps other users from sending a request, and doesn't keep them from connecting
+//! and holding a connection, or from making a pipe of this name while the reflector isn't
+//! running: a pipe for its maker alone takes a security descriptor, which takes calls this
+//! workspace's ban on `unsafe` rules out. Clients on other machines are refused.
 
 /// A connection, as the listening end has it.
 pub type ServerStream = tokio::net::windows::named_pipe::NamedPipeServer;

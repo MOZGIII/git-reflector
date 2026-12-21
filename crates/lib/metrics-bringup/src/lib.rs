@@ -32,6 +32,14 @@ pub fn recorder(
     std::sync::Arc::new(gr_metrics_prometheus::Recorder::new(version, started_at))
 }
 
+/// What `recorder` counted, as a page to serve.
+pub fn page(recorder: std::sync::Arc<gr_metrics_prometheus::Recorder>) -> gr_metrics_http::Page {
+    gr_metrics_http::Page {
+        content_type: gr_metrics_prometheus::CONTENT_TYPE,
+        render: std::sync::Arc::new(move || recorder.render()),
+    }
+}
+
 /// Starts serving what `recorder` counted on `listen`.
 pub async fn start(
     listen: std::net::SocketAddr,
@@ -43,10 +51,6 @@ pub async fn start(
         .map_err(failed)?;
     let addr = listener.local_addr().map_err(failed)?;
     tracing::info!("serving metrics on http://{addr}{}", gr_metrics_http::PATH);
-    let page = gr_metrics_http::Page {
-        content_type: gr_metrics_prometheus::CONTENT_TYPE,
-        render: Box::new(move || recorder.render()),
-    };
-    let task = tokio::spawn(gr_metrics_http::serve(listener, page));
+    let task = tokio::spawn(gr_metrics_http::serve(listener, page(recorder)));
     Ok(Listener { addr, task })
 }

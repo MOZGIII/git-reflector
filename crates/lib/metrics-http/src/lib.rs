@@ -13,12 +13,13 @@ const HEAD_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
     gr_nonzero_duration::NonZeroDuration::from_secs(10).unwrap();
 
 /// The page of metrics.
+#[derive(Clone)]
 pub struct Page {
     /// The `Content-Type` of what `render` returns.
     pub content_type: &'static str,
 
     /// Renders the metrics as they are now.
-    pub render: Box<dyn Fn() -> String + Send + Sync>,
+    pub render: std::sync::Arc<dyn Fn() -> String + Send + Sync>,
 }
 
 impl std::fmt::Debug for Page {
@@ -35,7 +36,6 @@ type Body = http_body_util::Full<hyper::body::Bytes>;
 /// Serves `page` to the clients of `listener`, until the future is dropped; its connections
 /// end with it.
 pub async fn serve(listener: tokio::net::TcpListener, page: Page) {
-    let page = std::sync::Arc::new(page);
     let mut connections = tokio::task::JoinSet::new();
     loop {
         let accepted = tokio::select! {
@@ -51,7 +51,7 @@ pub async fn serve(listener: tokio::net::TcpListener, page: Page) {
                 continue;
             }
         };
-        let page = std::sync::Arc::clone(&page);
+        let page = page.clone();
         connections.spawn(async move {
             let service = hyper::service::service_fn(move |request| {
                 let response = respond(&page, &request);

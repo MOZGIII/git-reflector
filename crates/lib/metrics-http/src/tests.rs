@@ -8,7 +8,7 @@ async fn start(text: &'static str) -> (std::net::SocketAddr, tokio::task::JoinHa
     let addr = listener.local_addr().unwrap();
     let page = super::Page {
         content_type: "text/plain; version=0.0.4; charset=utf-8",
-        render: Box::new(move || text.to_owned()),
+        render: std::sync::Arc::new(move || text.to_owned()),
     };
     (addr, tokio::spawn(super::serve(listener, page)))
 }

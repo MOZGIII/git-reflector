@@ -37,17 +37,10 @@ impl Started {
     }
 }
 
-/// Why the control API couldn't start.
+/// The control API's socket couldn't be listened on.
 #[derive(Debug, thiserror::Error)]
-pub enum StartError {
-    /// The socket was to go in the default place, and the platform has none.
-    #[error("there is no default place for the control socket on this platform; give a path")]
-    NoDefaultPlace,
-
-    /// The socket couldn't be listened on.
-    #[error(transparent)]
-    Socket(#[from] gr_control_socket::BindError),
-}
+#[error(transparent)]
+pub struct StartError(#[from] pub gr_control_socket::BindError);
 
 /// The state and the transfers of a reflector that starts now.
 fn state() -> (
@@ -61,17 +54,15 @@ fn state() -> (
     (store, transfers)
 }
 
-/// Starts the control API of a reflector of `version` on the socket at `socket`, which is
-/// `None` for the default place on a platform that has none, for the user the reflector runs
-/// as and nobody else. Its requests to change the settings go to `settings`, and it serves
+/// Starts the control API of a reflector of `version` on the socket at `socket`, for the user
+/// the reflector runs as and nobody else. Its requests to change the settings go to `settings`, and it serves
 /// `metrics`.
 pub async fn start(
-    socket: Option<std::path::PathBuf>,
+    socket: std::path::PathBuf,
     version: &str,
     settings: std::sync::Arc<dyn gr_control_http::Settings>,
-    metrics: gr_control_http::MetricsPage,
+    metrics: gr_metrics_http::Page,
 ) -> Result<Started, StartError> {
-    let socket = socket.ok_or(StartError::NoDefaultPlace)?;
     let listener = gr_control_socket::Listener::bind(&socket).await?;
     tracing::info!("serving the control API on {}", socket.display());
     let (store, transfers) = state();

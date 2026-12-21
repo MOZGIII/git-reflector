@@ -219,7 +219,10 @@ On Windows the API is on a named pipe: `control_socket` names it if it starts wi
 and any other path is turned into a pipe's name, the same way by the reflector and by its
 clients. The pipe has the security Windows gives one by default, under which only its maker,
 the administrators and the system can send a request, and it refuses clients on other machines.
-That side is built and type-checked, and hasn't run on a Windows machine yet.
+Other local users can still connect and hold a connection, and can make a pipe of that name
+while the reflector isn't running, which a client would then talk to: a pipe for its maker alone
+needs code this workspace doesn't allow yet. That side is built and type-checked, and hasn't run
+on a Windows machine.
 
 The reflector has one state document. It holds the transfers in progress (who asked, from
 where, for which service and repository, since when, and how many bytes have gone each way) and
