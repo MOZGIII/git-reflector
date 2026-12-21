@@ -1,6 +1,7 @@
 //! The SSH server identities connect to: public-key login, git services only, each request
 //! checked against the policy and relayed to the upstream.
 
+pub mod activity;
 mod channel;
 pub mod command;
 mod identity_slots;
@@ -11,6 +12,7 @@ use mitsein::prelude::*;
 
 use self::identity_slots::{IdentitySlot, IdentitySlots};
 
+pub use self::activity::Activity;
 pub use self::command::Command;
 pub use self::metrics::Metrics;
 
@@ -123,8 +125,21 @@ impl ShutdownTokens {
     }
 }
 
+/// Where the server reports what it does.
+#[derive(Debug, Clone)]
+pub struct Reports<Log> {
+    /// Gets an entry for each request.
+    pub audit: Log,
+
+    /// Counts connections, logins and requests.
+    pub metrics: std::sync::Arc<dyn Metrics>,
+
+    /// Is told of each transfer as it goes, and may end one.
+    pub activity: std::sync::Arc<dyn Activity>,
+}
+
 /// Serves clients on `listener` until `shutdown` says to stop, then waits for every connection
-/// to end. Each request goes in `audit`, and `metrics` counts what the server does.
+/// to end, and reports what it does to `reports`.
 ///
 /// `params` holds the current [`Params`], and may be given new ones while the server runs.
 pub async fn serve_on<Log: gr_audit_log::Log>(
@@ -132,10 +147,14 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
     params: tokio::sync::watch::Receiver<std::sync::Arc<Params>>,
     host_keys: Vec1<ssh_key::PrivateKey>,
     limits: Limits,
-    audit: Log,
-    metrics: std::sync::Arc<dyn Metrics>,
+    reports: Reports<Log>,
     shutdown: ShutdownTokens,
 ) -> std::io::Result<()> {
+    let Reports {
+        audit,
+        metrics,
+        activity,
+    } = reports;
     let configs = SessionConfigs::new(&host_keys);
 
     let connections = std::sync::Arc::new(tokio::sync::Semaphore::new(limits.connections.get()));
@@ -175,6 +194,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
             relays: relays.clone(),
             audit: audit.clone(),
             metrics: std::sync::Arc::clone(&metrics),
+            activity: std::sync::Arc::clone(&activity),
             identity_slots: identity_slots.clone(),
             login: LoginState::Pending(logged_in),
         };
@@ -363,6 +383,9 @@ struct Connection<Log> {
     /// What counts the logins and the requests.
     metrics: std::sync::Arc<dyn Metrics>,
 
+    /// What is told of the transfers.
+    activity: std::sync::Arc<dyn Activity>,
+
     /// The server's count of connections per identity.
     identity_slots: IdentitySlots,
 
@@ -501,6 +524,7 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
             relays: self.relays.clone(),
             audit: self.audit.clone(),
             metrics: std::sync::Arc::clone(&self.metrics),
+            activity: std::sync::Arc::clone(&self.activity),
         };
         reply.accept().await;
         tokio::spawn(open_session.run());

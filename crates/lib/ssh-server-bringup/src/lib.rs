@@ -84,8 +84,7 @@ pub async fn start<Log: gr_audit_log::Log>(
     limits: gr_ssh_server::Limits,
     host_keys: Vec1<ssh_key::PrivateKey>,
     listen: std::net::SocketAddr,
-    audit: Log,
-    metrics: std::sync::Arc<dyn gr_ssh_server::Metrics>,
+    reports: gr_ssh_server::Reports<Log>,
     shutdown: gr_ssh_server::ShutdownTokens,
 ) -> Result<Started, StartError> {
     let failed = |error| StartError { listen, error };
@@ -100,8 +99,7 @@ pub async fn start<Log: gr_audit_log::Log>(
         params_updates,
         host_keys,
         limits,
-        audit,
-        metrics,
+        reports,
         shutdown,
     ));
     Ok(Started { addr, params, task })

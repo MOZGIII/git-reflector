@@ -34,6 +34,9 @@ pub struct Request<Log> {
 
     /// What counts the request.
     pub metrics: std::sync::Arc<dyn crate::Metrics>,
+
+    /// What is told of the request, if it becomes a transfer.
+    pub activity: std::sync::Arc<dyn crate::Activity>,
 }
 
 /// How long the client gets to acknowledge the end of its channel, and how long any last
@@ -72,8 +75,11 @@ const UPSTREAM_UNFINISHED_MESSAGE: &str =
 /// The audit reason for a request the upstream ended without finishing it.
 const UPSTREAM_VANISHED_REASON: &str = "the upstream ended the request without an exit status";
 
-/// Why a request in progress was cut off.
+/// Why a request in progress was cut off with the server.
 const ABORTED_REASON: &str = "the reflector is shutting down; the request was cut off";
+
+/// Why a request in progress was cut off on its own.
+const TERMINATED_REASON: &str = "the request was terminated";
 
 /// What an allowed request does.
 struct Plan {
@@ -233,8 +239,9 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
         shutdown,
         audit,
         metrics,
+        activity,
     } = request;
-    let records = Records {
+    let mut records = Records {
         audit: &audit,
         metrics: metrics.as_ref(),
         // The service is the command's own claim, which is all a refused request has.
@@ -244,6 +251,10 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
             .map(|command| command.service),
         identity: identity.as_ref(),
         started: std::time::Instant::now(),
+        server_abort: &shutdown.abort,
+        // Cancelled with the server's own signal, or alone.
+        terminate: shutdown.abort.child_token(),
+        transfer: None,
     };
     let received = ReceivedRequest {
         at: received_at,
@@ -265,6 +276,15 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
                 asked,
                 rule,
             };
+            let repository = plan.repo.exact_spelling();
+            let transfer = crate::activity::Transfer {
+                identity: identity.as_ref(),
+                peer,
+                service: plan.service.service(),
+                repository: &repository,
+            };
+            records.transfer =
+                Some(activity.transfer_started(&transfer, records.terminate.clone()));
             relay(
                 ClientChannel { client, place },
                 &params,
@@ -272,7 +292,6 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
                 authorized,
                 plan,
                 git_protocol,
-                &shutdown.abort,
             )
             .await;
         }
@@ -380,6 +399,15 @@ struct Records<'a, Log> {
 
     /// When the request came in.
     started: std::time::Instant,
+
+    /// Cancelled to cut every request off, as the server stops.
+    server_abort: &'a tokio_util::sync::CancellationToken,
+
+    /// Cancelled to cut this request off, with the others or alone.
+    terminate: tokio_util::sync::CancellationToken,
+
+    /// What is told of the request as a transfer, once the policy allowed it.
+    transfer: Option<Box<dyn crate::activity::RunningTransfer>>,
 }
 
 impl<Log: gr_audit_log::Log> Records<'_, Log> {
@@ -397,13 +425,47 @@ impl<Log: gr_audit_log::Log> Records<'_, Log> {
             identity: self.identity,
             took: self.started.elapsed(),
         });
+        if let Some(transfer) = &self.transfer {
+            transfer.ended(&match &entry.outcome {
+                gr_audit_log::Outcome::Allow { exit_status, .. } => {
+                    crate::activity::Ending::Finished(*exit_status)
+                }
+                gr_audit_log::Outcome::Deny { reason, .. } => {
+                    crate::activity::Ending::Denied(reason.clone())
+                }
+                gr_audit_log::Outcome::Error { .. } if self.terminated_alone() => {
+                    crate::activity::Ending::Terminated
+                }
+                gr_audit_log::Outcome::Error { reason, .. } => {
+                    crate::activity::Ending::Failed(reason.clone())
+                }
+            });
+        }
         self.audit.append(entry).await;
     }
-}
 
-/// `bytes` as a count for the metrics; a length beyond what the count holds stays at its top.
-fn byte_count(bytes: usize) -> u64 {
-    u64::try_from(bytes).unwrap_or(u64::MAX)
+    /// Whether the request was cut off on its own, and not with the server.
+    fn terminated_alone(&self) -> bool {
+        self.terminate.is_cancelled() && !self.server_abort.is_cancelled()
+    }
+
+    /// Why the request is cut off, once its `terminate` is cancelled.
+    fn cut_off_reason(&self) -> &'static str {
+        if self.terminated_alone() {
+            TERMINATED_REASON
+        } else {
+            ABORTED_REASON
+        }
+    }
+
+    /// Counts `bytes` of the request's data that went on in `direction`.
+    fn relayed(&self, direction: crate::metrics::Direction, bytes: usize) {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        self.metrics.bytes_relayed(direction, bytes);
+        if let Some(transfer) = &self.transfer {
+            transfer.relayed(direction, bytes);
+        }
+    }
 }
 
 /// A client's channel, with what it holds while its request runs.
@@ -424,10 +486,10 @@ async fn relay<Log: gr_audit_log::Log>(
     authorized: AuthorizedRequest,
     plan: Plan,
     git_protocol: Option<crate::command::GitProtocol>,
-    abort: &tokio_util::sync::CancellationToken,
 ) {
     let ClientChannel { client, place } = channel;
     let metrics = records.metrics;
+    let abort = &records.terminate;
     let target = gr_ssh_client::Target {
         address: &plan.repo.address,
         host_key_trust: gr_ssh_client::host_key::Trust::choose(
@@ -444,10 +506,9 @@ async fn relay<Log: gr_audit_log::Log>(
     let connected = tokio::select! {
         connected = connecting => connected,
         () = abort.cancelled() => {
-            records
-                .record(authorized.failed(ABORTED_REASON.to_owned()))
-                .await;
-            crate::refuse(&client, ABORTED_REASON.to_owned()).await;
+            let reason = records.cut_off_reason();
+            records.record(authorized.failed(reason.to_owned())).await;
+            crate::refuse(&client, reason.to_owned()).await;
             return;
         }
     };
@@ -486,10 +547,10 @@ async fn relay<Log: gr_audit_log::Log>(
     let started = tokio::select! {
         started = executing => started,
         () = abort.cancelled() => {
-            let entry =
-                authorized.failed_to_start(upstream.credential_index, ABORTED_REASON.to_owned());
+            let reason = records.cut_off_reason();
+            let entry = authorized.failed_to_start(upstream.credential_index, reason.to_owned());
             records.record(entry).await;
-            crate::refuse(&client, ABORTED_REASON.to_owned()).await;
+            crate::refuse(&client, reason.to_owned()).await;
             within_grace(upstream.disconnect()).await;
             return;
         }
@@ -531,7 +592,7 @@ async fn relay<Log: gr_audit_log::Log>(
                     if client_tx.data_bytes(data).await.is_err() {
                         return UpstreamEnd::ClientGone;
                     }
-                    metrics.bytes_relayed(crate::metrics::Direction::ToClient, byte_count(bytes));
+                    records.relayed(crate::metrics::Direction::ToClient, bytes);
                 }
                 russh::ChannelMsg::ExtendedData { data, ext } => {
                     // Lost stderr output is no reason to stop the transfer.
@@ -573,16 +634,13 @@ async fn relay<Log: gr_audit_log::Log>(
                     if !out.is_empty() && up_tx.data_bytes(out).await.is_err() {
                         return Ok(ClientEnd::UpstreamGone);
                     }
-                    metrics.bytes_relayed(crate::metrics::Direction::ToUpstream, byte_count(bytes));
+                    records.relayed(crate::metrics::Direction::ToUpstream, bytes);
                 }
                 russh::ChannelMsg::Eof => {
                     let held = std::mem::take(&mut inspector).finish();
                     let bytes = held.len();
                     if !held.is_empty() && up_tx.data_bytes(held).await.is_ok() {
-                        metrics.bytes_relayed(
-                            crate::metrics::Direction::ToUpstream,
-                            byte_count(bytes),
-                        );
+                        records.relayed(crate::metrics::Direction::ToUpstream, bytes);
                     }
                     let _ = up_tx.eof().await;
                 }
@@ -614,9 +672,10 @@ async fn relay<Log: gr_audit_log::Log>(
             // Nothing more goes either way; a push cut off mid-pack leaves the upstream
             // without the update.
             within_grace(up_tx.close()).await;
-            let message = format!("git-reflector: {ABORTED_REASON}\n");
+            let reason = records.cut_off_reason();
+            let message = format!("git-reflector: {reason}\n");
             within_grace(client_tx.extended_data_bytes(1, message.into_bytes())).await;
-            Ending::Failed(ABORTED_REASON.to_owned())
+            Ending::Failed(reason.to_owned())
         }
         result = &mut up => {
             up_done = true;

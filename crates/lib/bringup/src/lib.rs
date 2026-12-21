@@ -264,8 +264,11 @@ pub async fn start(
         limits,
         host_keys,
         listen,
-        audit_log.log,
-        server_metrics,
+        gr_ssh_server::Reports {
+            audit: audit_log.log,
+            metrics: server_metrics,
+            activity: std::sync::Arc::new(()),
+        },
         shutdown,
     )
     .await;

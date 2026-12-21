@@ -90,8 +90,11 @@ impl Reflector {
             limits,
             Vec1::from_one(host_key),
             std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
-            audit.clone(),
-            std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(&metrics),
+            gr_ssh_server::Reports {
+                audit: audit.clone(),
+                metrics: std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(&metrics),
+                activity: std::sync::Arc::new(()),
+            },
             shutdown.clone(),
         )
         .await
