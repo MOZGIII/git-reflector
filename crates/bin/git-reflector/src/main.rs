@@ -370,7 +370,7 @@ enum ServiceCommand {
     /// updates the service and restarts it.
     Install {
         /// Has the service manager listen on the reflector's sockets and hand them to it, so
-        /// that they stay open while the reflector restarts. With systemd only.
+        /// that they stay open while the reflector restarts.
         #[arg(long)]
         socket_activation: bool,
     },

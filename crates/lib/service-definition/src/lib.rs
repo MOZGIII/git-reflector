@@ -200,6 +200,7 @@ impl Definition {
             .join("\n        ");
         let log = xml_escape(&log.display().to_string());
         let stop_timeout = self.stop_timeout.get().as_secs();
+        let sockets = self.launchd_sockets();
         indoc::formatdoc!(
             r#"
             <?xml version="1.0" encoding="UTF-8"?>
@@ -222,7 +223,7 @@ impl Definition {
                 </dict>
                 <key>ExitTimeOut</key>
                 <integer>{stop_timeout}</integer>
-                <key>StandardOutPath</key>
+            {sockets}    <key>StandardOutPath</key>
                 <string>{log}</string>
                 <key>StandardErrorPath</key>
                 <string>{log}</string>
@@ -230,6 +231,62 @@ impl Definition {
             </plist>
             "#
         )
+    }
+}
+
+impl Definition {
+    /// The part of the launchd agent that has launchd listen for the service, if it is to:
+    /// its `Sockets`, each under the name the reflector asks for it by.
+    fn launchd_sockets(&self) -> String {
+        let Some(sockets) = &self.sockets else {
+            return String::new();
+        };
+        // One address of one family each, so that launchd makes one socket for a name.
+        let at_address = |name: &str, address: std::net::SocketAddr| {
+            let family = if address.is_ipv4() { "IPv4" } else { "IPv6" };
+            indoc::formatdoc!(
+                "
+                        <key>{name}</key>
+                        <dict>
+                            <key>SockNodeName</key>
+                            <string>{node}</string>
+                            <key>SockServiceName</key>
+                            <string>{port}</string>
+                            <key>SockFamily</key>
+                            <string>{family}</string>
+                        </dict>
+                ",
+                node = address.ip(),
+                port = address.port(),
+            )
+        };
+        let mut entries = at_address(gr_socket_activation::SSH_NAME, sockets.ssh);
+        if let Some(metrics) = sockets.metrics {
+            entries.push_str(&at_address(gr_socket_activation::METRICS_NAME, metrics));
+        }
+        if let Some(control) = &sockets.control {
+            // The control API is its user's alone: mode 0600, which a property list has as a
+            // decimal number.
+            entries.push_str(&indoc::formatdoc!(
+                "
+                        <key>{name}</key>
+                        <dict>
+                            <key>SockPathName</key>
+                            <string>{path}</string>
+                            <key>SockPathMode</key>
+                            <integer>384</integer>
+                        </dict>
+                ",
+                name = gr_socket_activation::CONTROL_NAME,
+                path = xml_escape(&control.display().to_string()),
+            ));
+        }
+        // Each entry sits two levels in.
+        let entries: String = entries
+            .lines()
+            .map(|line| format!("        {line}\n"))
+            .collect();
+        format!("    <key>Sockets</key>\n    <dict>\n{entries}    </dict>\n")
     }
 }
 
@@ -409,6 +466,61 @@ mod tests {
                 .systemd_unit()
                 .contains("Sockets=git-reflector.socket\n")
         );
+    }
+
+    #[test]
+    fn the_launchd_plist_of_a_socket_activated_service() {
+        let mut definition = plain_definition();
+        definition.sockets = Some(super::HandedSockets {
+            ssh: "127.0.0.1:2222".parse().unwrap(),
+            metrics: Some("[::1]:9464".parse().unwrap()),
+            control: Some("/Users/a/Library/Application Support/git-reflector/c&c.sock".into()),
+        });
+        let plist = definition.launchd_plist(std::path::Path::new("/Users/a/Library/Logs/g.log"));
+        let sockets = indoc::indoc! {"
+            #    <integer>75</integer>
+            #    <key>Sockets</key>
+            #    <dict>
+            #        <key>ssh</key>
+            #        <dict>
+            #            <key>SockNodeName</key>
+            #            <string>127.0.0.1</string>
+            #            <key>SockServiceName</key>
+            #            <string>2222</string>
+            #            <key>SockFamily</key>
+            #            <string>IPv4</string>
+            #        </dict>
+            #        <key>metrics</key>
+            #        <dict>
+            #            <key>SockNodeName</key>
+            #            <string>::1</string>
+            #            <key>SockServiceName</key>
+            #            <string>9464</string>
+            #            <key>SockFamily</key>
+            #            <string>IPv6</string>
+            #        </dict>
+            #        <key>control</key>
+            #        <dict>
+            #            <key>SockPathName</key>
+            #            <string>/Users/a/Library/Application Support/git-reflector/c&amp;c.sock</string>
+            #            <key>SockPathMode</key>
+            #            <integer>384</integer>
+            #        </dict>
+            #    </dict>
+            #    <key>StandardOutPath</key>
+        "}
+        .replace('#', "");
+        assert!(plist.contains(&sockets), "{plist}");
+        // Only what is served has a socket.
+        definition.sockets = Some(super::HandedSockets {
+            ssh: "127.0.0.1:2222".parse().unwrap(),
+            metrics: None,
+            control: None,
+        });
+        let plist = definition.launchd_plist(std::path::Path::new("/Users/a/Library/Logs/g.log"));
+        assert!(plist.contains("<key>ssh</key>"), "{plist}");
+        assert!(!plist.contains("<key>metrics</key>"), "{plist}");
+        assert!(!plist.contains("<key>control</key>"), "{plist}");
     }
 
     #[test]

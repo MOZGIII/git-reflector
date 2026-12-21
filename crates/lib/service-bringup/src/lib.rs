@@ -28,11 +28,6 @@ pub enum Error {
     #[error("running as a service isn't supported on this platform")]
     Unsupported,
 
-    /// The service manager can't hand the reflector its sockets, or the reflector can't take
-    /// them from it.
-    #[error("socket activation isn't supported with this platform's service manager")]
-    SocketActivationUnsupported,
-
     /// The home or configuration directory the service goes in is unknown.
     #[error("no home directory to put the service in")]
     NoServiceDir,
@@ -283,8 +278,15 @@ fn apply(
             match action {
                 Action::Install { .. } => {
                     let service = definition(false)?;
-                    if service.sockets.is_some() {
-                        return Err(Error::SocketActivationUnsupported);
+                    // launchd makes the control API's socket, and not the directory it is in.
+                    let control_socket = service.sockets.as_ref();
+                    let control_socket =
+                        control_socket.and_then(|sockets| sockets.control.as_ref());
+                    if let Some(dir) = control_socket.and_then(|socket| socket.parent()) {
+                        std::fs::create_dir_all(dir).map_err(|error| FileError {
+                            path: dir.to_owned(),
+                            error,
+                        })?;
                     }
                     let log =
                         home.join(format!("Library/Logs/{}.log", gr_service_definition::NAME));

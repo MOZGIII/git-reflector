@@ -7,6 +7,9 @@ publish = false
 [dependencies]
 thiserror = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+gr-launchd-sockets = { workspace = true }
+
 [target.'cfg(unix)'.dependencies]
 envfury = { workspace = true }
 listenfd = { workspace = true }

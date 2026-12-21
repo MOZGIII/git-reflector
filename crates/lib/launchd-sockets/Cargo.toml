@@ -1,0 +1,12 @@
+[package]
+name = "gr-launchd-sockets"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+raunch = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

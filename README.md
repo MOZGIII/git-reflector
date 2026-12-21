@@ -312,22 +312,28 @@ configuration it found or the one `--config` names, and starts it; `service stat
 ### Socket activation
 
 The reflector serves on sockets that whatever started it listens on already, when it is handed
-any, by systemd's protocol (`LISTEN_FDS`, `LISTEN_PID`, `LISTEN_FDNAMES`). A socket is known by
-its name: `ssh` for the SSH server, `metrics` for the metrics, `control` for the control API,
-which takes a Unix socket. A single socket with any other name, or none, is the SSH server's.
-What is handed down is used as it is, in place of the configuration's `listen`,
-`metrics_listen` and `control_socket`; a socket for the metrics or the control API turns that
-part on, and what isn't handed down is listened on as the configuration says.
+any. A socket is known by its name: `ssh` for the SSH server, `metrics` for the metrics,
+`control` for the control API, which takes a Unix socket. What is handed down is used as it is,
+in place of the configuration's `listen`, `metrics_listen` and `control_socket`; a socket for
+the metrics or the control API turns that part on, and what isn't handed down is listened on as
+the configuration says.
 
-`git-reflector service install --socket-activation` sets this up with systemd: beside the
-service it writes `git-reflector.socket`, and `git-reflector-metrics.socket` and
-`git-reflector-control.socket` if the configuration has those, each listening where the
-configuration says. The sockets are systemd's, so they stay open while the reflector restarts
-or is stopped: a client that comes then waits for the reflector, or starts it, and isn't
-refused. An `install` without the option takes the sockets away again. The addresses are
-written into the units at install, so a change to them in the configuration needs another
-`install`. The control socket systemd makes is its user's alone, like the one the reflector
-makes. launchd's way of handing sockets down isn't supported yet.
+- **systemd's protocol** (`LISTEN_FDS`, `LISTEN_PID`, `LISTEN_FDNAMES`), from systemd or
+  anything else that speaks it, on any Unix. A single socket with a name that isn't one of the
+  three, or with none, is the SSH server's.
+- **launchd** on macOS: the sockets under `Sockets` in the job's property list, by those names,
+  one socket for a name.
+
+`git-reflector service install --socket-activation` sets this up, with each socket where the
+configuration says to listen. With systemd it writes `git-reflector.socket` beside the service,
+and `git-reflector-metrics.socket` and `git-reflector-control.socket` if the configuration has
+those; with launchd the sockets go into the agent's property list. The sockets are the service
+manager's, so they stay open while the reflector restarts or is stopped: a client that comes
+then waits for the reflector, or starts it, and isn't refused. An `install` without the option
+takes the sockets away again. The addresses are written at install, so a change to them in the
+configuration needs another `install`. The control socket the service manager makes is its
+user's alone, like the one the reflector makes. The launchd side is built and type-checked, and
+hasn't run on a Mac.
 
 ## On each client
 
@@ -391,7 +397,7 @@ reflector answers on its port, a second install restarts it, systemd restarts a 
 stops it cleanly, and an uninstall leaves nothing behind. With `--socket-activation`, the sockets
 are systemd's, each part answers on the one it was handed, a client that comes while the
 reflector is stopped starts it, and an install without the option goes back. Its container boots systemd, for which
-it gets `CAP_SYS_ADMIN` and no AppArmor profile. The launchd side has unit tests only.
+it gets `CAP_SYS_ADMIN` and no AppArmor profile. The launchd side, socket activation included, has unit tests only.
 
 All three run their tests in a throwaway Debian container. The scripts inside, `test/e2e.sh`,
 `test/pq-interop.sh` and `test/service.sh`, run as root and add a user, so they refuse to run anywhere else.

@@ -26,6 +26,7 @@ gr-control-store = { path = "crates/lib/control-store" }
 gr-control-transfers = { path = "crates/lib/control-transfers" }
 gr-control-unknown-keys = { path = "crates/lib/control-unknown-keys" }
 gr-git-push-inspection = { path = "crates/lib/git-push-inspection" }
+gr-launchd-sockets = { path = "crates/lib/launchd-sockets" }
 gr-metrics-bringup = { path = "crates/lib/metrics-bringup" }
 gr-metrics-http = { path = "crates/lib/metrics-http" }
 gr-metrics-prometheus = { path = "crates/lib/metrics-prometheus" }
@@ -67,6 +68,7 @@ notify = "9"
 prometheus-client = "0.26"
 proptest = "1"
 rand = "0.10"
+raunch = "1"
 # `ring` rather than the default `aws-lc-rs`, whose CMake build makes cross-compiling painful.
 russh = { version = "0.66", default-features = false, features = [
   "cipher-aes-ctr",

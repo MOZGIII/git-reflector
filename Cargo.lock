@@ -1269,6 +1269,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-launchd-sockets"
+version = "0.1.0"
+dependencies = [
+ "raunch",
+ "thiserror",
+]
+
+[[package]]
 name = "gr-metrics-bringup"
 version = "0.1.0"
 dependencies = [
@@ -1365,6 +1373,7 @@ name = "gr-socket-activation"
 version = "0.1.0"
 dependencies = [
  "envfury",
+ "gr-launchd-sockets",
  "listenfd",
  "thiserror",
 ]
@@ -2421,6 +2430,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
 dependencies = [
  "rand_core",
+]
+
+[[package]]
+name = "raunch"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a67226789ccd419c55f5c826e04f7d58690b0593364f61bc8ed6e7dbbab49c5"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

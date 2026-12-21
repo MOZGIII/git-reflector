@@ -1,7 +1,10 @@
-//! The sockets handed down to the reflector by what started it: socket activation, as systemd
-//! does it. Something else listens first, and starts the reflector with the listening sockets
-//! when a client comes, or along with them; the reflector serves on what it is handed and
-//! binds nothing of that itself.
+//! The sockets handed down to the reflector by what started it: socket activation. Something
+//! else listens first, and starts the reflector with the listening sockets when a client
+//! comes, or along with them; the reflector serves on what it is handed and binds nothing of
+//! that itself.
+//!
+//! systemd, and whatever else speaks its protocol, passes the sockets as open descriptors that
+//! environment variables announce. launchd keeps them until the job asks for them by name.
 
 /// The name of the socket the SSH server serves on.
 pub const SSH_NAME: &str = "ssh";
@@ -46,6 +49,25 @@ pub enum TakeError {
     #[error("two sockets were handed down as {0}")]
     Twice(&'static str),
 
+    /// launchd has more than one socket under a name, where the reflector serves on one.
+    #[cfg(target_os = "macos")]
+    #[error(
+        "launchd has {count} sockets as {name}, and the reflector serves on one: give the \
+         socket one address of one family"
+    )]
+    Several {
+        /// The name.
+        name: &'static str,
+
+        /// How many sockets there are.
+        count: usize,
+    },
+
+    /// launchd didn't hand a name's sockets over.
+    #[cfg(target_os = "macos")]
+    #[error(transparent)]
+    Launchd(#[from] gr_launchd_sockets::ActivateError),
+
     /// A socket isn't of the kind its name calls for.
     #[error("the socket handed down as {name}: {error}")]
     Socket {
@@ -58,12 +80,54 @@ pub enum TakeError {
 }
 
 /// Takes the sockets handed down to this process, if any were. A socket is known by its name;
-/// a single socket without one of the reflector's names is the SSH server's.
+/// a single socket that the environment announces without one of the reflector's names is the
+/// SSH server's.
 ///
 /// Called once, and before the process has more than one thread: it clears the environment
 /// variables that say there are sockets, so that no child process takes them for its own.
 #[cfg(unix)]
 pub fn take() -> Result<Sockets, TakeError> {
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(
+            unused_mut,
+            reason = "only launchd adds to what the environment announced"
+        )
+    )]
+    let mut sockets = take_announced()?;
+    #[cfg(target_os = "macos")]
+    take_from_launchd(&mut sockets)?;
+    Ok(sockets)
+}
+
+/// Takes what launchd has for this process under the reflector's names, for each part that
+/// has no socket yet.
+#[cfg(target_os = "macos")]
+fn take_from_launchd(sockets: &mut Sockets) -> Result<(), TakeError> {
+    /// The one socket launchd has as `name`, if it has any.
+    fn one(name: &'static str) -> Result<Option<std::os::fd::OwnedFd>, TakeError> {
+        let mut handed = gr_launchd_sockets::activate(name)?;
+        let count = handed.len();
+        match (handed.pop(), count) {
+            (socket, 0 | 1) => Ok(socket),
+            _ => Err(TakeError::Several { name, count }),
+        }
+    }
+    if sockets.ssh.is_none() {
+        sockets.ssh = one(SSH_NAME)?.map(std::net::TcpListener::from);
+    }
+    if sockets.metrics.is_none() {
+        sockets.metrics = one(METRICS_NAME)?.map(std::net::TcpListener::from);
+    }
+    if sockets.control.is_none() {
+        sockets.control = one(CONTROL_NAME)?.map(std::os::unix::net::UnixListener::from);
+    }
+    Ok(())
+}
+
+/// Takes the sockets the environment announces, as systemd's protocol has it.
+#[cfg(unix)]
+fn take_announced() -> Result<Sockets, TakeError> {
     // Read before the sockets are taken, which clears what says there are any.
     let names = envfury::maybe::<String>(NAMES_VARIABLE)
         .ok()

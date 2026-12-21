@@ -234,23 +234,40 @@ fn systemd_install_with_socket_activation_writes_the_sockets_and_goes_back() {
 }
 
 #[test]
-fn launchd_install_refuses_socket_activation() {
+fn launchd_install_with_socket_activation_has_launchd_listen() {
     let dir = TempDir::new("launchd-sockets");
+    let home = dir.path().to_owned();
     let host = super::Host::Launchd {
-        home: dir.path().to_owned(),
+        home: home.clone(),
         user_id: 501,
     };
     let install = super::Action::Install {
         socket_activation: true,
     };
-    let applied = apply_definition(&host, install, &socket_activated_definition(), &|_| false);
-    assert!(matches!(
-        applied.result,
-        Err(super::Error::SocketActivationUnsupported)
-    ));
-    // Nothing was touched.
-    assert_eq!(applied.commands, [""; 0]);
-    assert!(!dir.path().join("Library").exists());
+    let mut service = socket_activated_definition();
+    // launchd makes the socket, and the install the directory it goes in.
+    let control_dir = home.join("run/git-reflector");
+    service.sockets.as_mut().unwrap().control = Some(control_dir.join("control.sock"));
+    let applied = apply_definition(&host, install, &service, &|command| {
+        command.contains("bootout")
+    });
+    applied.result.unwrap();
+    assert_eq!(
+        applied.commands,
+        [
+            "launchctl bootout gui/501/git-reflector".to_owned(),
+            format!(
+                "launchctl bootstrap gui/501 {}",
+                home.join("Library/LaunchAgents/git-reflector.plist")
+                    .display()
+            ),
+        ]
+    );
+    let plist = std::fs::read_to_string(home.join("Library/LaunchAgents/git-reflector.plist"));
+    let log = home.join("Library/Logs/git-reflector.log");
+    assert_eq!(plist.unwrap(), service.launchd_plist(&log));
+    assert!(service.launchd_plist(&log).contains("<key>Sockets</key>"));
+    assert!(control_dir.is_dir());
 }
 
 #[test]
