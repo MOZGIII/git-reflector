@@ -212,16 +212,31 @@ HTTP, to the user the reflector runs as and nobody else: the socket has mode 060
 connection's user is checked. Without the key there is no socket. A change to it takes a
 restart, and so far there is no socket on Windows.
 
-The reflector has one state document, which so far holds the transfers in progress: who asked,
-from where, for which service and repository, since when, and how many bytes have gone each way.
-Every change to the state has a revision, one more than the change before.
+The reflector has one state document. It holds the transfers in progress (who asked, from
+where, for which service and repository, since when, and how many bytes have gone each way) and
+the settings the reflector runs from. Every change to the state has a revision, one more than
+the change before.
+
+The settings are layers, one over the other. The `config` layer is the configuration file, and
+changes when the file does. The `runtime` layer is what requests to the API put there, and lasts
+until it is emptied or the reflector stops. A layer adds to the ones below: an identity gets its
+keys from every layer, and a layer's access rules are tried before those of the layers below.
+The state shows what the layers come to, with the layer each key and rule is from. A change is
+checked with everything else, and one the settings wouldn't be valid with isn't made.
 
 | Request | |
 |---|---|
 | `GET /state` | The state as it is now, as one JSON snapshot |
 | `GET /state/stream` | A snapshot, then every change, a JSON message to a line, for as long as the connection stays open |
 | `DELETE /transfers/{id}` | Cuts a transfer off; the client is told, and the audit log records it as an error |
+| `POST /layers/{layer}/identities/{identity}/keys` | Adds a public key to an identity in a layer; in `config` this writes the configuration file |
+| `DELETE /layers/runtime/identities/{identity}` | Takes an identity out of the runtime layer |
+| `POST /layers/runtime/repositories` | Adds an access rule to the runtime layer, ahead of its others |
+| `DELETE /layers/runtime` | Empties the runtime layer |
+| `POST /reset` | Puts the settings back to the configuration file's: empties the runtime layer and reads the file anew, with connections and transfers going on |
 | `GET /openapi.json` | The API's description |
+
+A change to the settings answers with the revision that has it.
 
 A client that applies the stream's changes to its snapshot in order holds the reflector's state.
 One that sees a revision skipped, or the stream end, asks again and starts from the new

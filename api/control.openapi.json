@@ -77,10 +77,501 @@
           }
         }
       }
+    },
+    "/layers/{layer}/identities/{identity}/keys": {
+      "post": {
+        "summary": "Add a key to an identity in a layer",
+        "description": "Adds a public key to an identity in a layer of the settings, making the identity if the layer doesn't have it. In a layer that is a file, this writes the file.",
+        "operationId": "addIdentityKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identity",
+            "description": "The identity's name.",
+            "required": true,
+            "schema": {
+              "description": "The identity's name.",
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "path",
+            "name": "layer",
+            "description": "The layer's name, as the state's settings have it.",
+            "required": true,
+            "schema": {
+              "description": "The layer's name, as the state's settings have it.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "description": "The body of a request that adds a key to an identity.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "The body isn't what the path takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Expected request with `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "With the change the settings wouldn't be valid. They stay as they were.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The change is made, and in the state at this revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Applied"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such layer, or the layer doesn't have what was to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The layer doesn't take this kind of change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The change couldn't be made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/layers/{layer}/identities/{identity}": {
+      "delete": {
+        "summary": "Take an identity out of a layer",
+        "description": "Takes an identity, with every key the layer has for it, out of a layer. What other layers have for the identity stays.",
+        "operationId": "removeIdentity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identity",
+            "description": "The identity's name.",
+            "required": true,
+            "schema": {
+              "description": "The identity's name.",
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "path",
+            "name": "layer",
+            "description": "The layer's name, as the state's settings have it.",
+            "required": true,
+            "schema": {
+              "description": "The layer's name, as the state's settings have it.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The change is made, and in the state at this revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Applied"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body isn't what the path takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such layer, or the layer doesn't have what was to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The layer doesn't take this kind of change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "With the change the settings wouldn't be valid. They stay as they were.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The change couldn't be made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/layers/{layer}/repositories": {
+      "post": {
+        "summary": "Add an access rule to a layer",
+        "description": "Adds an access rule to a layer, ahead of the rules the layer has. A layer's rules come before those of the layers below it.",
+        "operationId": "addRepositoryRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "layer",
+            "description": "The layer's name, as the state's settings have it.",
+            "required": true,
+            "schema": {
+              "description": "The layer's name, as the state's settings have it.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "description": "An access rule: who may use which repositories how.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepositoryRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "The body isn't what the path takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Expected request with `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "With the change the settings wouldn't be valid. They stay as they were.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The change is made, and in the state at this revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Applied"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such layer, or the layer doesn't have what was to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The layer doesn't take this kind of change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The change couldn't be made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/layers/{layer}": {
+      "delete": {
+        "summary": "Empty a layer",
+        "description": "Takes everything out of a layer that isn't a file.",
+        "operationId": "clearLayer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "layer",
+            "description": "The layer's name, as the state's settings have it.",
+            "required": true,
+            "schema": {
+              "description": "The layer's name, as the state's settings have it.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The change is made, and in the state at this revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Applied"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body isn't what the path takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such layer, or the layer doesn't have what was to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The layer doesn't take this kind of change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "With the change the settings wouldn't be valid. They stay as they were.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The change couldn't be made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reset": {
+      "post": {
+        "summary": "Put the settings back to the configuration files'",
+        "description": "Empties the layers that aren't files and reads the files anew. Connections and transfers in progress go on.",
+        "operationId": "resetSettings",
+        "responses": {
+          "200": {
+            "description": "The change is made, and in the state at this revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Applied"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body isn't what the path takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such layer, or the layer doesn't have what was to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The layer doesn't take this kind of change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "With the change the settings wouldn't be valid. They stay as they were.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The change couldn't be made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AddKey": {
+        "description": "The body of a request that adds a key to an identity.",
+        "type": "object",
+        "properties": {
+          "key": {
+            "description": "The public key, in OpenSSH form.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "Applied": {
+        "description": "The answer to a change to the settings that was made.",
+        "type": "object",
+        "properties": {
+          "revision": {
+            "description": "The revision of the state that has the change. A client that follows the state has it\nonce its copy is at this revision.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Revision"
+              }
+            ]
+          }
+        },
+        "required": [
+          "revision"
+        ]
+      },
       "Ending": {
         "description": "How a transfer ended.",
         "oneOf": [
@@ -194,6 +685,36 @@
             "description": "No transfer of that name is in progress.",
             "type": "string",
             "const": "no_such_transfer"
+          },
+          {
+            "description": "The request's body isn't what the path takes.",
+            "type": "string",
+            "const": "invalid_body"
+          },
+          {
+            "description": "The settings have no layer of that name.",
+            "type": "string",
+            "const": "no_such_layer"
+          },
+          {
+            "description": "The layer doesn't take that kind of change.",
+            "type": "string",
+            "const": "not_supported_in_layer"
+          },
+          {
+            "description": "The layer doesn't have what was to be removed.",
+            "type": "string",
+            "const": "not_in_layer"
+          },
+          {
+            "description": "With the change, the settings would not be valid; they stay as they were.",
+            "type": "string",
+            "const": "invalid_settings"
+          },
+          {
+            "description": "The change couldn't be made, for a reason that isn't the request's.",
+            "type": "string",
+            "const": "failed"
           }
         ]
       },
@@ -214,9 +735,168 @@
           "error"
         ]
       },
+      "IdentityKey": {
+        "description": "A public key of an identity.",
+        "type": "object",
+        "properties": {
+          "key": {
+            "description": "The key, in OpenSSH form.",
+            "type": "string"
+          },
+          "layer": {
+            "description": "The name of the layer the key is from.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "layer"
+        ]
+      },
       "InstanceId": {
         "description": "Names one run of the reflector. Revisions and transfer names of two runs have nothing to do\nwith each other, so a client that sees another instance drops what it held.",
         "type": "string"
+      },
+      "Layer": {
+        "description": "A layer of the settings.",
+        "type": "object",
+        "properties": {
+          "items": {
+            "description": "How many keys and access rules the layer holds.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "name": {
+            "description": "The layer's name, which requests name it by.",
+            "type": "string"
+          }
+        },
+        "oneOf": [
+          {
+            "description": "A configuration file: the layer is what the file says, and changes when the file does.",
+            "type": "object",
+            "properties": {
+              "path": {
+                "description": "The file.",
+                "type": "string"
+              },
+              "source": {
+                "type": "string",
+                "const": "file"
+              }
+            },
+            "required": [
+              "source",
+              "path"
+            ]
+          },
+          {
+            "description": "Requests to the control API: the layer lasts until it is cleared or the reflector stops.",
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "const": "runtime"
+              }
+            },
+            "required": [
+              "source"
+            ]
+          }
+        ],
+        "required": [
+          "name",
+          "items"
+        ]
+      },
+      "LayerIdentityPath": {
+        "description": "What the path of an identity in a layer names.",
+        "type": "object",
+        "properties": {
+          "identity": {
+            "description": "The identity's name.",
+            "type": "string"
+          },
+          "layer": {
+            "description": "The layer's name, as the state's settings have it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer",
+          "identity"
+        ]
+      },
+      "LayerPath": {
+        "description": "What a layer's path names.",
+        "type": "object",
+        "properties": {
+          "layer": {
+            "description": "The layer's name, as the state's settings have it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer"
+        ]
+      },
+      "LayeredRepositoryRule": {
+        "description": "An access rule, with the layer it is from.",
+        "type": "object",
+        "properties": {
+          "allow": {
+            "description": "What the rule allows.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Permission"
+              }
+            ]
+          },
+          "allow_delete": {
+            "description": "Whether a push may delete refs; it may not if absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "identities": {
+            "description": "The identities the rule is for.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "layer": {
+            "description": "The name of the layer the rule is from.",
+            "type": "string"
+          },
+          "push_refs": {
+            "description": "Globs over the refs a push may change; any ref if absent.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "upstream_credential": {
+            "description": "The name of the upstream credential list the reflector logs in with.",
+            "type": "string"
+          },
+          "url": {
+            "description": "A pattern over the URLs of the repositories the rule is for.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer",
+          "identities",
+          "url",
+          "allow",
+          "upstream_credential"
+        ]
       },
       "Message": {
         "description": "One message of the stream that keeps a client's state in step: a snapshot first, and then\nthe changes after it.",
@@ -249,6 +929,21 @@
           }
         ]
       },
+      "Permission": {
+        "description": "What an access rule allows.",
+        "oneOf": [
+          {
+            "description": "Fetching only.",
+            "type": "string",
+            "const": "ro"
+          },
+          {
+            "description": "Fetching and pushing.",
+            "type": "string",
+            "const": "rw"
+          }
+        ]
+      },
       "Relayed": {
         "description": "How much of a transfer's data has gone either way.",
         "type": "object",
@@ -269,6 +964,58 @@
         "required": [
           "bytes_to_upstream",
           "bytes_to_client"
+        ]
+      },
+      "RepositoryRule": {
+        "description": "An access rule: who may use which repositories how.",
+        "type": "object",
+        "properties": {
+          "allow": {
+            "description": "What the rule allows.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Permission"
+              }
+            ]
+          },
+          "allow_delete": {
+            "description": "Whether a push may delete refs; it may not if absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "identities": {
+            "description": "The identities the rule is for.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "push_refs": {
+            "description": "Globs over the refs a push may change; any ref if absent.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "upstream_credential": {
+            "description": "The name of the upstream credential list the reflector logs in with.",
+            "type": "string"
+          },
+          "url": {
+            "description": "A pattern over the URLs of the repositories the rule is for.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identities",
+          "url",
+          "allow",
+          "upstream_credential"
         ]
       },
       "Revised": {
@@ -348,6 +1095,28 @@
             ]
           },
           {
+            "description": "The settings changed. The state's settings become `settings`.",
+            "type": "object",
+            "properties": {
+              "settings": {
+                "description": "The settings from here on.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/Settings"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "const": "settings_changed"
+              }
+            },
+            "required": [
+              "type",
+              "settings"
+            ]
+          },
+          {
             "description": "A transfer ended. The state loses it.",
             "type": "object",
             "properties": {
@@ -398,6 +1167,41 @@
         "format": "uint64",
         "minimum": 0
       },
+      "Settings": {
+        "description": "The settings the reflector runs from: what its layers come to together, with the layer each\nitem is from.",
+        "type": "object",
+        "properties": {
+          "identities": {
+            "description": "The identities, by name, each with its keys.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/IdentityKey"
+              }
+            }
+          },
+          "layers": {
+            "description": "The layers, lowest first. A layer above adds to the ones below, and its access rules\ncome before theirs.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Layer"
+            }
+          },
+          "repositories": {
+            "description": "The access rules, in the order they are tried: the first that names the identity and\nthe repository decides.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LayeredRepositoryRule"
+            }
+          }
+        },
+        "required": [
+          "layers",
+          "identities",
+          "repositories"
+        ]
+      },
       "Snapshot": {
         "description": "The whole [`State`] at one revision.",
         "type": "object",
@@ -437,6 +1241,19 @@
         "description": "The reflector's state.",
         "type": "object",
         "properties": {
+          "settings": {
+            "description": "The settings the reflector runs from.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Settings"
+              }
+            ],
+            "default": {
+              "identities": {},
+              "layers": [],
+              "repositories": []
+            }
+          },
           "transfers": {
             "description": "The transfers in progress.",
             "type": "object",

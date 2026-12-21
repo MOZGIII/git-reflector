@@ -37,13 +37,46 @@ async fn http_get(addr: std::net::SocketAddr, path: &str) -> String {
 /// The whole response to a `GET` of `path` on the Unix socket at `socket`.
 #[cfg(unix)]
 async fn unix_http_get(socket: &std::path::Path, path: &str) -> String {
+    let (status, body) = unix_http(socket, "GET", path, None).await;
+    format!("HTTP/1.1 {status}\r\n\r\n{body}")
+}
+
+/// Sends `method` for `path` on the Unix socket at `socket`, with `body` as JSON if there is
+/// one, and returns the answer's status and its body as JSON.
+#[cfg(unix)]
+async fn unix_http(
+    socket: &std::path::Path,
+    method: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> (String, String) {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let mut stream = tokio::net::UnixStream::connect(socket).await.unwrap();
-    let request = format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    let body = body.map(|body| body.to_string());
+    let entity = body.as_ref().map_or_else(String::new, |body| {
+        format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            body.len()
+        )
+    });
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{entity}\r\n{}",
+        body.unwrap_or_default()
+    );
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).await.unwrap();
-    response
+    let (head, body) = response.split_once("\r\n\r\n").unwrap();
+    let status = head.lines().next().unwrap().trim_start_matches("HTTP/1.1 ");
+    (status.to_owned(), body.to_owned())
+}
+
+/// The settings in the state the control API on `socket` serves.
+#[cfg(unix)]
+async fn settings(socket: &std::path::Path) -> serde_json::Value {
+    let (status, body) = unix_http(socket, "GET", "/state", None).await;
+    assert_eq!(status, "200 OK", "{body}");
+    serde_json::from_str::<serde_json::Value>(&body).unwrap()["state"]["settings"].take()
 }
 
 async fn wait_for_text(path: &std::path::Path, needle: &str) -> String {
@@ -188,6 +221,142 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         use std::os::unix::fs::PermissionsExt as _;
         let mode = std::fs::metadata(&socket).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+
+        // The settings are the configuration file's, each item from that layer.
+        let at_first = settings(&socket).await;
+        assert_eq!(at_first["layers"][0]["name"], "config");
+        assert_eq!(at_first["layers"][0]["source"], "file");
+        assert_eq!(
+            at_first["layers"][0]["path"],
+            config_path.display().to_string()
+        );
+        assert_eq!(
+            at_first["layers"][1],
+            serde_json::json!({"name": "runtime", "source": "runtime", "items": 0})
+        );
+        assert_eq!(at_first["identities"]["alice"][0]["layer"], "config");
+        assert_eq!(at_first["repositories"].as_array().unwrap().len(), 1);
+        let upstream_url = at_first["repositories"][0]["url"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // A guest the file doesn't know can't log in.
+        let guest_key = gr_testkit::keys::generate();
+        let guest_line = gr_testkit::keys::line(guest_key.public_key());
+        assert!(!gr_testkit::Client::logs_in(started.addr, &guest_key).await);
+        // The runtime layer gets the guest's key and a rule for it, and the guest fetches.
+        let keys_path = "/layers/runtime/identities/guest/keys";
+        let (status, body) = unix_http(
+            &socket,
+            "POST",
+            keys_path,
+            Some(serde_json::json!({"key": guest_line})),
+        )
+        .await;
+        assert_eq!(status, "200 OK", "{body}");
+        let rule = serde_json::json!({
+            "identities": ["guest"], "url": upstream_url, "allow": "ro", "upstream_credential": "up",
+        });
+        let (status, body) =
+            unix_http(&socket, "POST", "/layers/runtime/repositories", Some(rule)).await;
+        assert_eq!(status, "200 OK", "{body}");
+        let revision = serde_json::from_str::<serde_json::Value>(&body).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let guest = gr_testkit::Client::connect(started.addr, &guest_key).await;
+        let output = guest.run(fetch, b"").await;
+        assert_eq!(output.exit_status, Some(0), "{output:?}");
+        // Read-only, as the rule says.
+        let push = guest.run("git-receive-pack '/up/repo'", b"").await;
+        assert_eq!(push.exit_status, Some(1), "{push:?}");
+        guest.vanish().await;
+        let with_guest = settings(&socket).await;
+        assert_eq!(with_guest["layers"][1]["items"], 2);
+        assert_eq!(
+            with_guest["identities"]["guest"],
+            serde_json::json!([{"key": guest_line, "layer": "runtime"}])
+        );
+        // The runtime layer's rule is tried before the file's.
+        assert_eq!(with_guest["repositories"][0]["layer"], "runtime");
+        assert_eq!(with_guest["repositories"][1]["layer"], "config");
+        let (_, state) = unix_http(&socket, "GET", "/state", None).await;
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&state).unwrap()["revision"]
+                .as_u64()
+                .unwrap()
+                >= revision
+        );
+
+        // A change the settings wouldn't be valid with isn't made.
+        let bad_rule = serde_json::json!({
+            "identities": ["guest"], "url": upstream_url, "allow": "ro", "upstream_credential": "nope",
+        });
+        let (status, body) = unix_http(
+            &socket,
+            "POST",
+            "/layers/runtime/repositories",
+            Some(bad_rule),
+        )
+        .await;
+        assert_eq!(status, "422 Unprocessable Entity", "{body}");
+        assert!(body.contains("\"code\":\"invalid_settings\""), "{body}");
+        assert_eq!(settings(&socket).await, with_guest);
+
+        // The file changing leaves the runtime layer as it is.
+        std::fs::write(&config_path, config("audit-3.jsonl")).unwrap();
+        let reloaded = async {
+            loop {
+                let output = alice.run(fetch, b"").await;
+                assert_eq!(output.exit_status, Some(0), "{output:?}");
+                if dir.join("audit-3.jsonl").is_file() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), reloaded)
+            .await
+            .expect("the reload never came");
+        assert!(gr_testkit::Client::logs_in(started.addr, &guest_key).await);
+
+        // A key added to the file's layer is written to the file, and is in use at once.
+        let carol_key = gr_testkit::keys::generate();
+        let carol_line = gr_testkit::keys::line(carol_key.public_key());
+        let (status, body) = unix_http(
+            &socket,
+            "POST",
+            "/layers/config/identities/carol/keys",
+            Some(serde_json::json!({"key": carol_line})),
+        )
+        .await;
+        assert_eq!(status, "200 OK", "{body}");
+        assert!(
+            std::fs::read_to_string(&config_path)
+                .unwrap()
+                .contains(&carol_line)
+        );
+        assert!(gr_testkit::Client::logs_in(started.addr, &carol_key).await);
+        assert_eq!(
+            settings(&socket).await["identities"]["carol"][0]["layer"],
+            "config"
+        );
+        // What the file's layer doesn't take through the API says so.
+        let (status, body) = unix_http(&socket, "DELETE", "/layers/config", None).await;
+        assert_eq!(status, "409 Conflict", "{body}");
+
+        // A reset puts the settings back to the file's: the guest is gone, carol stays.
+        let (status, body) = unix_http(&socket, "POST", "/reset", None).await;
+        assert_eq!(status, "200 OK", "{body}");
+        assert!(!gr_testkit::Client::logs_in(started.addr, &guest_key).await);
+        assert!(gr_testkit::Client::logs_in(started.addr, &carol_key).await);
+        let after_reset = settings(&socket).await;
+        assert_eq!(after_reset["layers"][1]["items"], 0);
+        assert!(after_reset["identities"].get("guest").is_none());
+        assert_eq!(after_reset["repositories"].as_array().unwrap().len(), 1);
+        // The connection that was open through all of it still works.
+        let output = alice.run(fetch, b"").await;
+        assert_eq!(output.exit_status, Some(0), "{output:?}");
     }
 
     alice.vanish().await;

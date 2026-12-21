@@ -101,7 +101,8 @@ fn a_snapshot_is_one_json_object_with_its_type() {
         "{\"type\":\"snapshot\",\"instance\":\"a1b2\",\"revision\":1,\"state\":{\"transfers\":\
          {\"1\":{\"identity\":\"alice\",\"peer\":\"192.0.2.7:50000\",\
          \"service\":\"git-upload-pack\",\"repository\":\"git@github.com:org/repo.git\",\
-         \"started_at\":1800000000,\"relayed\":{\"bytes_to_upstream\":0,\"bytes_to_client\":0}}}}}"
+         \"started_at\":1800000000,\"relayed\":{\"bytes_to_upstream\":0,\"bytes_to_client\":0}}},\
+         \"settings\":{\"layers\":[],\"identities\":{},\"repositories\":[]}}}"
     );
     assert_eq!(
         serde_json::from_str::<super::Message>(&json).unwrap(),
@@ -151,4 +152,74 @@ fn a_change_is_one_json_object_with_its_type_and_revision() {
             "{line}"
         );
     }
+}
+
+#[test]
+fn settings_change_as_a_whole() {
+    let settings = super::Settings {
+        layers: vec![
+            super::Layer {
+                name: "config".to_owned(),
+                source: super::LayerSource::File {
+                    path: "/etc/git-reflector/config.toml".to_owned(),
+                },
+                items: 1,
+            },
+            super::Layer {
+                name: "runtime".to_owned(),
+                source: super::LayerSource::Runtime,
+                items: 1,
+            },
+        ],
+        identities: [(
+            "alice".to_owned(),
+            vec![super::IdentityKey {
+                key: "ssh-ed25519 AAAA".to_owned(),
+                layer: "config".to_owned(),
+            }],
+        )]
+        .into(),
+        repositories: vec![super::LayeredRepositoryRule {
+            layer: "runtime".to_owned(),
+            rule: super::RepositoryRule {
+                identities: vec!["alice".to_owned()],
+                url: "git@github.com:org/*".to_owned(),
+                allow: super::Permission::Ro,
+                upstream_credential: "me".to_owned(),
+                push_refs: None,
+                allow_delete: None,
+            },
+        }],
+    };
+    let change = super::Change::SettingsChanged {
+        settings: settings.clone(),
+    };
+    let mut state = super::State::default();
+    state.apply(&changes()[0]).unwrap();
+    state.apply(&change).unwrap();
+    assert_eq!(state.settings, settings);
+    // The transfers are as they were.
+    assert_eq!(state.transfers.len(), 1);
+
+    let json = serde_json::to_string(&super::Message::Change(super::Revised {
+        revision: super::Revision(2),
+        change: change.clone(),
+    }))
+    .unwrap();
+    assert!(
+        json.starts_with("{\"revision\":2,\"type\":\"settings_changed\",\"settings\":{\"layers\":[{\"name\":\"config\",\"source\":\"file\",\"path\":\"/etc/git-reflector/config.toml\",\"items\":1},{\"name\":\"runtime\",\"source\":\"runtime\",\"items\":1}]"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"repositories\":[{\"layer\":\"runtime\",\"identities\":[\"alice\"],\"url\":\"git@github.com:org/*\",\"allow\":\"ro\",\"upstream_credential\":\"me\"}]"),
+        "{json}"
+    );
+    let read: super::Message = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        read,
+        super::Message::Change(super::Revised {
+            revision: super::Revision(2),
+            change,
+        })
+    );
 }

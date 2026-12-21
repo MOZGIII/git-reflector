@@ -62,9 +62,13 @@ fn state() -> (
 }
 
 /// Starts the control API of a reflector of `version` on the socket at `socket`, for the user
-/// the reflector runs as and nobody else.
+/// the reflector runs as and nobody else. Its requests to change the settings go to `settings`.
 #[cfg(unix)]
-pub async fn start(socket: std::path::PathBuf, version: &str) -> Result<Started, StartError> {
+pub async fn start(
+    socket: std::path::PathBuf,
+    version: &str,
+    settings: std::sync::Arc<dyn gr_control_http::Settings>,
+) -> Result<Started, StartError> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
     let failed = |error| StartError::Socket {
@@ -88,6 +92,7 @@ pub async fn start(socket: std::path::PathBuf, version: &str) -> Result<Started,
     let api = gr_control_http::Api {
         store: std::sync::Arc::clone(&store),
         transfers: transfers.clone(),
+        settings,
     };
     let version = version.to_owned();
     let task = tokio::spawn(async move {
@@ -103,6 +108,10 @@ pub async fn start(socket: std::path::PathBuf, version: &str) -> Result<Started,
 
 /// Starts the control API, which this platform has no socket for yet.
 #[cfg(not(unix))]
-pub async fn start(_socket: std::path::PathBuf, _version: &str) -> Result<Started, StartError> {
+pub async fn start(
+    _socket: std::path::PathBuf,
+    _version: &str,
+    _settings: std::sync::Arc<dyn gr_control_http::Settings>,
+) -> Result<Started, StartError> {
     Err(StartError::Unsupported)
 }

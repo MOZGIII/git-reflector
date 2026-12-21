@@ -984,14 +984,17 @@ version = "0.1.0"
 dependencies = [
  "gr-audit-log-bringup",
  "gr-config",
- "gr-config-bringup",
  "gr-config-loader",
  "gr-config-reload",
  "gr-config-reload-bringup",
  "gr-control-bringup",
+ "gr-control-http",
+ "gr-control-state",
+ "gr-control-store",
  "gr-metrics-bringup",
  "gr-metrics-prometheus",
  "gr-nonzero-duration",
+ "gr-policy",
  "gr-shutdown-signals",
  "gr-ssh-client-bringup",
  "gr-ssh-server",
@@ -1132,6 +1135,7 @@ dependencies = [
 name = "gr-control-http-types"
 version = "0.1.0"
 dependencies = [
+ "gr-control-state",
  "schemars",
  "serde",
 ]

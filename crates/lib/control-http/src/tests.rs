@@ -33,6 +33,9 @@ impl Served {
         ));
         let api = super::Api {
             transfers: gr_control_transfers::Transfers::new(std::sync::Arc::clone(&store)),
+            settings: std::sync::Arc::new(FakeSettings {
+                store: std::sync::Arc::clone(&store),
+            }),
             store,
         };
         let task = tokio::spawn(super::serve_unix(listener, uid, api.clone(), "1.2.3"));
@@ -46,8 +49,23 @@ impl Served {
 
     /// Sends `method` for `path` and returns the status line and the body.
     async fn request(&self, method: &str, path: &str) -> (String, String) {
+        self.request_with(method, path, None).await
+    }
+
+    /// Sends `method` for `path` with `body` as JSON, if there is one, and returns the status
+    /// line and the body.
+    async fn request_with(&self, method: &str, path: &str, body: Option<&str>) -> (String, String) {
         let mut stream = tokio::net::UnixStream::connect(&self.path).await.unwrap();
-        let request = format!("{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        let entity = body.map_or_else(String::new, |body| {
+            format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                body.len()
+            )
+        });
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{entity}\r\n{}",
+            body.unwrap_or_default()
+        );
         stream.write_all(request.as_bytes()).await.unwrap();
         let mut response = String::new();
         stream.read_to_string(&mut response).await.unwrap();
@@ -83,6 +101,92 @@ impl Drop for Served {
     fn drop(&mut self) {
         self.task.abort();
         let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Settings that record each change as a layer of that name with the change's text, so a test
+/// sees what the API asked for, and that refuse the layer `nowhere` and the identity `nobody`.
+#[derive(Debug)]
+struct FakeSettings {
+    /// The state the changes show in.
+    store: std::sync::Arc<gr_control_store::Store>,
+}
+
+impl FakeSettings {
+    /// Makes the change `what` to `layer`.
+    fn change(
+        &self,
+        layer: &str,
+        what: String,
+    ) -> Result<gr_control_state::Revision, super::SettingsError> {
+        if layer == "nowhere" {
+            return Err(super::SettingsError::NoSuchLayer(layer.to_owned()));
+        }
+        if layer == "config" {
+            return Err(super::SettingsError::NotSupportedInLayer(
+                "not in a file".to_owned(),
+            ));
+        }
+        if what.contains("nobody") {
+            return Err(super::SettingsError::NotInLayer(
+                "no identity nobody".to_owned(),
+            ));
+        }
+        if what.contains("not-a-key") {
+            return Err(super::SettingsError::Invalid("that is no key".to_owned()));
+        }
+        let mut settings = self.store.snapshot().state.settings;
+        settings.layers.push(gr_control_state::Layer {
+            name: what,
+            source: gr_control_state::LayerSource::Runtime,
+            items: 0,
+        });
+        Ok(self
+            .store
+            .apply(gr_control_state::Change::SettingsChanged { settings })
+            .unwrap())
+    }
+}
+
+impl super::Settings for FakeSettings {
+    fn add_identity_key<'a>(
+        &'a self,
+        layer: &'a str,
+        identity: &'a str,
+        key: &'a str,
+    ) -> super::SettingsFuture<'a> {
+        Box::pin(std::future::ready(
+            self.change(layer, format!("add key {key} to {identity}")),
+        ))
+    }
+
+    fn remove_identity<'a>(
+        &'a self,
+        layer: &'a str,
+        identity: &'a str,
+    ) -> super::SettingsFuture<'a> {
+        Box::pin(std::future::ready(
+            self.change(layer, format!("remove {identity}")),
+        ))
+    }
+
+    fn add_repository<'a>(
+        &'a self,
+        layer: &'a str,
+        rule: gr_control_state::RepositoryRule,
+    ) -> super::SettingsFuture<'a> {
+        Box::pin(std::future::ready(self.change(
+            layer,
+            format!("add rule {} {:?}", rule.url, rule.allow),
+        )))
+    }
+
+    fn clear_layer<'a>(&'a self, layer: &'a str) -> super::SettingsFuture<'a> {
+        Box::pin(std::future::ready(self.change(layer, "clear".to_owned())))
+    }
+
+    fn reset(&self) -> super::SettingsFuture<'_> {
+        Box::pin(std::future::ready(self.change("all", "reset".to_owned())))
     }
 }
 
@@ -224,7 +328,16 @@ async fn the_description_names_every_path_and_the_messages() {
     let paths = description["paths"].as_object().unwrap();
     assert_eq!(
         paths.keys().collect::<Vec<_>>(),
-        ["/state", "/state/stream", "/transfers/{id}"]
+        [
+            "/layers/{layer}",
+            "/layers/{layer}/identities/{identity}",
+            "/layers/{layer}/identities/{identity}/keys",
+            "/layers/{layer}/repositories",
+            "/reset",
+            "/state",
+            "/state/stream",
+            "/transfers/{id}"
+        ]
     );
     assert!(paths["/transfers/{id}"]["delete"]["responses"]["404"].is_object());
     let schemas = description["components"]["schemas"].as_object().unwrap();
@@ -267,6 +380,123 @@ async fn the_description_names_every_path_and_the_messages() {
         let name = target.strip_prefix("#/components/schemas/").expect(&target);
         assert!(schemas.contains_key(name), "{target} leads nowhere");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_to_the_settings_are_asked_for_and_answered_with_their_revision() {
+    let served = Served::start("settings");
+    let rule = "{\"identities\":[\"alice\"],\"url\":\"git@github.com:org/*\",\"allow\":\"ro\",\
+                \"upstream_credential\":\"me\"}";
+    let key = "{\"key\":\"ssh-ed25519 AAAA\"}";
+    let requests = [
+        (
+            "POST",
+            "/layers/runtime/identities/guest/keys",
+            Some(key),
+            "add key ssh-ed25519 AAAA to guest",
+        ),
+        (
+            "DELETE",
+            "/layers/runtime/identities/guest",
+            None,
+            "remove guest",
+        ),
+        (
+            "POST",
+            "/layers/runtime/repositories",
+            Some(rule),
+            "add rule git@github.com:org/* Ro",
+        ),
+        ("DELETE", "/layers/runtime", None, "clear"),
+        ("POST", "/reset", None, "reset"),
+    ];
+    for (count, (method, path, body, asked)) in requests.into_iter().enumerate() {
+        let (status, answer) = served.request_with(method, path, body).await;
+        assert_eq!(status, "HTTP/1.1 200 OK", "{method} {path}: {answer}");
+        let applied: gr_control_http_types::Applied = serde_json::from_str(&answer).unwrap();
+        // The answer's revision is the one the state has the change at.
+        let snapshot = served.api.store.snapshot();
+        assert_eq!(applied.revision, snapshot.revision);
+        assert_eq!(applied.revision.0, u64::try_from(count).unwrap() + 1);
+        assert_eq!(snapshot.state.settings.layers.last().unwrap().name, asked);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_is_not_made_says_why() {
+    let served = Served::start("settings-refused");
+    let key = Some("{\"key\":\"ssh-ed25519 AAAA\"}");
+    for (method, path, body, status, code) in [
+        (
+            "DELETE",
+            "/layers/nowhere",
+            None,
+            "404 Not Found",
+            gr_control_http_types::ErrorCode::NoSuchLayer,
+        ),
+        (
+            "DELETE",
+            "/layers/config",
+            None,
+            "409 Conflict",
+            gr_control_http_types::ErrorCode::NotSupportedInLayer,
+        ),
+        (
+            "DELETE",
+            "/layers/runtime/identities/nobody",
+            None,
+            "404 Not Found",
+            gr_control_http_types::ErrorCode::NotInLayer,
+        ),
+        (
+            "POST",
+            "/layers/runtime/identities/a/keys",
+            Some("{\"key\":\"not-a-key\"}"),
+            "422 Unprocessable Entity",
+            gr_control_http_types::ErrorCode::InvalidSettings,
+        ),
+        (
+            "POST",
+            "/layers/runtime/identities/a/keys",
+            Some("{\"kee\":1}"),
+            "400 Bad Request",
+            gr_control_http_types::ErrorCode::InvalidBody,
+        ),
+        (
+            "POST",
+            "/layers/runtime/identities/a/keys",
+            Some("not json"),
+            "400 Bad Request",
+            gr_control_http_types::ErrorCode::InvalidBody,
+        ),
+        (
+            "POST",
+            "/layers/runtime/repositories",
+            Some("{\"url\":\"x\"}"),
+            "400 Bad Request",
+            gr_control_http_types::ErrorCode::InvalidBody,
+        ),
+        (
+            "GET",
+            "/reset",
+            key,
+            "405 Method Not Allowed",
+            gr_control_http_types::ErrorCode::MethodNotAllowed,
+        ),
+    ] {
+        let (answer_status, answer) = served.request_with(method, path, body).await;
+        assert_eq!(
+            answer_status,
+            format!("HTTP/1.1 {status}"),
+            "{method} {path}: {answer}"
+        );
+        assert_eq!(error_code(&answer), code, "{method} {path}");
+    }
+    // Nothing changed.
+    assert_eq!(
+        served.api.store.snapshot().revision,
+        gr_control_state::Revision(0)
+    );
 }
 
 /// The description as the repository publishes it, for clients that aren't built from this

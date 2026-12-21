@@ -11,6 +11,21 @@ pub const STATE_STREAM_PATH: &str = "/state/stream";
 /// The path of one transfer: the transfers' path, then the transfer's name.
 pub const TRANSFER_PATH: &str = "/transfers/{id}";
 
+/// The path of one layer of the settings: the layers' path, then the layer's name.
+pub const LAYER_PATH: &str = "/layers/{layer}";
+
+/// The path of the keys a layer has for an identity.
+pub const LAYER_IDENTITY_KEYS_PATH: &str = "/layers/{layer}/identities/{identity}/keys";
+
+/// The path of an identity in a layer.
+pub const LAYER_IDENTITY_PATH: &str = "/layers/{layer}/identities/{identity}";
+
+/// The path of a layer's access rules.
+pub const LAYER_REPOSITORIES_PATH: &str = "/layers/{layer}/repositories";
+
+/// The path that puts the settings back to what the configuration files say.
+pub const RESET_PATH: &str = "/reset";
+
 /// The path of the API's description.
 pub const OPENAPI_PATH: &str = "/openapi.json";
 
@@ -52,4 +67,41 @@ pub enum ErrorCode {
 
     /// No transfer of that name is in progress.
     NoSuchTransfer,
+
+    /// The request's body isn't what the path takes.
+    InvalidBody,
+
+    /// The settings have no layer of that name.
+    NoSuchLayer,
+
+    /// The layer doesn't take that kind of change.
+    NotSupportedInLayer,
+
+    /// The layer doesn't have what was to be removed.
+    NotInLayer,
+
+    /// With the change, the settings would not be valid; they stay as they were.
+    InvalidSettings,
+
+    /// The change couldn't be made, for a reason that isn't the request's.
+    Failed,
+}
+
+/// The body of a request that adds a key to an identity.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct AddKey {
+    /// The public key, in OpenSSH form.
+    pub key: String,
+}
+
+/// The answer to a change to the settings that was made.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct Applied {
+    /// The revision of the state that has the change. A client that follows the state has it
+    /// once its copy is at this revision.
+    pub revision: gr_control_state::Revision,
 }

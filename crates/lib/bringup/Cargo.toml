@@ -7,19 +7,23 @@ publish = false
 [dependencies]
 gr-audit-log-bringup = { workspace = true }
 gr-config = { workspace = true }
-gr-config-bringup = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-config-reload = { workspace = true }
 gr-config-reload-bringup = { workspace = true }
 gr-control-bringup = { workspace = true }
+gr-control-http = { workspace = true }
+gr-control-state = { workspace = true }
+gr-control-store = { workspace = true }
 gr-metrics-bringup = { workspace = true }
 gr-metrics-prometheus = { workspace = true }
 gr-nonzero-duration = { workspace = true }
+gr-policy = { workspace = true }
 gr-shutdown-signals = { workspace = true }
 gr-ssh-client-bringup = { workspace = true }
 gr-ssh-server = { workspace = true }
 gr-ssh-server-bringup = { workspace = true }
 
+ssh-key = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync"] }
 tracing = { workspace = true }

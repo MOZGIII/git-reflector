@@ -17,6 +17,124 @@ mod tests;
 pub struct State {
     /// The transfers in progress.
     pub transfers: std::collections::BTreeMap<TransferId, Transfer>,
+
+    /// The settings the reflector runs from.
+    #[serde(default)]
+    pub settings: Settings,
+}
+
+/// The settings the reflector runs from: what its layers come to together, with the layer each
+/// item is from.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct Settings {
+    /// The layers, lowest first. A layer above adds to the ones below, and its access rules
+    /// come before theirs.
+    pub layers: Vec<Layer>,
+
+    /// The identities, by name, each with its keys.
+    pub identities: std::collections::BTreeMap<String, Vec<IdentityKey>>,
+
+    /// The access rules, in the order they are tried: the first that names the identity and
+    /// the repository decides.
+    pub repositories: Vec<LayeredRepositoryRule>,
+}
+
+/// A layer of the settings.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct Layer {
+    /// The layer's name, which requests name it by.
+    pub name: String,
+
+    /// What the layer is driven by.
+    #[serde(flatten)]
+    pub source: LayerSource,
+
+    /// How many keys and access rules the layer holds.
+    pub items: usize,
+}
+
+/// What drives a layer of the settings.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(tag = "source", rename_all = "snake_case")]
+pub enum LayerSource {
+    /// A configuration file: the layer is what the file says, and changes when the file does.
+    File {
+        /// The file.
+        path: String,
+    },
+
+    /// Requests to the control API: the layer lasts until it is cleared or the reflector stops.
+    Runtime,
+}
+
+/// A public key of an identity.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct IdentityKey {
+    /// The key, in OpenSSH form.
+    pub key: String,
+
+    /// The name of the layer the key is from.
+    pub layer: String,
+}
+
+/// An access rule, with the layer it is from.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct LayeredRepositoryRule {
+    /// The name of the layer the rule is from.
+    pub layer: String,
+
+    /// The rule.
+    #[serde(flatten)]
+    pub rule: RepositoryRule,
+}
+
+/// An access rule: who may use which repositories how.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct RepositoryRule {
+    /// The identities the rule is for.
+    pub identities: Vec<String>,
+
+    /// A pattern over the URLs of the repositories the rule is for.
+    pub url: String,
+
+    /// What the rule allows.
+    pub allow: Permission,
+
+    /// The name of the upstream credential list the reflector logs in with.
+    pub upstream_credential: String,
+
+    /// Globs over the refs a push may change; any ref if absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_refs: Option<Vec<String>>,
+
+    /// Whether a push may delete refs; it may not if absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_delete: Option<bool>,
+}
+
+/// What an access rule allows.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    /// Fetching only.
+    Ro,
+
+    /// Fetching and pushing.
+    Rw,
 }
 
 /// Names a transfer among those of one run of the reflector. In JSON it is a string, which a
@@ -167,6 +285,12 @@ pub enum Change {
         relayed: Relayed,
     },
 
+    /// The settings changed. The state's settings become `settings`.
+    SettingsChanged {
+        /// The settings from here on.
+        settings: Settings,
+    },
+
     /// A transfer ended. The state loses it.
     TransferEnded {
         /// The transfer.
@@ -211,6 +335,9 @@ impl State {
                     .get_mut(id)
                     .ok_or(ApplyError::NoTransfer(*id))?;
                 transfer.relayed = *relayed;
+            }
+            Change::SettingsChanged { settings } => {
+                self.settings = settings.clone();
             }
             Change::TransferEnded { id, .. } => {
                 self.transfers

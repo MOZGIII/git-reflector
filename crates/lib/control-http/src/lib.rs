@@ -15,6 +15,182 @@ pub struct Api {
 
     /// The transfers in progress.
     pub transfers: gr_control_transfers::Transfers,
+
+    /// What changes the settings.
+    pub settings: std::sync::Arc<dyn Settings>,
+}
+
+/// Changes the reflector's settings, a layer at a time. A change that is made is in the state
+/// by the time its future is done, at the revision the future gives.
+pub trait Settings: std::fmt::Debug + Send + Sync {
+    /// Adds `key`, a public key in OpenSSH form, to `identity` in `layer`, making the identity
+    /// if the layer doesn't have it.
+    fn add_identity_key<'a>(
+        &'a self,
+        layer: &'a str,
+        identity: &'a str,
+        key: &'a str,
+    ) -> SettingsFuture<'a>;
+
+    /// Takes `identity`, with every key the layer has for it, out of `layer`.
+    fn remove_identity<'a>(&'a self, layer: &'a str, identity: &'a str) -> SettingsFuture<'a>;
+
+    /// Adds `rule` to `layer`, ahead of the rules the layer has.
+    fn add_repository<'a>(
+        &'a self,
+        layer: &'a str,
+        rule: gr_control_state::RepositoryRule,
+    ) -> SettingsFuture<'a>;
+
+    /// Empties `layer`.
+    fn clear_layer<'a>(&'a self, layer: &'a str) -> SettingsFuture<'a>;
+
+    /// Puts the settings back to what the configuration files say: empties the layers that
+    /// aren't files, and reads the files anew.
+    fn reset(&self) -> SettingsFuture<'_>;
+}
+
+/// A change to the settings on its way: the revision that has it, or why it wasn't made.
+pub type SettingsFuture<'a> =
+    futures::future::BoxFuture<'a, Result<gr_control_state::Revision, SettingsError>>;
+
+/// Why a change to the settings wasn't made. The settings are as they were.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsError {
+    /// There is no layer of that name.
+    NoSuchLayer(String),
+
+    /// The layer doesn't take that kind of change; the text says which and why.
+    NotSupportedInLayer(String),
+
+    /// The layer doesn't have what was to be removed; the text names it.
+    NotInLayer(String),
+
+    /// With the change the settings wouldn't be valid; the text says why.
+    Invalid(String),
+
+    /// The change failed for a reason that isn't the request's; the text says how.
+    Failed(String),
+}
+
+/// The answer to a change to the settings.
+async fn settings_answer(change: SettingsFuture<'_>) -> axum::response::Response {
+    let (status, code, message) = match change.await {
+        Ok(revision) => {
+            let applied = gr_control_http_types::Applied { revision };
+            return axum::response::IntoResponse::into_response(axum::Json(applied));
+        }
+        Err(SettingsError::NoSuchLayer(layer)) => (
+            axum::http::StatusCode::NOT_FOUND,
+            gr_control_http_types::ErrorCode::NoSuchLayer,
+            format!("the settings have no layer {layer}"),
+        ),
+        Err(SettingsError::NotSupportedInLayer(message)) => (
+            axum::http::StatusCode::CONFLICT,
+            gr_control_http_types::ErrorCode::NotSupportedInLayer,
+            message,
+        ),
+        Err(SettingsError::NotInLayer(message)) => (
+            axum::http::StatusCode::NOT_FOUND,
+            gr_control_http_types::ErrorCode::NotInLayer,
+            message,
+        ),
+        Err(SettingsError::Invalid(message)) => (
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            gr_control_http_types::ErrorCode::InvalidSettings,
+            message,
+        ),
+        Err(SettingsError::Failed(message)) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            gr_control_http_types::ErrorCode::Failed,
+            message,
+        ),
+    };
+    error(status, code, message)
+}
+
+/// The answer to a body that isn't what the path takes.
+fn invalid_body(rejection: &axum::extract::rejection::JsonRejection) -> axum::response::Response {
+    error(
+        axum::http::StatusCode::BAD_REQUEST,
+        gr_control_http_types::ErrorCode::InvalidBody,
+        rejection.body_text(),
+    )
+}
+
+/// What a layer's path names.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+struct LayerPath {
+    /// The layer's name, as the state's settings have it.
+    layer: String,
+}
+
+/// What the path of an identity in a layer names.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+struct LayerIdentityPath {
+    /// The layer's name, as the state's settings have it.
+    layer: String,
+
+    /// The identity's name.
+    identity: String,
+}
+
+/// `POST` [`gr_control_http_types::LAYER_IDENTITY_KEYS_PATH`]: adds a key to an identity.
+async fn add_identity_key(
+    axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Path(path): axum::extract::Path<LayerIdentityPath>,
+    body: Result<
+        axum::Json<gr_control_http_types::AddKey>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> axum::response::Response {
+    match body {
+        Ok(axum::Json(body)) => {
+            let change = api
+                .settings
+                .add_identity_key(&path.layer, &path.identity, &body.key);
+            settings_answer(change).await
+        }
+        Err(rejection) => invalid_body(&rejection),
+    }
+}
+
+/// `DELETE` [`gr_control_http_types::LAYER_IDENTITY_PATH`]: takes an identity out of a layer.
+async fn remove_identity(
+    axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Path(path): axum::extract::Path<LayerIdentityPath>,
+) -> axum::response::Response {
+    settings_answer(api.settings.remove_identity(&path.layer, &path.identity)).await
+}
+
+/// `POST` [`gr_control_http_types::LAYER_REPOSITORIES_PATH`]: adds an access rule to a layer.
+async fn add_repository(
+    axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Path(path): axum::extract::Path<LayerPath>,
+    body: Result<
+        axum::Json<gr_control_state::RepositoryRule>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> axum::response::Response {
+    match body {
+        Ok(axum::Json(rule)) => {
+            settings_answer(api.settings.add_repository(&path.layer, rule)).await
+        }
+        Err(rejection) => invalid_body(&rejection),
+    }
+}
+
+/// `DELETE` [`gr_control_http_types::LAYER_PATH`]: empties a layer.
+async fn clear_layer(
+    axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Path(path): axum::extract::Path<LayerPath>,
+) -> axum::response::Response {
+    settings_answer(api.settings.clear_layer(&path.layer)).await
+}
+
+/// `POST` [`gr_control_http_types::RESET_PATH`]: puts the settings back to the files'.
+async fn reset(axum::extract::State(api): axum::extract::State<Api>) -> axum::response::Response {
+    settings_answer(api.settings.reset()).await
 }
 
 /// A response that isn't a success: `status`, with an [`gr_control_http_types::ErrorResponse`] of `code` and `message`.
@@ -169,6 +345,103 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                     )
             }),
         )
+        .api_route(
+            gr_control_http_types::LAYER_IDENTITY_KEYS_PATH,
+            aide::axum::routing::post_with(add_identity_key, |operation| {
+                settings_responses(
+                    operation
+                        .id("addIdentityKey")
+                        .summary("Add a key to an identity in a layer")
+                        .description(
+                            "Adds a public key to an identity in a layer of the settings, making \
+                             the identity if the layer doesn't have it. In a layer that is a \
+                             file, this writes the file.",
+                        )
+                        .input::<axum::Json<gr_control_http_types::AddKey>>(),
+                )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::LAYER_IDENTITY_PATH,
+            aide::axum::routing::delete_with(remove_identity, |operation| {
+                settings_responses(
+                    operation
+                        .id("removeIdentity")
+                        .summary("Take an identity out of a layer")
+                        .description(
+                            "Takes an identity, with every key the layer has for it, out of a \
+                             layer. What other layers have for the identity stays.",
+                        ),
+                )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::LAYER_REPOSITORIES_PATH,
+            aide::axum::routing::post_with(add_repository, |operation| {
+                settings_responses(
+                    operation
+                        .id("addRepositoryRule")
+                        .summary("Add an access rule to a layer")
+                        .description(
+                            "Adds an access rule to a layer, ahead of the rules the layer has. \
+                             A layer's rules come before those of the layers below it.",
+                        )
+                        .input::<axum::Json<gr_control_state::RepositoryRule>>(),
+                )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::LAYER_PATH,
+            aide::axum::routing::delete_with(clear_layer, |operation| {
+                settings_responses(
+                    operation
+                        .id("clearLayer")
+                        .summary("Empty a layer")
+                        .description("Takes everything out of a layer that isn't a file."),
+                )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::RESET_PATH,
+            aide::axum::routing::post_with(reset, |operation| {
+                settings_responses(
+                    operation
+                        .id("resetSettings")
+                        .summary("Put the settings back to the configuration files\'")
+                        .description(
+                            "Empties the layers that aren't files and reads the files anew. \
+                             Connections and transfers in progress go on.",
+                        ),
+                )
+            }),
+        )
+}
+
+/// Adds the answers every change to the settings can have to `operation`.
+fn settings_responses(
+    operation: aide::transform::TransformOperation<'_>,
+) -> aide::transform::TransformOperation<'_> {
+    operation
+        .response_with::<200, axum::Json<gr_control_http_types::Applied>, _>(|response| {
+            response.description("The change is made, and in the state at this revision.")
+        })
+        .response_with::<400, axum::Json<gr_control_http_types::ErrorResponse>, _>(|response| {
+            response.description("The body isn't what the path takes.")
+        })
+        .response_with::<404, axum::Json<gr_control_http_types::ErrorResponse>, _>(|response| {
+            response.description("No such layer, or the layer doesn't have what was to go.")
+        })
+        .response_with::<409, axum::Json<gr_control_http_types::ErrorResponse>, _>(|response| {
+            response.description("The layer doesn't take this kind of change.")
+        })
+        .response_with::<422, axum::Json<gr_control_http_types::ErrorResponse>, _>(|response| {
+            response.description(
+                "With the change the settings wouldn't be valid. They stay as they were.",
+            )
+        })
+        .response_with::<500, axum::Json<gr_control_http_types::ErrorResponse>, _>(|response| {
+            response.description("The change couldn't be made.")
+        })
 }
 
 /// The API's description, as OpenAPI, for a reflector of `version`.
