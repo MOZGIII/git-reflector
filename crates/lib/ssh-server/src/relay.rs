@@ -82,13 +82,14 @@ const UPSTREAM_VANISHED_REASON: &str = "the upstream ended the request without a
 const ABORTED_REASON: &str = "the reflector is shutting down; the request was cut off";
 
 /// Why a request that was to be confirmed didn't go ahead: the answer was no.
-const UNCONFIRMED_DENIED: &str = "the request was to be confirmed, and was denied";
+const UNCONFIRMED_DENIED_REASON: &str = "the request was to be confirmed, and was denied";
 
 /// Why a request that was to be confirmed didn't go ahead: no answer came in time.
-const UNCONFIRMED_UNANSWERED: &str = "the request was to be confirmed, and nobody answered";
+const UNCONFIRMED_UNANSWERED_REASON: &str = "the request was to be confirmed, and nobody answered";
 
 /// Why a request that was to be confirmed didn't go ahead: there was nobody to ask.
-const UNCONFIRMED_NOBODY: &str = "the request needs to be confirmed, and nobody is there to ask";
+const UNCONFIRMED_NOBODY_REASON: &str =
+    "the request needs to be confirmed, and nobody is there to ask";
 
 /// Why a request in progress was cut off on its own.
 const TERMINATED_REASON: &str = "the request was terminated";
@@ -302,9 +303,13 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
                 };
                 let refused = match answer {
                     Some(crate::confirmations::Answer::Allowed) => None,
-                    Some(crate::confirmations::Answer::Denied) => Some(UNCONFIRMED_DENIED),
-                    Some(crate::confirmations::Answer::Unanswered) => Some(UNCONFIRMED_UNANSWERED),
-                    Some(crate::confirmations::Answer::NobodyToAsk) => Some(UNCONFIRMED_NOBODY),
+                    Some(crate::confirmations::Answer::Denied) => Some(UNCONFIRMED_DENIED_REASON),
+                    Some(crate::confirmations::Answer::Unanswered) => {
+                        Some(UNCONFIRMED_UNANSWERED_REASON)
+                    }
+                    Some(crate::confirmations::Answer::NobodyToAsk) => {
+                        Some(UNCONFIRMED_NOBODY_REASON)
+                    }
                     None => Some(records.cut_off_reason()),
                 };
                 if let Some(reason) = refused {

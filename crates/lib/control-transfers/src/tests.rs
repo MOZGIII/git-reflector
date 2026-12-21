@@ -47,7 +47,7 @@ fn a_transfer_is_in_the_state_from_its_start_to_its_end() {
         last.unwrap().change,
         gr_control_state::Change::TransferEnded {
             id: gr_control_state::TransferId(1),
-            relayed: gr_control_state::Relayed {
+            relayed: gr_control_state::RelayedBytes {
                 bytes_to_upstream: 0,
                 bytes_to_client: 700,
             },
@@ -82,7 +82,7 @@ fn terminating_cancels_that_transfer_only() {
     // One that ended, or never was, can't be terminated.
     for id in [1, 7] {
         let id = gr_control_state::TransferId(id);
-        assert_eq!(transfers.terminate(id), Err(super::NoTransferError(id)));
+        assert_eq!(transfers.terminate(id), Err(super::TerminateError(id)));
     }
 }
 
@@ -114,6 +114,6 @@ fn a_transfer_let_go_of_without_an_end_leaves_the_state() {
     assert!(store.snapshot().state.transfers.is_empty());
     assert_eq!(
         transfers.terminate(gr_control_state::TransferId(1)),
-        Err(super::NoTransferError(gr_control_state::TransferId(1)))
+        Err(super::TerminateError(gr_control_state::TransferId(1)))
     );
 }

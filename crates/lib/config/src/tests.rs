@@ -432,7 +432,6 @@ fn a_layer_adds_keys_and_puts_its_rules_first() {
         .into(),
         repositories: vec![rule.clone()],
     };
-    assert!(!layer.is_empty());
     let merged = base.clone().with_layer(&layer);
     let mut alice = own_keys.clone();
     alice.push(other.to_owned());
@@ -446,7 +445,6 @@ fn a_layer_adds_keys_and_puts_its_rules_first() {
     assert_eq!(merged.rewrites, base.rewrites);
 
     // An empty layer changes nothing.
-    assert!(crate::file::Layer::default().is_empty());
     assert_eq!(
         base.clone().with_layer(&crate::file::Layer::default()),
         base

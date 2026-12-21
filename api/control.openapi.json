@@ -58,7 +58,7 @@
     },
     "/transfers/{id}": {
       "delete": {
-        "summary": "Terminate a transfer",
+        "summary": "Terminates a transfer",
         "description": "Cuts a transfer in progress off. The answer doesn't wait for the transfer to end: the state loses it, with a `transfer_ended` change whose ending is `terminated`, once the reflector has ended it.",
         "operationId": "terminateTransfer",
         "parameters": [
@@ -108,7 +108,7 @@
     },
     "/prompts/{id}": {
       "post": {
-        "summary": "Answer a prompt",
+        "summary": "Answers a prompt",
         "description": "Says whether a request that waits to be confirmed may go ahead. The first answer to a prompt is its answer; the state loses the prompt, with a `prompt_closed` change that has what became of it.",
         "operationId": "answerPrompt",
         "parameters": [
@@ -184,7 +184,7 @@
     },
     "/unknown-keys/{id}": {
       "delete": {
-        "summary": "Stop keeping an unknown key",
+        "summary": "Stops keeping an unknown key",
         "description": "Takes a key that belongs to no identity out of the state: someone looked at it and doesn't want it. Offered again, it is kept again. A key that is added to an identity leaves the state by itself.",
         "operationId": "forgetUnknownKey",
         "parameters": [
@@ -219,7 +219,7 @@
     },
     "/layers/{layer}/identities/{identity}/keys": {
       "post": {
-        "summary": "Add a key to an identity in a layer",
+        "summary": "Adds a key to an identity in a layer",
         "description": "Adds a public key to an identity in a layer of the settings, making the identity if the layer doesn't have it. In a layer that is a file, this writes the file.",
         "operationId": "addIdentityKey",
         "parameters": [
@@ -333,7 +333,7 @@
     },
     "/layers/{layer}/identities/{identity}": {
       "delete": {
-        "summary": "Take an identity out of a layer",
+        "summary": "Takes an identity out of a layer",
         "description": "Takes an identity, with every key the layer has for it, out of a layer. What other layers have for the identity stays.",
         "operationId": "removeIdentity",
         "parameters": [
@@ -426,7 +426,7 @@
     },
     "/layers/{layer}/repositories": {
       "post": {
-        "summary": "Add an access rule to a layer",
+        "summary": "Adds an access rule to a layer",
         "description": "Adds an access rule to a layer, ahead of the rules the layer has. A layer's rules come before those of the layers below it.",
         "operationId": "addRepositoryRule",
         "parameters": [
@@ -529,7 +529,7 @@
     },
     "/layers/{layer}": {
       "delete": {
-        "summary": "Empty a layer",
+        "summary": "Empties a layer",
         "description": "Takes everything out of a layer that isn't a file.",
         "operationId": "clearLayer",
         "parameters": [
@@ -611,7 +611,7 @@
     },
     "/reset": {
       "post": {
-        "summary": "Put the settings back to the configuration files'",
+        "summary": "Puts the settings back to the configuration files'",
         "description": "Empties the layers that aren't files and reads the files anew. Connections and transfers in progress go on.",
         "operationId": "resetSettings",
         "responses": {
@@ -1096,7 +1096,7 @@
             "description": "A change to it.",
             "allOf": [
               {
-                "$ref": "#/components/schemas/Revised"
+                "$ref": "#/components/schemas/RevisedChange"
               }
             ]
           }
@@ -1216,7 +1216,7 @@
           "id"
         ]
       },
-      "Relayed": {
+      "RelayedBytes": {
         "description": "How much of a transfer's data has gone either way.",
         "type": "object",
         "properties": {
@@ -1297,7 +1297,7 @@
           "upstream_credential"
         ]
       },
-      "Revised": {
+      "RevisedChange": {
         "description": "A [`Change`], with the revision it takes the state to.",
         "type": "object",
         "properties": {
@@ -1358,7 +1358,7 @@
                 "description": "How much has gone either way in all.",
                 "allOf": [
                   {
-                    "$ref": "#/components/schemas/Relayed"
+                    "$ref": "#/components/schemas/RelayedBytes"
                   }
                 ]
               },
@@ -1534,7 +1534,7 @@
                 "description": "How much went either way in all.",
                 "allOf": [
                   {
-                    "$ref": "#/components/schemas/Relayed"
+                    "$ref": "#/components/schemas/RelayedBytes"
                   }
                 ]
               },
@@ -1703,7 +1703,7 @@
             "description": "How much of its data has gone either way so far.",
             "allOf": [
               {
-                "$ref": "#/components/schemas/Relayed"
+                "$ref": "#/components/schemas/RelayedBytes"
               }
             ]
           },
@@ -1798,7 +1798,7 @@
         ]
       },
       "UnknownKeyId": {
-        "description": "Names an unknown key among those of one run of the reflector. A client keeps it as it is and doesn't read into it.",
+        "description": "Names a unknown key among those of one run of the reflector. A client keeps it as it is and doesn't read into it.",
         "type": "string"
       },
       "UnknownKeyPath": {

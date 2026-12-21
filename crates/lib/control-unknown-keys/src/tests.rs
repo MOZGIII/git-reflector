@@ -74,14 +74,14 @@ fn a_key_offered_again_is_one_key_and_seldom_a_change() {
 #[test]
 fn only_so_many_are_kept_and_the_oldest_goes() {
     let (store, unknown_keys) = unknown_keys();
-    let count = u8::try_from(super::KEPT).unwrap();
+    let count = u8::try_from(super::KEPT_LIMIT).unwrap();
     for byte in 0..count {
         unknown_keys.seen(&attempt(&key(byte), "git"));
     }
-    assert_eq!(store.snapshot().state.unknown_keys.len(), super::KEPT);
+    assert_eq!(store.snapshot().state.unknown_keys.len(), super::KEPT_LIMIT);
     unknown_keys.seen(&attempt(&key(200), "git"));
     let state = store.snapshot().state;
-    assert_eq!(state.unknown_keys.len(), super::KEPT);
+    assert_eq!(state.unknown_keys.len(), super::KEPT_LIMIT);
     // The first one made room for the last.
     assert!(
         !state
@@ -107,7 +107,7 @@ fn a_key_is_forgotten_by_name_or_once_it_is_known() {
         .unwrap();
     assert_eq!(
         unknown_keys.forget(gr_control_state::UnknownKeyId(2)),
-        Err(super::NoUnknownKeyError(gr_control_state::UnknownKeyId(2)))
+        Err(super::ForgetError(gr_control_state::UnknownKeyId(2)))
     );
     // The third key was added to an identity; a key nobody offered is there too.
     let known = [&third, &key(9)]

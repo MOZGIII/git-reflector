@@ -236,7 +236,7 @@ async fn a_transfer_is_in_the_state_and_one_is_terminated_alone() {
     );
     assert_eq!(
         reflector.transfers.terminate(first_id),
-        Err(gr_control_transfers::NoTransferError(first_id))
+        Err(gr_control_transfers::TerminateError(first_id))
     );
 
     // The second one goes on, and still gets what its upstream sends.

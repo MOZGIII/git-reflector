@@ -106,13 +106,6 @@ pub struct Layer {
     pub repositories: Vec<Repository>,
 }
 
-impl Layer {
-    /// Whether the layer adds nothing.
-    pub fn is_empty(&self) -> bool {
-        self.identities.is_empty() && self.repositories.is_empty()
-    }
-}
-
 impl Config {
     /// This configuration with `layer` over it. An identity gets the layer's keys after its
     /// own, less the ones it has already, and the layer's access rules come first, so that

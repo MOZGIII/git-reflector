@@ -430,7 +430,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
             aide::axum::routing::delete_with(terminate_transfer, |operation| {
                 operation
                     .id("terminateTransfer")
-                    .summary("Terminate a transfer")
+                    .summary("Terminates a transfer")
                     .description(
                         "Cuts a transfer in progress off. The answer doesn't wait for the \
                          transfer to end: the state loses it, with a `transfer_ended` change \
@@ -466,7 +466,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
             aide::axum::routing::post_with(answer_prompt, |operation| {
                 operation
                     .id("answerPrompt")
-                    .summary("Answer a prompt")
+                    .summary("Answers a prompt")
                     .description(
                         "Says whether a request that waits to be confirmed may go ahead. The \
                          first answer to a prompt is its answer; the state loses the prompt, \
@@ -492,7 +492,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
             aide::axum::routing::delete_with(forget_unknown_key, |operation| {
                 operation
                     .id("forgetUnknownKey")
-                    .summary("Stop keeping an unknown key")
+                    .summary("Stops keeping an unknown key")
                     .description(
                         "Takes a key that belongs to no identity out of the state: someone \
                          looked at it and doesn't want it. Offered again, it is kept again. A \
@@ -512,7 +512,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                 settings_responses(
                     operation
                         .id("addIdentityKey")
-                        .summary("Add a key to an identity in a layer")
+                        .summary("Adds a key to an identity in a layer")
                         .description(
                             "Adds a public key to an identity in a layer of the settings, making \
                              the identity if the layer doesn't have it. In a layer that is a \
@@ -528,7 +528,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                 settings_responses(
                     operation
                         .id("removeIdentity")
-                        .summary("Take an identity out of a layer")
+                        .summary("Takes an identity out of a layer")
                         .description(
                             "Takes an identity, with every key the layer has for it, out of a \
                              layer. What other layers have for the identity stays.",
@@ -542,7 +542,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                 settings_responses(
                     operation
                         .id("addRepositoryRule")
-                        .summary("Add an access rule to a layer")
+                        .summary("Adds an access rule to a layer")
                         .description(
                             "Adds an access rule to a layer, ahead of the rules the layer has. \
                              A layer's rules come before those of the layers below it.",
@@ -557,7 +557,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                 settings_responses(
                     operation
                         .id("clearLayer")
-                        .summary("Empty a layer")
+                        .summary("Empties a layer")
                         .description("Takes everything out of a layer that isn't a file."),
                 )
             }),
@@ -568,7 +568,7 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                 settings_responses(
                     operation
                         .id("resetSettings")
-                        .summary("Put the settings back to the configuration files\'")
+                        .summary("Puts the settings back to the configuration files\'")
                         .description(
                             "Empties the layers that aren't files and reads the files anew. \
                              Connections and transfers in progress go on.",

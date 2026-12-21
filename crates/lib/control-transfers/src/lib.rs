@@ -37,7 +37,7 @@ struct Shared {
 /// There is no transfer of that name in progress.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("there is no transfer {0} in progress")]
-pub struct NoTransferError(pub gr_control_state::TransferId);
+pub struct TerminateError(pub gr_control_state::TransferId);
 
 impl Transfers {
     /// The transfers of `store`'s state, with none in progress.
@@ -53,9 +53,9 @@ impl Transfers {
 
     /// Cuts the transfer `id` off. The state loses the transfer once the server has ended it,
     /// which this doesn't wait for.
-    pub fn terminate(&self, id: gr_control_state::TransferId) -> Result<(), NoTransferError> {
+    pub fn terminate(&self, id: gr_control_state::TransferId) -> Result<(), TerminateError> {
         let terminate = self.shared.terminate();
-        terminate.get(&id).ok_or(NoTransferError(id))?.cancel();
+        terminate.get(&id).ok_or(TerminateError(id))?.cancel();
         Ok(())
     }
 }
@@ -109,14 +109,14 @@ impl gr_ssh_server::Activity for Transfers {
                 service: transfer.service.to_string(),
                 repository: transfer.repository.to_owned(),
                 started_at,
-                relayed: gr_control_state::Relayed::default(),
+                relayed: gr_control_state::RelayedBytes::default(),
             },
         });
         Box::new(Running {
             shared,
             id,
             progress: std::sync::Mutex::new(Progress {
-                relayed: gr_control_state::Relayed::default(),
+                relayed: gr_control_state::RelayedBytes::default(),
                 told_at: std::time::Instant::now(),
                 ended: false,
             }),
@@ -141,7 +141,7 @@ struct Running {
 #[derive(Debug)]
 struct Progress {
     /// What has gone either way.
-    relayed: gr_control_state::Relayed,
+    relayed: gr_control_state::RelayedBytes,
 
     /// When the state last got `relayed`.
     told_at: std::time::Instant,

@@ -15,7 +15,7 @@ fn started(id: u64) -> gr_control_state::Change {
             service: "git-upload-pack".to_owned(),
             repository: "git@github.com:org/repo.git".to_owned(),
             started_at: 1_800_000_000,
-            relayed: gr_control_state::Relayed::default(),
+            relayed: gr_control_state::RelayedBytes::default(),
         },
     }
 }
@@ -24,7 +24,7 @@ fn started(id: u64) -> gr_control_state::Change {
 fn ended(id: u64) -> gr_control_state::Change {
     gr_control_state::Change::TransferEnded {
         id: gr_control_state::TransferId(id),
-        relayed: gr_control_state::Relayed::default(),
+        relayed: gr_control_state::RelayedBytes::default(),
         ending: gr_control_state::Ending::Terminated,
     }
 }

@@ -363,7 +363,7 @@ async fn the_description_names_every_path_and_the_messages() {
         "State",
         "Transfer",
         "TransferId",
-        "Revised",
+        "RevisedChange",
         "Ending",
         "ErrorResponse",
         "ErrorCode",

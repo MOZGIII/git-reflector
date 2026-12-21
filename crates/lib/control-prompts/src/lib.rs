@@ -35,7 +35,7 @@ struct Shared {
 /// There is no prompt of that name waiting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("there is no prompt {0} waiting")]
-pub struct NoPromptError(pub gr_control_state::PromptId);
+pub struct AnswerError(pub gr_control_state::PromptId);
 
 /// A client that answers prompts, for as long as this value lives.
 #[derive(Debug)]
@@ -84,10 +84,10 @@ impl Prompts {
 
     /// Answers the prompt `id`: its request goes ahead if `allow`, and is refused otherwise.
     /// The first answer to a prompt is its answer.
-    pub fn answer(&self, id: gr_control_state::PromptId, allow: bool) -> Result<(), NoPromptError> {
-        let answer = self.shared.waiting().remove(&id).ok_or(NoPromptError(id))?;
+    pub fn answer(&self, id: gr_control_state::PromptId, allow: bool) -> Result<(), AnswerError> {
+        let answer = self.shared.waiting().remove(&id).ok_or(AnswerError(id))?;
         // A request that stopped waiting in this very moment has closed its prompt itself.
-        answer.send(allow).map_err(|_| NoPromptError(id))
+        answer.send(allow).map_err(|_| AnswerError(id))
     }
 }
 

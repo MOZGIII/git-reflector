@@ -10,6 +10,67 @@
 #[cfg(test)]
 mod tests;
 
+/// Defines a name for a thing of one kind among those of one run of the reflector: a number
+/// inside, and in JSON a string, which a client keeps as it is and doesn't read into.
+macro_rules! id_type {
+    ($(#[$doc:meta])* $name:ident, $noun:literal) => {
+        $(#[$doc])*
+        ///
+        /// In JSON it is a string, which a client keeps as it is and doesn't read into.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(pub u64);
+
+        impl serde::Serialize for $name {
+            fn serialize<Serializer: serde::Serializer>(
+                &self,
+                serializer: Serializer,
+            ) -> Result<Serializer::Ok, Serializer::Error> {
+                serializer.collect_str(self)
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<Deserializer: serde::Deserializer<'de>>(
+                deserializer: Deserializer,
+            ) -> Result<Self, Deserializer::Error> {
+                let text =
+                    <std::borrow::Cow<'de, str> as serde::Deserialize>::deserialize(deserializer)?;
+                text.parse().map_err(serde::de::Error::custom)
+            }
+        }
+
+        impl schemars::JsonSchema for $name {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                schemars::json_schema!({
+                    "type": "string",
+                    "description": concat!(
+                        "Names a ", $noun, " among those of one run of the reflector. A client ",
+                        "keeps it as it is and doesn't read into it."
+                    ),
+                })
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+
+        impl std::str::FromStr for $name {
+            type Err = std::num::ParseIntError;
+
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                s.parse().map(Self)
+            }
+        }
+    };
+}
+
 /// The reflector's state.
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
@@ -33,55 +94,9 @@ pub struct State {
     pub prompts: std::collections::BTreeMap<PromptId, Prompt>,
 }
 
-/// Names a prompt among those of one run of the reflector. In JSON it is a string, which a
-/// client keeps as it is and doesn't read into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PromptId(pub u64);
-
-impl serde::Serialize for PromptId {
-    fn serialize<Serializer: serde::Serializer>(
-        &self,
-        serializer: Serializer,
-    ) -> Result<Serializer::Ok, Serializer::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for PromptId {
-    fn deserialize<Deserializer: serde::Deserializer<'de>>(
-        deserializer: Deserializer,
-    ) -> Result<Self, Deserializer::Error> {
-        let text = <std::borrow::Cow<'de, str> as serde::Deserialize>::deserialize(deserializer)?;
-        text.parse().map_err(serde::de::Error::custom)
-    }
-}
-
-impl schemars::JsonSchema for PromptId {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "PromptId".into()
-    }
-
-    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "string",
-            "description": "Names a prompt among those of one run of the reflector. A client \
-                            keeps it as it is and doesn't read into it.",
-        })
-    }
-}
-
-impl std::fmt::Display for PromptId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl std::str::FromStr for PromptId {
-    type Err = std::num::ParseIntError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        s.parse().map(Self)
-    }
+id_type! {
+    /// Names a prompt among those of one run of the reflector.
+    PromptId, "prompt"
 }
 
 /// A request that a rule allows if someone confirms it, while it waits for the answer.
@@ -128,55 +143,9 @@ pub enum PromptOutcome {
     Withdrawn,
 }
 
-/// Names an unknown key among those of one run of the reflector. In JSON it is a string, which
-/// a client keeps as it is and doesn't read into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct UnknownKeyId(pub u64);
-
-impl serde::Serialize for UnknownKeyId {
-    fn serialize<Serializer: serde::Serializer>(
-        &self,
-        serializer: Serializer,
-    ) -> Result<Serializer::Ok, Serializer::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for UnknownKeyId {
-    fn deserialize<Deserializer: serde::Deserializer<'de>>(
-        deserializer: Deserializer,
-    ) -> Result<Self, Deserializer::Error> {
-        let text = <std::borrow::Cow<'de, str> as serde::Deserialize>::deserialize(deserializer)?;
-        text.parse().map_err(serde::de::Error::custom)
-    }
-}
-
-impl schemars::JsonSchema for UnknownKeyId {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "UnknownKeyId".into()
-    }
-
-    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "string",
-            "description": "Names an unknown key among those of one run of the reflector. A \
-                            client keeps it as it is and doesn't read into it.",
-        })
-    }
-}
-
-impl std::fmt::Display for UnknownKeyId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl std::str::FromStr for UnknownKeyId {
-    type Err = std::num::ParseIntError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        s.parse().map(Self)
-    }
+id_type! {
+    /// Names an unknown key among those of one run of the reflector.
+    UnknownKeyId, "unknown key"
 }
 
 /// A key a client offered that belongs to no identity.
@@ -325,55 +294,9 @@ pub enum Permission {
     Rw,
 }
 
-/// Names a transfer among those of one run of the reflector. In JSON it is a string, which a
-/// client keeps as it is and doesn't read into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TransferId(pub u64);
-
-impl serde::Serialize for TransferId {
-    fn serialize<Serializer: serde::Serializer>(
-        &self,
-        serializer: Serializer,
-    ) -> Result<Serializer::Ok, Serializer::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for TransferId {
-    fn deserialize<Deserializer: serde::Deserializer<'de>>(
-        deserializer: Deserializer,
-    ) -> Result<Self, Deserializer::Error> {
-        let text = <std::borrow::Cow<'de, str> as serde::Deserialize>::deserialize(deserializer)?;
-        text.parse().map_err(serde::de::Error::custom)
-    }
-}
-
-impl schemars::JsonSchema for TransferId {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "TransferId".into()
-    }
-
-    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "string",
-            "description": "Names a transfer among those of one run of the reflector. A client \
-                            keeps it as it is and doesn't read into it.",
-        })
-    }
-}
-
-impl std::fmt::Display for TransferId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl std::str::FromStr for TransferId {
-    type Err = std::num::ParseIntError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        s.parse().map(Self)
-    }
+id_type! {
+    /// Names a transfer among those of one run of the reflector.
+    TransferId, "transfer"
 }
 
 /// A request the policy allowed, while the reflector relays it.
@@ -398,7 +321,7 @@ pub struct Transfer {
     pub started_at: u64,
 
     /// How much of its data has gone either way so far.
-    pub relayed: Relayed,
+    pub relayed: RelayedBytes,
 }
 
 /// How much of a transfer's data has gone either way.
@@ -413,7 +336,7 @@ pub struct Transfer {
     serde::Deserialize,
     schemars::JsonSchema,
 )]
-pub struct Relayed {
+pub struct RelayedBytes {
     /// The bytes sent on to the upstream.
     pub bytes_to_upstream: u64,
 
@@ -470,7 +393,7 @@ pub enum Change {
         id: TransferId,
 
         /// How much has gone either way in all.
-        relayed: Relayed,
+        relayed: RelayedBytes,
     },
 
     /// The settings changed. The state's settings become `settings`.
@@ -521,7 +444,7 @@ pub enum Change {
         id: TransferId,
 
         /// How much went either way in all.
-        relayed: Relayed,
+        relayed: RelayedBytes,
 
         /// How it ended.
         ending: Ending,
@@ -663,7 +586,7 @@ pub struct Snapshot {
 #[derive(
     Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
-pub struct Revised {
+pub struct RevisedChange {
     /// The state's revision once the change is made.
     pub revision: Revision,
 
@@ -684,5 +607,5 @@ pub enum Message {
 
     /// A change to it.
     #[serde(untagged)]
-    Change(Revised),
+    Change(RevisedChange),
 }

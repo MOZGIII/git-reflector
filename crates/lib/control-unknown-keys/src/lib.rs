@@ -7,7 +7,7 @@ mod tests;
 
 /// How many unknown keys are kept. Anyone who reaches the server can offer keys without end,
 /// and each one kept is in the state every follower holds.
-pub const KEPT: usize = 32;
+pub const KEPT_LIMIT: usize = 32;
 
 /// How often at most a key that is offered again becomes a change to the state. A client that
 /// keeps trying offers its key many times a second.
@@ -50,7 +50,7 @@ struct Entry {
 /// There is no unknown key of that name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("there is no unknown key {0}")]
-pub struct NoUnknownKeyError(pub gr_control_state::UnknownKeyId);
+pub struct ForgetError(pub gr_control_state::UnknownKeyId);
 
 impl UnknownKeys {
     /// The unknown keys of `store`'s state, with none kept.
@@ -79,13 +79,13 @@ impl UnknownKeys {
     }
 
     /// Stops keeping the key `id`: someone looked at it and wants it gone.
-    pub fn forget(&self, id: gr_control_state::UnknownKeyId) -> Result<(), NoUnknownKeyError> {
+    pub fn forget(&self, id: gr_control_state::UnknownKeyId) -> Result<(), ForgetError> {
         let mut kept = self.kept();
         let fingerprint = kept
             .keys
             .iter()
             .find_map(|(fingerprint, entry)| (entry.id == id).then(|| fingerprint.clone()))
-            .ok_or(NoUnknownKeyError(id))?;
+            .ok_or(ForgetError(id))?;
         kept.keys.remove(&fingerprint);
         self.apply(gr_control_state::Change::UnknownKeyForgotten { id });
         Ok(())
@@ -140,7 +140,7 @@ impl gr_ssh_server::UnknownKeys for UnknownKeys {
         }
         // The one not seen for the longest makes room; among those seen in the same second,
         // the one that came first.
-        if kept.keys.len() >= KEPT {
+        if kept.keys.len() >= KEPT_LIMIT {
             let oldest = kept
                 .keys
                 .iter()

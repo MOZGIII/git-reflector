@@ -28,7 +28,7 @@ struct Inner {
     revision: gr_control_state::Revision,
 
     /// Where each follower's changes go.
-    followers: Vec<tokio::sync::mpsc::Sender<std::sync::Arc<gr_control_state::Revised>>>,
+    followers: Vec<tokio::sync::mpsc::Sender<std::sync::Arc<gr_control_state::RevisedChange>>>,
 }
 
 /// The state as it was when a follower joined, and the changes since.
@@ -39,7 +39,7 @@ pub struct Following {
 
     /// Every change after the snapshot, in order, with no revision left out. It ends when the
     /// store is gone, or when the follower fell [`FOLLOWER_QUEUE`] changes behind.
-    pub changes: tokio::sync::mpsc::Receiver<std::sync::Arc<gr_control_state::Revised>>,
+    pub changes: tokio::sync::mpsc::Receiver<std::sync::Arc<gr_control_state::RevisedChange>>,
 }
 
 impl Store {
@@ -79,7 +79,7 @@ impl Store {
         inner.state.apply(&change)?;
         let revision = inner.revision.next();
         inner.revision = revision;
-        let revised = std::sync::Arc::new(gr_control_state::Revised { revision, change });
+        let revised = std::sync::Arc::new(gr_control_state::RevisedChange { revision, change });
         // A follower that is gone, or too far behind to take one more, is let go: with a change
         // left out, nothing after it would be of use to it.
         inner

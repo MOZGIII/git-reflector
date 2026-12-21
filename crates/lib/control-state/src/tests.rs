@@ -8,13 +8,13 @@ fn transfer(identity: &str) -> super::Transfer {
         service: "git-upload-pack".to_owned(),
         repository: "git@github.com:org/repo.git".to_owned(),
         started_at: 1_800_000_000,
-        relayed: super::Relayed::default(),
+        relayed: super::RelayedBytes::default(),
     }
 }
 
 /// The changes of two transfers' lives, interleaved.
 fn changes() -> Vec<super::Change> {
-    let relayed = |bytes_to_upstream, bytes_to_client| super::Relayed {
+    let relayed = |bytes_to_upstream, bytes_to_client| super::RelayedBytes {
         bytes_to_upstream,
         bytes_to_client,
     };
@@ -117,7 +117,7 @@ fn a_change_is_one_json_object_with_its_type_and_revision() {
         .iter()
         .zip(1..)
         .map(|(change, revision)| {
-            serde_json::to_string(&super::Message::Change(super::Revised {
+            serde_json::to_string(&super::Message::Change(super::RevisedChange {
                 revision: super::Revision(revision),
                 change: change.clone(),
             }))
@@ -145,7 +145,7 @@ fn a_change_is_one_json_object_with_its_type_and_revision() {
         let message: super::Message = serde_json::from_str(line).unwrap();
         assert_eq!(
             message,
-            super::Message::Change(super::Revised {
+            super::Message::Change(super::RevisedChange {
                 revision: super::Revision(revision),
                 change: change.clone(),
             }),
@@ -202,7 +202,7 @@ fn settings_change_as_a_whole() {
     // The transfers are as they were.
     assert_eq!(state.transfers.len(), 1);
 
-    let json = serde_json::to_string(&super::Message::Change(super::Revised {
+    let json = serde_json::to_string(&super::Message::Change(super::RevisedChange {
         revision: super::Revision(2),
         change: change.clone(),
     }))
@@ -218,7 +218,7 @@ fn settings_change_as_a_whole() {
     let read: super::Message = serde_json::from_str(&json).unwrap();
     assert_eq!(
         read,
-        super::Message::Change(super::Revised {
+        super::Message::Change(super::RevisedChange {
             revision: super::Revision(2),
             change,
         })

@@ -76,7 +76,7 @@ async fn a_prompt_waits_in_the_state_for_its_answer() {
             assert_eq!(prompt.expires_at, prompt.asked_at + 60);
             prompts.answer(id, allow).unwrap();
             // The first answer is the answer.
-            assert_eq!(prompts.answer(id, !allow), Err(super::NoPromptError(id)));
+            assert_eq!(prompts.answer(id, !allow), Err(super::AnswerError(id)));
             id
         };
         let (got, id) = tokio::join!(asking, answering);
@@ -118,7 +118,7 @@ async fn a_prompt_nobody_answers_times_out() {
     ));
     // Its name is no prompt's any more.
     let id = gr_control_state::PromptId(1);
-    assert_eq!(prompts.answer(id, true), Err(super::NoPromptError(id)));
+    assert_eq!(prompts.answer(id, true), Err(super::AnswerError(id)));
 }
 
 #[tokio::test]
@@ -136,5 +136,5 @@ async fn a_question_that_is_dropped_withdraws_its_prompt() {
     }
     assert!(store.snapshot().state.prompts.is_empty());
     let id = gr_control_state::PromptId(1);
-    assert_eq!(prompts.answer(id, true), Err(super::NoPromptError(id)));
+    assert_eq!(prompts.answer(id, true), Err(super::AnswerError(id)));
 }
