@@ -1,12 +1,28 @@
 //! Tests of what each action writes, removes and runs, with the service manager stood in for.
 
-/// An empty directory of its own for a test.
-fn temp_dir(name: &str) -> std::path::PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("gr-service-bringup-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// An empty directory of its own for a test, removed when the test ends.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    /// Makes the directory, named after the test.
+    fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("gr-service-bringup-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    /// The directory.
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// What a service runs, as the tests have it.
@@ -69,7 +85,8 @@ fn apply(host: &super::Host, action: super::Action, fails: &dyn Fn(&str) -> bool
 
 #[test]
 fn systemd_install_writes_the_unit_and_starts_it() {
-    let units_dir = temp_dir("systemd-install").join("systemd/user");
+    let dir = TempDir::new("systemd-install");
+    let units_dir = dir.path().join("systemd/user");
     let host = super::Host::Systemd {
         units_dir: units_dir.clone(),
     };
@@ -106,7 +123,8 @@ fn systemd_install_writes_the_unit_and_starts_it() {
 
 #[test]
 fn systemd_install_stops_at_a_failing_command() {
-    let units_dir = temp_dir("systemd-install-fails");
+    let dir = TempDir::new("systemd-install-fails");
+    let units_dir = dir.path().to_owned();
     let host = super::Host::Systemd { units_dir };
     let applied = apply(&host, super::Action::Install, &|command| {
         command.contains("enable")
@@ -126,7 +144,8 @@ fn systemd_install_stops_at_a_failing_command() {
 
 #[test]
 fn systemd_uninstall_removes_the_unit_even_if_it_was_not_running() {
-    let units_dir = temp_dir("systemd-uninstall");
+    let dir = TempDir::new("systemd-uninstall");
+    let units_dir = dir.path().to_owned();
     let unit = units_dir.join("git-reflector.service");
     std::fs::write(&unit, "").unwrap();
     let host = super::Host::Systemd { units_dir };
@@ -151,8 +170,9 @@ fn systemd_uninstall_removes_the_unit_even_if_it_was_not_running() {
 
 #[test]
 fn systemd_status_is_an_answer_even_for_a_stopped_unit() {
+    let dir = TempDir::new("systemd-status");
     let host = super::Host::Systemd {
-        units_dir: temp_dir("systemd-status"),
+        units_dir: dir.path().to_owned(),
     };
     let applied = apply(&host, super::Action::Status, &|_| true);
     applied.result.unwrap();
@@ -164,7 +184,8 @@ fn systemd_status_is_an_answer_even_for_a_stopped_unit() {
 
 #[test]
 fn launchd_install_replaces_the_agent() {
-    let home = temp_dir("launchd-install");
+    let dir = TempDir::new("launchd-install");
+    let home = dir.path().to_owned();
     let host = super::Host::Launchd {
         home: home.clone(),
         user_id: 501,
@@ -196,7 +217,8 @@ fn launchd_install_replaces_the_agent() {
 
 #[test]
 fn launchd_uninstall_and_status() {
-    let home = temp_dir("launchd-uninstall");
+    let dir = TempDir::new("launchd-uninstall");
+    let home = dir.path().to_owned();
     let plist = home.join("Library/LaunchAgents/git-reflector.plist");
     std::fs::create_dir_all(plist.parent().unwrap()).unwrap();
     std::fs::write(&plist, "").unwrap();
