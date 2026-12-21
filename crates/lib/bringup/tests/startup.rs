@@ -141,6 +141,7 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         loaded,
         listen,
         "0.0.0-test",
+        gr_socket_activation::Sockets::default(),
         shutdown.clone(),
     )
     .await
@@ -206,7 +207,10 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
     #[cfg(unix)]
     {
         let socket = dir.join("control.sock");
-        assert_eq!(started.control.as_ref().unwrap().socket, socket);
+        assert_eq!(
+            started.control.as_ref().unwrap().socket,
+            Some(socket.clone())
+        );
         let state = unix_http_get(&socket, "/state").await;
         assert!(state.starts_with("HTTP/1.1 200 OK\r\n"), "{state}");
         let body = state.split_once("\r\n\r\n").unwrap().1;
@@ -684,5 +688,92 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         .expect("the metrics listener outlived the reflector");
     // The control socket goes with the reflector too.
     assert!(!dir.join("control.sock").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A reflector that is handed its sockets serves on them, binds none of its own, and leaves
+/// the control socket's file to whoever made it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reflector_serves_on_the_sockets_it_is_handed() {
+    let dir = temp_dir("handed-down");
+    let upstream = gr_testkit::FakeUpstream::start(
+        gr_testkit::fake_upstream::LoginReply::Accept,
+        gr_testkit::fake_upstream::ExecReply::Run,
+        upload_pack,
+    )
+    .await;
+    let alice_key = gr_testkit::keys::generate();
+    let upstream_key = gr_testkit::keys::generate();
+    std::fs::write(
+        dir.join("upstream_key"),
+        upstream_key
+            .to_openssh(ssh_key::LineEnding::LF)
+            .unwrap()
+            .as_bytes(),
+    )
+    .unwrap();
+    // The configuration asks for no metrics and no control API: the sockets do.
+    let rules = gr_testkit::Scenario::config(&upstream, &alice_key, "");
+    let config_path = dir.join("config.toml");
+    let config =
+        format!("host_keys = [\"host_ed25519_key\"]\naudit_log = \"audit.jsonl\"\n{rules}");
+    std::fs::write(&config_path, config).unwrap();
+
+    let any_port = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+    let ssh = std::net::TcpListener::bind(any_port).unwrap();
+    let ssh_addr = ssh.local_addr().unwrap();
+    let metrics = std::net::TcpListener::bind(any_port).unwrap();
+    let metrics_addr = metrics.local_addr().unwrap();
+    let socket = dir.join("handed.sock");
+    let control = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let sockets = gr_socket_activation::Sockets {
+        ssh: Some(ssh),
+        metrics: Some(metrics),
+        control: Some(control),
+    };
+
+    let (loaded, warnings) = gr_bringup::load(&config_path).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shutdown = gr_ssh_server::ShutdownTokens::default();
+    // The address to listen on is the handed socket's, not this one, which is taken.
+    let taken = tokio::net::TcpListener::bind(any_port).await.unwrap();
+    let listen = taken.local_addr().unwrap();
+    let started = gr_bringup::start(
+        config_path.clone(),
+        loaded,
+        listen,
+        "0.0.0-test",
+        sockets,
+        shutdown.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(started.addr, ssh_addr);
+    assert_eq!(
+        started.metrics_listener.as_ref().unwrap().addr,
+        metrics_addr
+    );
+    assert_eq!(started.control.as_ref().unwrap().socket, None);
+
+    let alice = gr_testkit::Client::connect(ssh_addr, &alice_key).await;
+    let output = alice.run("git-upload-pack '/up/repo'", b"").await;
+    assert_eq!(output.exit_status, Some(0), "{output:?}");
+    let page = http_get(metrics_addr, "/metrics").await;
+    assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
+    assert!(
+        page.contains("git_reflector_logins_total{result=\"accepted\"} 1"),
+        "{page}"
+    );
+    assert_eq!(settings(&socket).await["layers"][0]["name"], "config");
+
+    alice.vanish().await;
+    shutdown.drain.cancel();
+    tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), started.ended())
+        .await
+        .expect("the reflector never ended")
+        .unwrap();
+    // The socket's file isn't the reflector's to remove: whoever made it listens on.
+    assert!(socket.exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }

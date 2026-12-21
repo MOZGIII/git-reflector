@@ -1,0 +1,15 @@
+[package]
+name = "gr-socket-activation"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+thiserror = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+envfury = { workspace = true }
+listenfd = { workspace = true }
+
+[lints]
+workspace = true

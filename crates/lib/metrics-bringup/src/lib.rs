@@ -49,7 +49,15 @@ pub async fn start(
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .map_err(failed)?;
-    let addr = listener.local_addr().map_err(failed)?;
+    start_on(listener, recorder).map_err(failed)
+}
+
+/// Starts serving what `recorder` counted on `listener`, which is listened on already.
+pub fn start_on(
+    listener: tokio::net::TcpListener,
+    recorder: std::sync::Arc<gr_metrics_prometheus::Recorder>,
+) -> std::io::Result<Listener> {
+    let addr = listener.local_addr()?;
     tracing::info!("serving metrics on http://{addr}{}", gr_metrics_http::PATH);
     let task = tokio::spawn(gr_metrics_http::serve(listener, page(recorder)));
     Ok(Listener { addr, task })

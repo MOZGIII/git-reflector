@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 gr-nonzero-duration = { workspace = true }
+gr-socket-activation = { workspace = true }
 
 indoc = { workspace = true }
 

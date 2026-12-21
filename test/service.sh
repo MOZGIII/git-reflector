@@ -89,6 +89,62 @@ else bad "stopping took ${TOOK}s"; fi
 expect_is "the stop was a clean exit" success user_ctl show -p Result --value "$UNIT"
 expect_ok "the service starts again" user_ctl start "$UNIT"
 
+echo "== socket activation"
+SSH_SOCKET=git-reflector.socket; METRICS_SOCKET=git-reflector-metrics.socket; CONTROL_SOCKET=git-reflector-control.socket
+UNITS_DIR=$(dirname "$UNIT_FILE")
+as_tester sed -i 's/^# metrics_listen = .*$/metrics_listen = "127.0.0.1:9464"/' "$CONFIG"
+metrics_answer() { timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/9464 && printf "GET /metrics HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" >&3 && grep -q "^git_reflector_build_info" <&3'; }
+# Who holds the listening socket of a port, by the names of the processes. Asked as the user,
+# whose processes they are.
+listeners_of() { as_tester ss -Hltnp "sport = :$1" | grep -o '("[^"]*"' | cut -d'"' -f2 | sort -u | xargs; }
+# The starts so far came faster than systemd lets a service start, which it counts per unit.
+user_ctl reset-failed "$UNIT" || true
+if out=$(as_tester "$BIN" service install --socket-activation 2>&1); then ok "install with socket activation succeeds"
+else bad "install with socket activation"; sed 's/^/       /' <<<"$out"; fi
+for socket in "$SSH_SOCKET" "$METRICS_SOCKET" "$CONTROL_SOCKET"; do
+  expect_ok "$socket is there" test -f "$UNITS_DIR/$socket"
+  expect_ok "systemd finds nothing wrong with $socket" as_tester systemd-analyze --user verify "$UNITS_DIR/$socket"
+  expect_is "$socket is enabled" enabled user_ctl is-enabled "$socket"
+  expect_ok "$socket is listened on" wait_for user_ctl is-active "$socket"
+done
+expect_ok "systemd finds nothing wrong with the service of the sockets" as_tester systemd-analyze --user verify "$UNIT_FILE"
+expect_ok "the service becomes active" wait_for user_ctl is-active "$UNIT"
+expect_ok "the reflector answers on the socket it was handed" wait_for answers
+expect_ok "the metrics answer on theirs" wait_for metrics_answer
+expect_is "systemd holds the SSH port along with the reflector" "git-reflector systemd" listeners_of 2222
+expect_is "the control socket systemd made is the user's alone" 600 stat -c %a "$SOCKET"
+if out=$(as_tester "$BIN" control state 2>&1) && grep -q '^{"type":"snapshot",' <<<"$out"; then
+  ok "the control API answers on the socket it was handed"
+else bad "control state on a handed socket"; sed 's/^/       /' <<<"$out"; fi
+if out=$("$BIN" -c "$CONFIG" control state 2>&1); then bad "another user was served on the handed socket"; else ok "another user is still turned away"; fi
+if as_tester journalctl --user -u "$UNIT" --no-pager -n 50 | grep -qi 'in use'; then
+  bad "the reflector tried to listen for itself"
+else ok "the reflector listened on nothing of its own"; fi
+# The sockets are systemd's, so they stay open without the reflector, and a client brings it back.
+ACTIVATED=$(main_pid)
+expect_ok "systemd stops the service" user_ctl stop "$UNIT"
+user_ctl reset-failed "$UNIT" || true
+expect_ok "the sockets outlive the service" user_ctl is-active "$SSH_SOCKET"
+expect_ok "the control socket's file does too" test -S "$SOCKET"
+expect_ok "a client that comes then is answered" answers
+again() { local pid; pid=$(main_pid); [ "$pid" != 0 ] && [ "$pid" != "$ACTIVATED" ] && user_ctl is-active "$UNIT"; }
+expect_ok "and it was the client that started the reflector" wait_for again
+expect_ok "a second install with socket activation succeeds" as_tester "$BIN" service install --socket-activation
+expect_ok "the reflector answers after it" wait_for answers
+# Back to a reflector that listens for itself.
+user_ctl reset-failed "$UNIT" || true
+expect_ok "an install without socket activation succeeds" as_tester "$BIN" service install
+for socket in "$SSH_SOCKET" "$METRICS_SOCKET" "$CONTROL_SOCKET"; do
+  expect_fail "$socket is gone" test -e "$UNITS_DIR/$socket"
+  expect_fail "$socket is no longer listened on" user_ctl is-active "$socket"
+done
+expect_ok "the reflector answers on a port of its own" wait_for answers
+expect_is "the reflector alone holds the SSH port" git-reflector listeners_of 2222
+expect_ok "the control socket is the reflector's own again" wait_for test -S "$SOCKET"
+# With it again, for the uninstall to take away.
+expect_ok "an install with socket activation succeeds again" as_tester "$BIN" service install --socket-activation
+expect_ok "the reflector answers" wait_for answers
+
 echo "== uninstall"
 if out=$(as_tester "$BIN" service uninstall 2>&1) && grep -q "removed $UNIT_FILE" <<<"$out"; then
   ok "service uninstall succeeds"
@@ -97,7 +153,23 @@ expect_fail "the unit file is gone" test -e "$UNIT_FILE"
 expect_fail "the service is no longer active" user_ctl is-active "$UNIT"
 expect_fail "the service is no longer enabled" user_ctl is-enabled "$UNIT"
 expect_fail "nothing answers on the port" answers
+for socket in "$SSH_SOCKET" "$METRICS_SOCKET" "$CONTROL_SOCKET"; do
+  expect_fail "$socket is gone with the service" test -e "$UNITS_DIR/$socket"
+  expect_fail "$socket is no longer listened on" user_ctl is-active "$socket"
+done
+expect_fail "the control socket's file is gone" test -e "$SOCKET"
 expect_ok "a second uninstall is no error" as_tester "$BIN" service uninstall
+
+echo "== a socket handed down by something else"
+# Whatever speaks systemd's protocol can hand the reflector its socket. A single socket that
+# doesn't carry one of the reflector's names is the SSH server's, whatever the configuration's
+# `listen` says.
+as_tester timeout 10 systemd-socket-activate -l 127.0.0.1:2223 "$BIN" --config "$CONFIG" serve >/dev/null 2>&1 &
+answers_handed() { timeout 2 bash -c 'read -r line < /dev/tcp/127.0.0.1/2223 && [[ $line == SSH-2.0-* ]]'; }
+expect_ok "the reflector answers on the one socket it was handed" wait_for answers_handed
+expect_fail "and listens on no port of its own" answers
+kill $! 2>/dev/null || true
+wait || true
 
 echo; echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ] || { echo "--- journal"; as_tester journalctl --user -u "$UNIT" --no-pager -n 30 || true; exit 1; }

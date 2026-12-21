@@ -16,19 +16,23 @@ pub struct Started {
     /// What the server asks before a request goes ahead that a rule wants confirmed.
     pub prompts: gr_control_prompts::Prompts,
 
-    /// The socket the API is served on.
-    pub socket: std::path::PathBuf,
+    /// The socket the API is served on, if the reflector made it. One that was handed down is
+    /// whoever made it's to remove.
+    pub socket: Option<std::path::PathBuf>,
 
     /// The API's task. It goes on until it is aborted.
     pub task: tokio::task::JoinHandle<()>,
 }
 
 impl Started {
-    /// Stops serving the API and removes its socket.
+    /// Stops serving the API, and removes its socket if the reflector made it.
     pub fn stop(self) {
         self.task.abort();
-        if let Err(error) = gr_control_socket::remove(&self.socket) {
-            tracing::debug!("removing {}: {error}", self.socket.display());
+        let Some(socket) = self.socket else {
+            return;
+        };
+        if let Err(error) = gr_control_socket::remove(&socket) {
+            tracing::debug!("removing {}: {error}", socket.display());
         }
     }
 }
@@ -50,18 +54,41 @@ fn state() -> (
     (store, transfers)
 }
 
+/// What a control API works with, besides the socket it is served on.
+#[derive(Debug)]
+pub struct Parts {
+    /// What its requests to change the settings go to.
+    pub settings: std::sync::Arc<dyn gr_control_http::Settings>,
+
+    /// The metrics it serves.
+    pub metrics: gr_metrics_http::Page,
+
+    /// How long a request that is to be confirmed waits for its answer.
+    pub prompt_timeout: gr_nonzero_duration::NonZeroDuration,
+}
+
 /// Starts the control API of a reflector of `version` on the socket at `socket`, for the user
-/// the reflector runs as and nobody else. Its requests to change the settings go to `settings`, and it serves
-/// `metrics`. A request that is to be confirmed waits `prompt_timeout` for its answer.
+/// the reflector runs as and nobody else.
 pub async fn start(
     socket: std::path::PathBuf,
     version: &str,
-    settings: std::sync::Arc<dyn gr_control_http::Settings>,
-    metrics: gr_metrics_http::Page,
-    prompt_timeout: gr_nonzero_duration::NonZeroDuration,
+    parts: Parts,
 ) -> Result<Started, StartError> {
     let listener = gr_control_socket::Listener::bind(&socket).await?;
     tracing::info!("serving the control API on {}", socket.display());
+    let mut started = start_on(listener, version, parts);
+    started.socket = Some(socket);
+    Ok(started)
+}
+
+/// Starts the control API of a reflector of `version` on `listener`, which is listened on
+/// already and isn't the reflector's to remove.
+pub fn start_on(listener: gr_control_socket::Listener, version: &str, parts: Parts) -> Started {
+    let Parts {
+        settings,
+        metrics,
+        prompt_timeout,
+    } = parts;
     let (store, transfers) = state();
     let unknown_keys = std::sync::Arc::new(gr_control_unknown_keys::UnknownKeys::new(
         std::sync::Arc::clone(&store),
@@ -79,12 +106,12 @@ pub async fn start(
     let task = tokio::spawn(async move {
         gr_control_http::serve(listener, api, &version).await;
     });
-    Ok(Started {
+    Started {
         store,
         transfers,
         unknown_keys,
         prompts,
-        socket,
+        socket: None,
         task,
-    })
+    }
 }

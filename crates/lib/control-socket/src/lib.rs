@@ -69,6 +69,15 @@ impl Listener {
         Ok(Self { inner })
     }
 
+    /// Listens on `socket`, a Unix socket that is listened on already and was handed down by
+    /// what started the reflector. It takes the connections of the user that owns the
+    /// socket's file, and whoever made the socket says who else may reach it at all.
+    #[cfg(unix)]
+    pub fn from_handed_down(socket: std::os::unix::net::UnixListener) -> std::io::Result<Self> {
+        let inner = platform::Listener::from_handed_down(socket)?;
+        Ok(Self { inner })
+    }
+
     /// The next connection.
     pub async fn accept(&mut self) -> ServerStream {
         self.inner.accept().await

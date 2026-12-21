@@ -78,7 +78,7 @@ pub struct StartError {
 }
 
 /// Starts a server on `listen` that works from `params` within `limits`, shows clients
-/// `host_keys`, records each request in `audit`, and runs until `shutdown` says to stop.
+/// `host_keys`, reports to `reports`, and runs until `shutdown` says to stop.
 pub async fn start<Log: gr_audit_log::Log>(
     params: gr_ssh_server::Params,
     limits: gr_ssh_server::Limits,
@@ -91,7 +91,20 @@ pub async fn start<Log: gr_audit_log::Log>(
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .map_err(failed)?;
-    let addr = listener.local_addr().map_err(failed)?;
+    start_on(listener, params, limits, host_keys, reports, shutdown).map_err(failed)
+}
+
+/// Starts a server on `listener`, which is listened on already, as [`start`] starts one on an
+/// address.
+pub fn start_on<Log: gr_audit_log::Log>(
+    listener: tokio::net::TcpListener,
+    params: gr_ssh_server::Params,
+    limits: gr_ssh_server::Limits,
+    host_keys: Vec1<ssh_key::PrivateKey>,
+    reports: gr_ssh_server::Reports<Log>,
+    shutdown: gr_ssh_server::ShutdownTokens,
+) -> std::io::Result<Started> {
+    let addr = listener.local_addr()?;
     tracing::info!("listening on {addr}");
     let (params, params_updates) = tokio::sync::watch::channel(std::sync::Arc::new(params));
     let task = tokio::spawn(gr_ssh_server::serve_on(

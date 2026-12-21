@@ -63,6 +63,19 @@ impl Listener {
         Ok(Self { listener, uid })
     }
 
+    /// Listens on `socket`, which is listened on already, for the user that owns its file.
+    pub fn from_handed_down(socket: std::os::unix::net::UnixListener) -> std::io::Result<Self> {
+        let address = socket.local_addr()?;
+        let path = address.as_pathname().ok_or_else(|| {
+            let no_file = "the socket handed down has no file, so no owner to take connections of";
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, no_file)
+        })?;
+        let uid = std::fs::symlink_metadata(path)?.uid();
+        socket.set_nonblocking(true)?;
+        let listener = tokio::net::UnixListener::from_std(socket)?;
+        Ok(Self { listener, uid })
+    }
+
     /// The next connection of the socket's user.
     pub async fn accept(&mut self) -> ServerStream {
         loop {

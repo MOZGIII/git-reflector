@@ -13,6 +13,7 @@ gr-config-reload-bringup = { workspace = true }
 gr-control-bringup = { workspace = true }
 gr-control-http = { workspace = true }
 gr-control-settings = { workspace = true }
+gr-control-socket = { workspace = true }
 gr-control-state = { workspace = true }
 gr-control-store = { workspace = true }
 gr-control-unknown-keys = { workspace = true }
@@ -20,13 +21,14 @@ gr-metrics-bringup = { workspace = true }
 gr-metrics-prometheus = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 gr-shutdown-signals = { workspace = true }
+gr-socket-activation = { workspace = true }
 gr-ssh-client-bringup = { workspace = true }
 gr-ssh-server = { workspace = true }
 gr-ssh-server-bringup = { workspace = true }
 
 ssh-key = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["rt", "sync"] }
+tokio = { workspace = true, features = ["net", "rt", "sync"] }
 tracing = { workspace = true }
 
 [dev-dependencies]

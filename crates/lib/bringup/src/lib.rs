@@ -350,6 +350,16 @@ pub enum StartError {
     /// The server couldn't listen on its address.
     #[error(transparent)]
     Server(#[from] gr_ssh_server_bringup::StartError),
+
+    /// A socket that was handed down couldn't be served on.
+    #[error("serving on the socket handed down as {what}: {error}")]
+    HandedDown {
+        /// The socket's name.
+        what: &'static str,
+
+        /// What failed.
+        error: std::io::Error,
+    },
 }
 
 /// Starts a reflector from `loaded`, which was read from the configuration at `config_path`,
@@ -361,6 +371,7 @@ pub async fn start(
     loaded: Loaded,
     listen: std::net::SocketAddr,
     version: &str,
+    sockets: gr_socket_activation::Sockets,
     shutdown: gr_ssh_server::ShutdownTokens,
 ) -> Result<Started, StartError> {
     let Loaded {
@@ -374,10 +385,18 @@ pub async fn start(
     // The configuration was loaded just before this, which is as close as its time is known.
     let loaded_at = std::time::SystemTime::now();
     let control_socket = gr_config_loader::control_socket(&config)?;
+    #[cfg(unix)]
+    let handed_control = sockets.control;
+    #[cfg(not(unix))]
+    let handed_control = None::<std::convert::Infallible>;
+    let (handed_ssh, handed_metrics) = (sockets.ssh, sockets.metrics);
     // The recorder is there if anything serves it: the metrics listener, or the control API.
     // Without either, what the server and the reloader report is dropped.
-    let recorder = (config.metrics_listen.is_some() || control_socket.is_some())
-        .then(|| gr_metrics_bringup::recorder(version, loaded_at));
+    let recorder = (config.metrics_listen.is_some()
+        || control_socket.is_some()
+        || handed_metrics.is_some()
+        || handed_control.is_some())
+    .then(|| gr_metrics_bringup::recorder(version, loaded_at));
     let (server_metrics, reload_metrics): (
         std::sync::Arc<dyn gr_ssh_server::Metrics>,
         std::sync::Arc<dyn gr_config_reload::Metrics>,
@@ -388,8 +407,18 @@ pub async fn start(
         ),
         None => (std::sync::Arc::new(()), std::sync::Arc::new(())),
     };
-    let metrics_listener = match (config.metrics_listen, &recorder) {
-        (Some(listen), Some(recorder)) => {
+    // A socket that was handed down is served on as it is; the configuration's address is
+    // then whoever handed it down's to go by.
+    let handed_down = |what, error| StartError::HandedDown { what, error };
+    let metrics_listener = match (handed_metrics, config.metrics_listen, &recorder) {
+        // A socket for the metrics asks for them, whatever the configuration says.
+        (Some(listener), _, Some(recorder)) => {
+            let recorder = std::sync::Arc::clone(recorder);
+            let started = tokio_listener(listener)
+                .and_then(|listener| gr_metrics_bringup::start_on(listener, recorder));
+            Some(started.map_err(|error| handed_down(gr_socket_activation::METRICS_NAME, error))?)
+        }
+        (None, Some(listen), Some(recorder)) => {
             Some(gr_metrics_bringup::start(listen, std::sync::Arc::clone(recorder)).await?)
         }
         _ => None,
@@ -397,16 +426,30 @@ pub async fn start(
     // The control API starts before there is anything to change the settings with, and is
     // handed it once there is.
     let late_layers = settings::LateLayers::default();
-    let control = match (control_socket, &recorder) {
-        (Some(socket), Some(recorder)) => {
-            let settings = std::sync::Arc::new(gr_control_settings::Settings {
+    let control_parts =
+        |recorder: &std::sync::Arc<gr_metrics_prometheus::Recorder>| gr_control_bringup::Parts {
+            settings: std::sync::Arc::new(gr_control_settings::Settings {
                 layers: late_layers.clone(),
-            });
-            let page = gr_metrics_bringup::page(std::sync::Arc::clone(recorder));
-            let prompt_timeout = config.limits.confirm_timeout;
-            let started =
-                gr_control_bringup::start(socket, version, settings, page, prompt_timeout);
-            match started.await {
+            }),
+            metrics: gr_metrics_bringup::page(std::sync::Arc::clone(recorder)),
+            prompt_timeout: config.limits.confirm_timeout,
+        };
+    let control = match (handed_control, control_socket, &recorder) {
+        (Some(listener), _, Some(recorder)) => match control_listener(listener) {
+            Ok(listener) => Some(gr_control_bringup::start_on(
+                listener,
+                version,
+                control_parts(recorder),
+            )),
+            Err(error) => {
+                if let Some(listener) = metrics_listener {
+                    listener.task.abort();
+                }
+                return Err(handed_down(gr_socket_activation::CONTROL_NAME, error));
+            }
+        },
+        (None, Some(socket), Some(recorder)) => {
+            match gr_control_bringup::start(socket, version, control_parts(recorder)).await {
                 Ok(control) => Some(control),
                 Err(error) => {
                     if let Some(listener) = metrics_listener {
@@ -436,21 +479,28 @@ pub async fn start(
         None => std::sync::Arc::new(()),
     };
     let audit_log = gr_audit_log_bringup::start(config.audit_log.clone());
-    let server = gr_ssh_server_bringup::start(
-        params,
-        limits,
-        host_keys,
-        listen,
-        gr_ssh_server::Reports {
-            audit: audit_log.log,
-            metrics: server_metrics,
-            activity,
-            unknown_keys,
-            confirmations,
-        },
-        shutdown,
-    )
-    .await;
+    let reports = gr_ssh_server::Reports {
+        audit: audit_log.log,
+        metrics: server_metrics,
+        activity,
+        unknown_keys,
+        confirmations,
+    };
+    let server = match handed_ssh {
+        Some(listener) => {
+            let started = tokio_listener(listener).and_then(|listener| {
+                gr_ssh_server_bringup::start_on(
+                    listener, params, limits, host_keys, reports, shutdown,
+                )
+            });
+            started.map_err(|error| handed_down(gr_socket_activation::SSH_NAME, error))
+        }
+        None => {
+            let started =
+                gr_ssh_server_bringup::start(params, limits, host_keys, listen, reports, shutdown);
+            started.await.map_err(StartError::from)
+        }
+    };
     let server = match server {
         Ok(server) => server,
         Err(error) => {
@@ -461,7 +511,7 @@ pub async fn start(
             if let Some(control) = control {
                 control.stop();
             }
-            return Err(error.into());
+            return Err(error);
         }
     };
     let (config, _) = tokio::sync::watch::channel(std::sync::Arc::new(config));
@@ -513,6 +563,7 @@ pub async fn run(
     loaded: Loaded,
     listen: std::net::SocketAddr,
     version: &str,
+    sockets: gr_socket_activation::Sockets,
     grace: gr_nonzero_duration::NonZeroDuration,
 ) -> Result<(), RunError> {
     let shutdown = gr_ssh_server::ShutdownTokens::default();
@@ -521,11 +572,33 @@ pub async fn run(
         shutdown.abort.clone(),
         grace,
     ));
-    let started = start(config_path, loaded, listen, version, shutdown).await;
+    let started = start(config_path, loaded, listen, version, sockets, shutdown).await;
     let ended = match started {
         Ok(started) => started.ended().await.map_err(RunError::from),
         Err(error) => Err(RunError::Start(error)),
     };
     signals.abort();
     ended
+}
+
+/// The listener of the async runtime for `listener`, which is listened on already.
+fn tokio_listener(listener: std::net::TcpListener) -> std::io::Result<tokio::net::TcpListener> {
+    listener.set_nonblocking(true)?;
+    tokio::net::TcpListener::from_std(listener)
+}
+
+/// The control API's listener for `socket`, which is listened on already.
+#[cfg(unix)]
+fn control_listener(
+    socket: std::os::unix::net::UnixListener,
+) -> std::io::Result<gr_control_socket::Listener> {
+    gr_control_socket::Listener::from_handed_down(socket)
+}
+
+/// The control API's listener for a socket that this platform has none of to hand down.
+#[cfg(not(unix))]
+fn control_listener(
+    socket: std::convert::Infallible,
+) -> std::io::Result<gr_control_socket::Listener> {
+    match socket {}
 }

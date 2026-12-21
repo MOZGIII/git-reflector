@@ -368,7 +368,12 @@ enum PromptAnswer {
 enum ServiceCommand {
     /// Installs the service for this binary and configuration, and starts it. Running it again
     /// updates the service and restarts it.
-    Install,
+    Install {
+        /// Has the service manager listen on the reflector's sockets and hand them to it, so
+        /// that they stay open while the reflector restarts. With systemd only.
+        #[arg(long)]
+        socket_activation: bool,
+    },
 
     /// Stops the service and removes it.
     Uninstall,
@@ -454,6 +459,10 @@ enum ServeCommandError {
     /// The configuration, or a file it names, couldn't be loaded.
     #[error(transparent)]
     Load(#[from] gr_bringup::LoadError),
+
+    /// The sockets the reflector was handed to serve on couldn't be taken.
+    #[error(transparent)]
+    Sockets(#[from] gr_socket_activation::TakeError),
 
     /// The async runtime didn't start.
     #[error("starting the async runtime: {0}")]
@@ -676,12 +685,16 @@ fn serve(
         tracing::warn!("{warning}");
     }
     let listen = listen.unwrap_or(loaded.config.listen);
+    // What started the reflector may have handed it the sockets to serve on. They are taken
+    // while the process has one thread, before the runtime starts its own.
+    let sockets = gr_socket_activation::take()?;
     let runtime = tokio::runtime::Runtime::new().map_err(ServeCommandError::Runtime)?;
     runtime.block_on(gr_bringup::run(
         config_path,
         loaded,
         listen,
         env!("CARGO_PKG_VERSION"),
+        sockets,
         SHUTDOWN_GRACE,
     ))?;
     Ok(std::process::ExitCode::SUCCESS)
@@ -1077,7 +1090,9 @@ fn service(
     command: ServiceCommand,
 ) -> Result<std::process::ExitCode, gr_service_bringup::Error> {
     let action = match command {
-        ServiceCommand::Install => gr_service_bringup::Action::Install,
+        ServiceCommand::Install { socket_activation } => {
+            gr_service_bringup::Action::Install { socket_activation }
+        }
         ServiceCommand::Uninstall => gr_service_bringup::Action::Uninstall,
         ServiceCommand::Status => gr_service_bringup::Action::Status,
     };

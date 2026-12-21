@@ -8,7 +8,11 @@ mod tests;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     /// Installs the service and starts it, or updates and restarts one that is there.
-    Install,
+    Install {
+        /// Whether the service manager listens on the reflector's sockets and hands them to
+        /// it: socket activation. They then stay open while the reflector restarts.
+        socket_activation: bool,
+    },
 
     /// Stops the service and removes it.
     Uninstall,
@@ -23,6 +27,11 @@ pub enum Error {
     /// The platform has no service manager the reflector supports.
     #[error("running as a service isn't supported on this platform")]
     Unsupported,
+
+    /// The service manager can't hand the reflector its sockets, or the reflector can't take
+    /// them from it.
+    #[error("socket activation isn't supported with this platform's service manager")]
+    SocketActivationUnsupported,
 
     /// The home or configuration directory the service goes in is unknown.
     #[error("no home directory to put the service in")]
@@ -51,6 +60,10 @@ pub enum DefinitionError {
     /// The configuration couldn't be loaded.
     #[error(transparent)]
     Config(#[from] gr_config_loader::LoadError),
+
+    /// The control API's socket has no place.
+    #[error(transparent)]
+    ControlSocket(#[from] gr_config_loader::NoDefaultControlSocketError),
 
     /// The running binary's path couldn't be found.
     #[error("finding the git-reflector binary: {0}")]
@@ -163,10 +176,16 @@ pub fn run(
     say: &mut dyn FnMut(String),
 ) -> Result<(), Error> {
     let host = Host::current()?;
+    let socket_activation = matches!(
+        action,
+        Action::Install {
+            socket_activation: true
+        }
+    );
     apply(
         &host,
         action,
-        &|pass_agent| definition(config_path, pass_agent, stop_timeout),
+        &|pass_agent| definition(config_path, pass_agent, stop_timeout, socket_activation),
         say,
         &mut execute,
     )
@@ -185,11 +204,36 @@ fn apply(
         Host::Systemd { units_dir } => {
             let unit_name = format!("{}.service", gr_service_definition::NAME);
             let unit = units_dir.join(&unit_name);
+            // The socket units an earlier install left.
+            let installed_sockets: Vec<String> = gr_service_definition::systemd_socket_unit_names()
+                .into_iter()
+                .filter(|name| units_dir.join(name).exists())
+                .collect();
             match action {
-                Action::Install => {
+                Action::Install { .. } => {
                     let service = definition(true)?;
+                    let socket_units = service.systemd_socket_units();
+                    // systemd starts no socket while its service runs, and the sockets of an
+                    // earlier install may not be the ones of this one.
+                    if !socket_units.is_empty() || !installed_sockets.is_empty() {
+                        let _ =
+                            run_command(say, execute, "systemctl", &["--user", "stop", &unit_name]);
+                    }
+                    remove_socket_units(units_dir, &installed_sockets, say, execute)?;
                     write_service_file(units_dir, &unit, &service.systemd_unit())?;
+                    for socket_unit in &socket_units {
+                        let path = units_dir.join(&socket_unit.name);
+                        write_service_file(units_dir, &path, &socket_unit.text)?;
+                    }
                     run_command(say, execute, "systemctl", &["--user", "daemon-reload"])?;
+                    for socket_unit in &socket_units {
+                        run_command(
+                            say,
+                            execute,
+                            "systemctl",
+                            &["--user", "enable", "--now", &socket_unit.name],
+                        )?;
+                    }
                     run_command(say, execute, "systemctl", &["--user", "enable", &unit_name])?;
                     run_command(
                         say,
@@ -198,6 +242,12 @@ fn apply(
                         &["--user", "restart", &unit_name],
                     )?;
                     say(format!("installed {}", unit.display()));
+                    for socket_unit in &socket_units {
+                        say(format!(
+                            "installed {}",
+                            units_dir.join(&socket_unit.name).display()
+                        ));
+                    }
                     say(format!("logs: journalctl --user -u {unit_name}"));
                     say(
                         "user services stop when you log out, unless lingering is on: loginctl \
@@ -213,6 +263,7 @@ fn apply(
                         "systemctl",
                         &["--user", "disable", "--now", &unit_name],
                     );
+                    remove_socket_units(units_dir, &installed_sockets, say, execute)?;
                     remove_service_file(&unit)?;
                     run_command(say, execute, "systemctl", &["--user", "daemon-reload"])?;
                     say(format!("removed {}", unit.display()));
@@ -230,8 +281,11 @@ fn apply(
             let domain = format!("gui/{user_id}");
             let target = format!("{domain}/{}", gr_service_definition::NAME);
             match action {
-                Action::Install => {
+                Action::Install { .. } => {
                     let service = definition(false)?;
+                    if service.sockets.is_some() {
+                        return Err(Error::SocketActivationUnsupported);
+                    }
                     let log =
                         home.join(format!("Library/Logs/{}.log", gr_service_definition::NAME));
                     // An agent loaded already has to go before the new one can come in.
@@ -260,13 +314,35 @@ fn apply(
     Ok(())
 }
 
+/// Stops and disables the socket units named `names` in `units_dir`, and removes their files.
+fn remove_socket_units(
+    units_dir: &std::path::Path,
+    names: &[String],
+    say: &mut dyn FnMut(String),
+    execute: ExecuteFn<'_>,
+) -> Result<(), FileError> {
+    for name in names {
+        // A socket that isn't listened on or enabled is fine to remove all the same.
+        let _ = run_command(
+            say,
+            execute,
+            "systemctl",
+            &["--user", "disable", "--now", name],
+        );
+        remove_service_file(&units_dir.join(name))?;
+    }
+    Ok(())
+}
+
 /// What the service runs: this binary with `config_path`, both as absolute paths. With
 /// `pass_agent`, the current SSH agent socket goes along, unless the configuration names an
-/// agent of its own.
+/// agent of its own. With `socket_activation`, the service manager listens where the
+/// configuration has the reflector listen.
 fn definition(
     config_path: &std::path::Path,
     pass_agent: bool,
     stop_timeout: gr_nonzero_duration::NonZeroDuration,
+    socket_activation: bool,
 ) -> Result<gr_service_definition::Definition, DefinitionError> {
     let config = gr_config_loader::load(config_path)?;
     let exe = std::env::current_exe()
@@ -296,9 +372,22 @@ fn definition(
     } else {
         None
     };
+    let sockets = if socket_activation {
+        Some(gr_service_definition::HandedSockets {
+            ssh: config.listen,
+            metrics: config.metrics_listen,
+            control: gr_config_loader::control_socket(&config)?,
+        })
+    } else {
+        None
+    };
+    let control_socket = sockets
+        .as_ref()
+        .and_then(|sockets| sockets.control.as_ref());
     for path in [&exe, &config_path]
         .into_iter()
         .chain(agent_socket.as_ref())
+        .chain(control_socket)
     {
         if path.to_string_lossy().chars().any(char::is_control) {
             return Err(DefinitionError::ControlCharacter(path.clone()));
@@ -309,6 +398,7 @@ fn definition(
         config: config_path,
         agent_socket,
         stop_timeout,
+        sockets,
     })
 }
 

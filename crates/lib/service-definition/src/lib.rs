@@ -41,6 +41,43 @@ pub struct Definition {
 
     /// How long the service manager waits for the reflector to stop before it kills it.
     pub stop_timeout: gr_nonzero_duration::NonZeroDuration,
+
+    /// The sockets the service manager listens on and hands the reflector, if it is to: socket
+    /// activation. Without them the reflector listens for itself.
+    pub sockets: Option<HandedSockets>,
+}
+
+/// What the service manager listens on for the reflector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedSockets {
+    /// The address of the SSH server.
+    pub ssh: std::net::SocketAddr,
+
+    /// The address the metrics are served on, if they are served.
+    pub metrics: Option<std::net::SocketAddr>,
+
+    /// The path of the control API's socket, if the API is served.
+    pub control: Option<std::path::PathBuf>,
+}
+
+/// A systemd socket unit: its file's name, and its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemdSocketUnit {
+    /// The unit's name, with its suffix.
+    pub name: String,
+
+    /// The unit's text.
+    pub text: String,
+}
+
+/// The names of the systemd socket units a service can have: for the SSH server, the metrics
+/// and the control API, in that order.
+pub fn systemd_socket_unit_names() -> [String; 3] {
+    [
+        format!("{NAME}.socket"),
+        format!("{NAME}-{}.socket", gr_socket_activation::METRICS_NAME),
+        format!("{NAME}-{}.socket", gr_socket_activation::CONTROL_NAME),
+    ]
 }
 
 impl Definition {
@@ -66,15 +103,31 @@ impl Definition {
             })
             .unwrap_or_default();
         let stop_timeout = self.stop_timeout.get().as_secs();
+        // The sockets are named in full: systemd hands a service the socket unit of its own
+        // name unasked, and the others only if the service names them.
+        let socket_units = self
+            .systemd_socket_units()
+            .iter()
+            .map(|unit| unit.name.clone())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let (requires, sockets) = if socket_units.is_empty() {
+            (String::new(), String::new())
+        } else {
+            (
+                format!("Requires={socket_units}\nAfter={socket_units}\n"),
+                format!("Sockets={socket_units}\n"),
+            )
+        };
         indoc::formatdoc!(
             "
             [Unit]
             Description=git-reflector: a git proxy for git over SSH
             After=network.target
-
+            {requires}
             [Service]
             ExecStart={exec}
-            {environment}Restart=on-failure
+            {environment}{sockets}Restart=on-failure
             TimeoutStopSec={stop_timeout}
 
             [Install]
@@ -82,6 +135,59 @@ impl Definition {
             ",
             exec = exec.join(" "),
         )
+    }
+
+    /// The systemd socket units that listen for the service, if the service manager is to.
+    pub fn systemd_socket_units(&self) -> Vec<SystemdSocketUnit> {
+        let Some(sockets) = &self.sockets else {
+            return Vec::new();
+        };
+        let [ssh_unit, metrics_unit, control_unit] = systemd_socket_unit_names();
+        let unit = |name: String, what: &str, listen: String, fd_name: &str, extra: &str| {
+            let text = indoc::formatdoc!(
+                "
+                [Unit]
+                Description=git-reflector: the socket of {what}
+
+                [Socket]
+                ListenStream={listen}
+                FileDescriptorName={fd_name}
+                Service={NAME}.service
+                {extra}
+                [Install]
+                WantedBy=sockets.target
+                ",
+                listen = listen.replace('%', "%%"),
+            );
+            SystemdSocketUnit { name, text }
+        };
+        let mut units = vec![unit(
+            ssh_unit,
+            "its SSH server",
+            sockets.ssh.to_string(),
+            gr_socket_activation::SSH_NAME,
+            "",
+        )];
+        if let Some(metrics) = sockets.metrics {
+            units.push(unit(
+                metrics_unit,
+                "its metrics",
+                metrics.to_string(),
+                gr_socket_activation::METRICS_NAME,
+                "",
+            ));
+        }
+        if let Some(control) = &sockets.control {
+            // The control API is its user's alone, as the socket the reflector makes is.
+            units.push(unit(
+                control_unit,
+                "its control API",
+                control.display().to_string(),
+                gr_socket_activation::CONTROL_NAME,
+                "SocketMode=0600\nDirectoryMode=0700\nRemoveOnStop=yes\n",
+            ));
+        }
+        units
     }
 
     /// The launchd agent that runs the service, logging to `log`.
@@ -173,6 +279,7 @@ mod tests {
             config: "/home/a b/.config/git-reflector/100%\"$x\\.toml".into(),
             agent_socket: agent_socket.map(Into::into),
             stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
+            sockets: None,
         }
     }
 
@@ -205,6 +312,7 @@ mod tests {
             config: "/etc/git-reflector/config.toml".into(),
             agent_socket: Some("/run/user/1000/ssh-agent.socket".into()),
             stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
+            sockets: None,
         }
     }
 
@@ -226,6 +334,80 @@ mod tests {
                 [Install]
                 WantedBy=default.target
             "#}
+        );
+    }
+
+    #[test]
+    fn the_systemd_units_of_a_socket_activated_service() {
+        let mut definition = plain_definition();
+        // Without sockets there are no socket units.
+        assert_eq!(definition.systemd_socket_units(), []);
+        definition.sockets = Some(super::HandedSockets {
+            ssh: "127.0.0.1:2222".parse().unwrap(),
+            metrics: Some("[::1]:9418".parse().unwrap()),
+            control: Some("/run/user/1000/git-reflector/100%.sock".into()),
+        });
+        let units = definition.systemd_socket_units();
+        let names: Vec<&str> = units.iter().map(|unit| unit.name.as_str()).collect();
+        assert_eq!(names, super::systemd_socket_unit_names());
+        assert_eq!(
+            units[0].text,
+            indoc::indoc! {"
+                [Unit]
+                Description=git-reflector: the socket of its SSH server
+
+                [Socket]
+                ListenStream=127.0.0.1:2222
+                FileDescriptorName=ssh
+                Service=git-reflector.service
+
+                [Install]
+                WantedBy=sockets.target
+            "}
+        );
+        assert!(
+            units[1]
+                .text
+                .contains("ListenStream=[::1]:9418\nFileDescriptorName=metrics\n")
+        );
+        assert_eq!(
+            units[2].text,
+            indoc::indoc! {"
+                [Unit]
+                Description=git-reflector: the socket of its control API
+
+                [Socket]
+                ListenStream=/run/user/1000/git-reflector/100%%.sock
+                FileDescriptorName=control
+                Service=git-reflector.service
+                SocketMode=0600
+                DirectoryMode=0700
+                RemoveOnStop=yes
+
+                [Install]
+                WantedBy=sockets.target
+            "}
+        );
+        // The service names its sockets, and waits for them.
+        let all = "git-reflector.socket git-reflector-metrics.socket git-reflector-control.socket";
+        let service = definition.systemd_unit();
+        for line in [
+            format!("After=network.target\nRequires={all}\nAfter={all}\n\n[Service]\n"),
+            format!("Sockets={all}\nRestart=on-failure\n"),
+        ] {
+            assert!(service.contains(&line), "{line}{service}");
+        }
+        // Only what is served has a socket.
+        definition.sockets = Some(super::HandedSockets {
+            ssh: "127.0.0.1:2222".parse().unwrap(),
+            metrics: None,
+            control: None,
+        });
+        assert_eq!(definition.systemd_socket_units().len(), 1);
+        assert!(
+            definition
+                .systemd_unit()
+                .contains("Sockets=git-reflector.socket\n")
         );
     }
 

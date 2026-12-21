@@ -84,3 +84,22 @@ async fn a_socket_is_its_users_alone_and_one_left_behind_is_taken_over() {
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept");
     let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_socket_handed_down_serves_its_files_owner() {
+    let path = place("handed-down");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let made = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let mut listener = super::Listener::from_handed_down(made).unwrap();
+    let serving = tokio::spawn(async move {
+        let mut stream = listener.accept().await;
+        stream.write_all(b"pong").await.unwrap();
+    });
+    let mut stream = super::connect(&path).await.unwrap();
+    let mut answer = [0_u8; 4];
+    stream.read_exact(&mut answer).await.unwrap();
+    assert_eq!(&answer, b"pong");
+    serving.await.unwrap();
+    let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+}

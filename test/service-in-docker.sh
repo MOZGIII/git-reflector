@@ -20,7 +20,7 @@ docker run -d --rm --name "$NAME" \
     mount -o remount,rw /sys/fs/cgroup
     apt-get update -qq >/dev/null
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-      systemd systemd-sysv dbus dbus-user-session libpam-systemd >/dev/null
+      systemd systemd-sysv dbus dbus-user-session libpam-systemd iproute2 >/dev/null
     exec /sbin/init
   ' >/dev/null
 trap 'docker kill "$NAME" >/dev/null 2>&1 || true' EXIT

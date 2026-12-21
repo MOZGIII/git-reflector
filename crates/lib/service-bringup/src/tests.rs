@@ -32,6 +32,19 @@ fn definition() -> gr_service_definition::Definition {
         config: "/etc/git-reflector/config.toml".into(),
         agent_socket: None,
         stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
+        sockets: None,
+    }
+}
+
+/// What a service runs whose sockets the service manager listens on.
+fn socket_activated_definition() -> gr_service_definition::Definition {
+    gr_service_definition::Definition {
+        sockets: Some(gr_service_definition::HandedSockets {
+            ssh: "127.0.0.1:2222".parse().unwrap(),
+            metrics: None,
+            control: Some("/run/user/1000/git-reflector/control.sock".into()),
+        }),
+        ..definition()
     }
 }
 
@@ -52,6 +65,17 @@ struct Applied {
 
 /// Does `action` on `host`, with a service manager whose commands fail when `fails` says so.
 fn apply(host: &super::Host, action: super::Action, fails: &dyn Fn(&str) -> bool) -> Applied {
+    apply_definition(host, action, &definition(), fails)
+}
+
+/// Does `action` on `host` for a service that runs `definition`, with a service manager whose
+/// commands fail when `fails` says so.
+fn apply_definition(
+    host: &super::Host,
+    action: super::Action,
+    definition: &gr_service_definition::Definition,
+    fails: &dyn Fn(&str) -> bool,
+) -> Applied {
     let mut commands = Vec::new();
     let mut said = Vec::new();
     let pass_agent = std::cell::RefCell::new(Vec::new());
@@ -60,7 +84,7 @@ fn apply(host: &super::Host, action: super::Action, fails: &dyn Fn(&str) -> bool
         action,
         &|pass| {
             pass_agent.borrow_mut().push(pass);
-            Ok(definition())
+            Ok(definition.clone())
         },
         &mut |line| said.push(line),
         &mut |program, args| {
@@ -90,7 +114,13 @@ fn systemd_install_writes_the_unit_and_starts_it() {
     let host = super::Host::Systemd {
         units_dir: units_dir.clone(),
     };
-    let applied = apply(&host, super::Action::Install, &|_| false);
+    let applied = apply(
+        &host,
+        super::Action::Install {
+            socket_activation: false,
+        },
+        &|_| false,
+    );
     applied.result.unwrap();
     assert_eq!(applied.pass_agent, [true]);
     assert_eq!(
@@ -122,13 +152,119 @@ fn systemd_install_writes_the_unit_and_starts_it() {
 }
 
 #[test]
+fn systemd_install_with_socket_activation_writes_the_sockets_and_goes_back() {
+    let dir = TempDir::new("systemd-sockets");
+    let units_dir = dir.path().join("systemd/user");
+    let host = super::Host::Systemd {
+        units_dir: units_dir.clone(),
+    };
+    let install = super::Action::Install {
+        socket_activation: true,
+    };
+    let service = socket_activated_definition();
+    let applied = apply_definition(&host, install, &service, &|command| {
+        // The service isn't there to stop yet, which is fine.
+        command.contains(" stop ")
+    });
+    applied.result.unwrap();
+    assert_eq!(
+        applied.commands,
+        [
+            "systemctl --user stop git-reflector.service",
+            "systemctl --user daemon-reload",
+            "systemctl --user enable --now git-reflector.socket",
+            "systemctl --user enable --now git-reflector-control.socket",
+            "systemctl --user enable git-reflector.service",
+            "systemctl --user restart git-reflector.service",
+        ]
+    );
+    let units = service.systemd_socket_units();
+    assert_eq!(units.len(), 2);
+    for unit in &units {
+        let path = units_dir.join(&unit.name);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), unit.text);
+        let line = format!("installed {}", path.display());
+        assert!(applied.said.contains(&line), "{line} {:?}", applied.said);
+    }
+    assert_eq!(
+        std::fs::read_to_string(units_dir.join("git-reflector.service")).unwrap(),
+        service.systemd_unit()
+    );
+
+    // An install without socket activation takes the sockets of the earlier one away.
+    let applied = apply(
+        &host,
+        super::Action::Install {
+            socket_activation: false,
+        },
+        &|_| false,
+    );
+    applied.result.unwrap();
+    assert_eq!(
+        applied.commands,
+        [
+            "systemctl --user stop git-reflector.service",
+            "systemctl --user disable --now git-reflector.socket",
+            "systemctl --user disable --now git-reflector-control.socket",
+            "systemctl --user daemon-reload",
+            "systemctl --user enable git-reflector.service",
+            "systemctl --user restart git-reflector.service",
+        ]
+    );
+    for unit in &units {
+        assert!(!units_dir.join(&unit.name).exists());
+    }
+
+    // An uninstall takes them away with the service.
+    apply_definition(&host, install, &service, &|_| false)
+        .result
+        .unwrap();
+    let applied = apply(&host, super::Action::Uninstall, &|_| false);
+    applied.result.unwrap();
+    assert_eq!(
+        applied.commands,
+        [
+            "systemctl --user disable --now git-reflector.service",
+            "systemctl --user disable --now git-reflector.socket",
+            "systemctl --user disable --now git-reflector-control.socket",
+            "systemctl --user daemon-reload",
+        ]
+    );
+    assert_eq!(std::fs::read_dir(&units_dir).unwrap().count(), 0);
+}
+
+#[test]
+fn launchd_install_refuses_socket_activation() {
+    let dir = TempDir::new("launchd-sockets");
+    let host = super::Host::Launchd {
+        home: dir.path().to_owned(),
+        user_id: 501,
+    };
+    let install = super::Action::Install {
+        socket_activation: true,
+    };
+    let applied = apply_definition(&host, install, &socket_activated_definition(), &|_| false);
+    assert!(matches!(
+        applied.result,
+        Err(super::Error::SocketActivationUnsupported)
+    ));
+    // Nothing was touched.
+    assert_eq!(applied.commands, [""; 0]);
+    assert!(!dir.path().join("Library").exists());
+}
+
+#[test]
 fn systemd_install_stops_at_a_failing_command() {
     let dir = TempDir::new("systemd-install-fails");
     let units_dir = dir.path().to_owned();
     let host = super::Host::Systemd { units_dir };
-    let applied = apply(&host, super::Action::Install, &|command| {
-        command.contains("enable")
-    });
+    let applied = apply(
+        &host,
+        super::Action::Install {
+            socket_activation: false,
+        },
+        &|command| command.contains("enable"),
+    );
     assert!(matches!(
         applied.result,
         Err(super::Error::Command(super::RunCommandError::NotRun { .. }))
@@ -191,9 +327,13 @@ fn launchd_install_replaces_the_agent() {
         user_id: 501,
     };
     // Nothing is loaded yet, so the bootout fails, which is fine.
-    let applied = apply(&host, super::Action::Install, &|command| {
-        command.contains("bootout")
-    });
+    let applied = apply(
+        &host,
+        super::Action::Install {
+            socket_activation: false,
+        },
+        &|command| command.contains("bootout"),
+    );
     applied.result.unwrap();
     assert_eq!(applied.pass_agent, [false]);
     let plist = home.join("Library/LaunchAgents/git-reflector.plist");

@@ -16,6 +16,7 @@ gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
 gr-repo-url = { workspace = true }
 gr-service-bringup = { workspace = true }
+gr-socket-activation = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-server-bringup = { workspace = true }
 gr-starter-config = { workspace = true }
