@@ -69,6 +69,24 @@ pub trait Settings: std::fmt::Debug + Send + Sync {
         rewrite: gr_control_state::Rewrite,
     ) -> SettingsFuture<'a, ChangeLayerError>;
 
+    /// Makes `host` what `layer` knows about the upstream host `name`, in place of what it
+    /// knew.
+    fn set_host<'a>(
+        &'a self,
+        layer: &'a str,
+        name: &'a str,
+        host: gr_control_state::Host,
+    ) -> SettingsFuture<'a, ChangeLayerError>;
+
+    /// Makes `credentials` the list of upstream credentials `layer` has under `name`, in
+    /// place of the one it had.
+    fn set_upstream_credentials<'a>(
+        &'a self,
+        layer: &'a str,
+        name: &'a str,
+        credentials: Vec<gr_control_state::Credential>,
+    ) -> SettingsFuture<'a, ChangeLayerError>;
+
     /// Empties `layer`.
     fn clear_layer<'a>(&'a self, layer: &'a str) -> SettingsFuture<'a, ChangeLayerError>;
 
@@ -287,6 +305,62 @@ async fn add_rewrite(
                 url: body.url,
             };
             settings_answer(api.settings.add_rewrite(&path.layer, rewrite)).await
+        }
+        Err(rejection) => invalid_body(&rejection),
+    }
+}
+
+/// What the path of a host in a layer names.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+struct LayerHostPath {
+    /// The layer's name, as the state's settings have it.
+    layer: String,
+
+    /// The host's name or address, as repository URLs spell it, with a port if the entry is
+    /// for one port.
+    host: String,
+}
+
+/// `PUT` [`gr_control_http_types::LAYER_HOST_PATH`]: sets what a layer knows about a host.
+async fn set_host(
+    axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Path(path): axum::extract::Path<LayerHostPath>,
+    body: Result<axum::Json<gr_control_state::Host>, axum::extract::rejection::JsonRejection>,
+) -> axum::response::Response {
+    match body {
+        Ok(axum::Json(host)) => {
+            settings_answer(api.settings.set_host(&path.layer, &path.host, host)).await
+        }
+        Err(rejection) => invalid_body(&rejection),
+    }
+}
+
+/// What the path of a list of upstream credentials in a layer names.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+struct LayerCredentialsPath {
+    /// The layer's name, as the state's settings have it.
+    layer: String,
+
+    /// The list's name, which access rules name it by.
+    name: String,
+}
+
+/// `PUT` [`gr_control_http_types::LAYER_UPSTREAM_CREDENTIALS_PATH`]: sets a layer's list of
+/// upstream credentials of a name.
+async fn set_upstream_credentials(
+    axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Path(path): axum::extract::Path<LayerCredentialsPath>,
+    body: Result<
+        axum::Json<Vec<gr_control_state::Credential>>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> axum::response::Response {
+    match body {
+        Ok(axum::Json(credentials)) => {
+            let change =
+                api.settings
+                    .set_upstream_credentials(&path.layer, &path.name, credentials);
+            settings_answer(change).await
         }
         Err(rejection) => invalid_body(&rejection),
     }
@@ -664,6 +738,41 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                              before those of the layers below it.",
                         )
                         .input::<axum::Json<gr_control_http_types::AddRewrite>>(),
+                )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::LAYER_HOST_PATH,
+            aide::axum::routing::put_with(set_host, |operation| {
+                settings_responses(
+                    operation
+                        .id("setHost")
+                        .summary("Sets what a layer knows about an upstream host")
+                        .description(
+                            "Sets how the reflector treats an upstream host's repository paths, \
+                             and the host keys it trusts for it, in a layer. The entry takes \
+                             the place of the layer's own for the host, and of the entries of \
+                             the layers below.",
+                        )
+                        .input::<axum::Json<gr_control_state::Host>>(),
+                )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::LAYER_UPSTREAM_CREDENTIALS_PATH,
+            aide::axum::routing::put_with(set_upstream_credentials, |operation| {
+                settings_responses(
+                    operation
+                        .id("setUpstreamCredentials")
+                        .summary("Sets a layer's list of upstream credentials of a name")
+                        .description(
+                            "Sets the credentials the reflector logs in to upstreams with under \
+                             a name that access rules use, in a layer. A credential names a \
+                             key the SSH agent holds or a key file on the reflector's host; no \
+                             key is sent. The list takes the place of the layer's own of that \
+                             name, and of the lists of the layers below.",
+                        )
+                        .input::<axum::Json<Vec<gr_control_state::Credential>>>(),
                 )
             }),
         )

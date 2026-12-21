@@ -245,8 +245,9 @@ control API at all, the request is refused at once.
 The settings are layers, one over the other. The `config` layer is the configuration file, and
 changes when the file does. The `runtime` layer is what requests to the API put there, and lasts
 until it is emptied or the reflector stops. A layer adds to the ones below: an identity gets its
-keys from every layer, and a layer's access rules and rewrites are tried before those of the
-layers below.
+keys from every layer, a layer's access rules and rewrites are tried before those of the layers
+below, and a layer's entry for a host or a list of upstream credentials takes the place of the
+entry of that name below.
 The state shows what the layers come to, with the layer each key and rule is from. A change is
 checked with everything else, and one the settings wouldn't be valid with isn't made.
 
@@ -262,6 +263,8 @@ checked with everything else, and one the settings wouldn't be valid with isn't 
 | `DELETE /layers/{layer}/identities/{identity}` | Takes an identity out of a layer; in `config` this writes the configuration file, unless the file wouldn't be valid without the identity |
 | `POST /layers/runtime/repositories` | Adds an access rule to the runtime layer, ahead of its others |
 | `POST /layers/runtime/rewrites` | Adds a rewrite from a request path to an upstream URL to the runtime layer, ahead of its others |
+| `PUT /layers/runtime/hosts/{host}` | Sets what the runtime layer knows about an upstream host, in place of the configuration file's entry for it |
+| `PUT /layers/runtime/upstream-credentials/{name}` | Sets the runtime layer's list of upstream credentials of a name, in place of the configuration file's; a credential names an agent key or a key file on the reflector's host, and no key is sent |
 | `DELETE /layers/runtime` | Empties the runtime layer |
 | `POST /reset` | Puts the settings back to the configuration file's: empties the runtime layer and reads the file anew, with connections and transfers going on |
 | `GET /metrics` | The metrics, in the Prometheus text format, whether or not `metrics_listen` is set |
@@ -279,7 +282,7 @@ one run of the reflector, and revisions and transfer names mean nothing across r
 built from this code. The `git-reflector control` subcommands use the API and print JSON:
 `state`, `follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`,
 `add-key <layer> <identity> <key>`, `remove-identity <layer> <identity>`, `add-rule`,
-`add-rewrite <path> <url>`, `clear`, `reset`
+`add-rewrite <path> <url>`, `set-host <name>`, `set-credentials <name> <json>`, `clear`, `reset`
 and `metrics [--json]`; and `curl --unix-socket control.sock
 http://localhost/state` reads it with no client at all.
 

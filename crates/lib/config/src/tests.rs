@@ -447,6 +447,25 @@ fn a_layer_adds_keys_and_puts_its_rules_first() {
             path: "/tmp/*".to_owned(),
             url: "git@github.com:myorg/*".to_owned(),
         }],
+        hosts: [(
+            "new.example".to_owned(),
+            crate::file::Host {
+                case: Some(crate::file::Case::Insensitive),
+                leading_slash: None,
+                git_suffix: None,
+                keys: Vec::new(),
+            },
+        )]
+        .into(),
+        upstream_credentials: [(
+            "me".to_owned(),
+            vec![crate::file::Credential {
+                agent: Some("*".to_owned()),
+                key_file: None,
+                passphrase_env: None,
+            }],
+        )]
+        .into(),
     };
     let merged = base.clone().with_layer(&layer);
     let mut alice = own_keys.clone();
@@ -461,6 +480,21 @@ fn a_layer_adds_keys_and_puts_its_rules_first() {
     assert_eq!(merged.rewrites.len(), base.rewrites.len() + 1);
     assert_eq!(merged.rewrites[0].path, "/tmp/*");
     assert_eq!(merged.rewrites[1..], base.rewrites);
+    // A host of the layer's own is added, and its list takes the place of the one named so.
+    assert_eq!(merged.hosts.len(), base.hosts.len() + 1);
+    assert!(merged.hosts.contains_key("new.example"));
+    assert_eq!(
+        merged.upstream_credentials.len(),
+        base.upstream_credentials.len()
+    );
+    assert_eq!(
+        merged.upstream_credentials["me"],
+        layer.upstream_credentials["me"]
+    );
+    assert_ne!(
+        merged.upstream_credentials["me"],
+        base.upstream_credentials["me"]
+    );
 
     // An empty layer changes nothing.
     assert_eq!(

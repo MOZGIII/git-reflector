@@ -208,6 +208,30 @@ impl super::Settings for FakeSettings {
         )))
     }
 
+    fn set_host<'a>(
+        &'a self,
+        layer: &'a str,
+        name: &'a str,
+        host: gr_control_state::Host,
+    ) -> super::SettingsFuture<'a, super::ChangeLayerError> {
+        Box::pin(std::future::ready(self.change(
+            layer,
+            format!("set host {name} {:?} {}", host.case, host.keys.len()),
+        )))
+    }
+
+    fn set_upstream_credentials<'a>(
+        &'a self,
+        layer: &'a str,
+        name: &'a str,
+        credentials: Vec<gr_control_state::Credential>,
+    ) -> super::SettingsFuture<'a, super::ChangeLayerError> {
+        Box::pin(std::future::ready(self.change(
+            layer,
+            format!("set credentials {name} {}", credentials.len()),
+        )))
+    }
+
     fn clear_layer<'a>(
         &'a self,
         layer: &'a str,
@@ -363,10 +387,12 @@ async fn the_description_names_every_path_and_the_messages() {
         paths.keys().collect::<Vec<_>>(),
         [
             "/layers/{layer}",
+            "/layers/{layer}/hosts/{host}",
             "/layers/{layer}/identities/{identity}",
             "/layers/{layer}/identities/{identity}/keys",
             "/layers/{layer}/repositories",
             "/layers/{layer}/rewrites",
+            "/layers/{layer}/upstream-credentials/{name}",
             "/metrics",
             "/prompts/{id}",
             "/reset",
@@ -645,6 +671,18 @@ async fn changes_to_the_settings_are_asked_for_and_answered_with_their_revision(
             "/layers/runtime/rewrites",
             Some("{\"path\":\"/t/*\",\"url\":\"git@github.com:org/*\"}"),
             "add rewrite /t/* git@github.com:org/*",
+        ),
+        (
+            "PUT",
+            "/layers/runtime/hosts/git.example:2222",
+            Some("{\"case\":\"insensitive\",\"keys\":[\"ssh-ed25519 AAAA\"]}"),
+            "set host git.example:2222 Some(Insensitive) 1",
+        ),
+        (
+            "PUT",
+            "/layers/runtime/upstream-credentials/deploy",
+            Some("[{\"agent\":\"*\"},{\"key_file\":\"k\",\"passphrase_env\":\"P\"}]"),
+            "set credentials deploy 2",
         ),
         ("DELETE", "/layers/runtime", None, "clear"),
         ("POST", "/reset", None, "reset"),

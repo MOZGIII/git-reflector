@@ -18,12 +18,20 @@ pub fn view(
             source: gr_control_state::LayerSource::File {
                 path: config_path.display().to_string(),
             },
-            items: keys(&file.identities) + file.repositories.len() + file.rewrites.len(),
+            items: keys(&file.identities)
+                + file.repositories.len()
+                + file.rewrites.len()
+                + file.hosts.len()
+                + file.upstream_credentials.len(),
         },
         gr_control_state::Layer {
             name: gr_control_http_types::RUNTIME_LAYER.to_owned(),
             source: gr_control_state::LayerSource::Runtime,
-            items: keys(&runtime.identities) + runtime.repositories.len() + runtime.rewrites.len(),
+            items: keys(&runtime.identities)
+                + runtime.repositories.len()
+                + runtime.rewrites.len()
+                + runtime.hosts.len()
+                + runtime.upstream_credentials.len(),
         },
     ];
     let mut identities = std::collections::BTreeMap::<String, Vec<_>>::new();
@@ -91,11 +99,43 @@ pub fn view(
         gr_control_http_types::CONFIG_LAYER,
         &file.rewrites,
     ));
+    // A host or a list of the runtime layer takes the place of the file's of the same name.
+    let mut hosts = std::collections::BTreeMap::new();
+    let mut upstream_credentials = std::collections::BTreeMap::new();
+    for (layer, layer_hosts, layer_credentials) in [
+        (
+            gr_control_http_types::CONFIG_LAYER,
+            &file.hosts,
+            &file.upstream_credentials,
+        ),
+        (
+            gr_control_http_types::RUNTIME_LAYER,
+            &runtime.hosts,
+            &runtime.upstream_credentials,
+        ),
+    ] {
+        for (name, host) in layer_hosts {
+            let shown = gr_control_state::LayeredHost {
+                layer: layer.to_owned(),
+                host: shown_host(host),
+            };
+            hosts.insert(name.clone(), shown);
+        }
+        for (name, credentials) in layer_credentials {
+            let shown = gr_control_state::LayeredCredentials {
+                layer: layer.to_owned(),
+                credentials: credentials.iter().map(shown_credential).collect(),
+            };
+            upstream_credentials.insert(name.clone(), shown);
+        }
+    }
     gr_control_state::Settings {
         layers,
         identities,
         repositories,
         rewrites,
+        hosts,
+        upstream_credentials,
     }
 }
 
@@ -307,6 +347,55 @@ impl<Layers: self::Layers> gr_control_http::Settings for Settings<Layers> {
         })
     }
 
+    fn set_host<'a>(
+        &'a self,
+        layer: &'a str,
+        name: &'a str,
+        host: gr_control_state::Host,
+    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
+        Box::pin(async move {
+            match layer {
+                gr_control_http_types::CONFIG_LAYER => {
+                    Err(file_layer_does_not_take("setting a host in it"))
+                }
+                gr_control_http_types::RUNTIME_LAYER => Ok(self
+                    .add_to_runtime(|runtime| {
+                        runtime.hosts.insert(name.to_owned(), written_host(host));
+                    })
+                    .await?),
+                other => Err(gr_control_http::ChangeLayerError::NoSuchLayer(
+                    other.to_owned(),
+                )),
+            }
+        })
+    }
+
+    fn set_upstream_credentials<'a>(
+        &'a self,
+        layer: &'a str,
+        name: &'a str,
+        credentials: Vec<gr_control_state::Credential>,
+    ) -> gr_control_http::SettingsFuture<'a, gr_control_http::ChangeLayerError> {
+        Box::pin(async move {
+            match layer {
+                gr_control_http_types::CONFIG_LAYER => Err(file_layer_does_not_take(
+                    "setting upstream credentials in it",
+                )),
+                gr_control_http_types::RUNTIME_LAYER => Ok(self
+                    .add_to_runtime(|runtime| {
+                        let written = credentials.into_iter().map(written_credential).collect();
+                        runtime
+                            .upstream_credentials
+                            .insert(name.to_owned(), written);
+                    })
+                    .await?),
+                other => Err(gr_control_http::ChangeLayerError::NoSuchLayer(
+                    other.to_owned(),
+                )),
+            }
+        })
+    }
+
     fn clear_layer<'a>(
         &'a self,
         layer: &'a str,
@@ -344,5 +433,65 @@ fn written_rule(rule: gr_control_state::RepositoryRule) -> gr_config::file::Repo
         push_refs: rule.push_refs,
         allow_delete: rule.allow_delete,
         confirm: rule.confirm,
+    }
+}
+
+/// `host`, a configuration file's entry, as the state shows one.
+fn shown_host(host: &gr_config::file::Host) -> gr_control_state::Host {
+    gr_control_state::Host {
+        case: host.case.map(|case| match case {
+            gr_config::file::Case::Sensitive => gr_control_state::Case::Sensitive,
+            gr_config::file::Case::Insensitive => gr_control_state::Case::Insensitive,
+        }),
+        leading_slash: host.leading_slash.map(|leading_slash| match leading_slash {
+            gr_config::file::LeadingSlash::Significant => {
+                gr_control_state::Significance::Significant
+            }
+            gr_config::file::LeadingSlash::Ignored => gr_control_state::Significance::Ignored,
+        }),
+        git_suffix: host.git_suffix.map(|git_suffix| match git_suffix {
+            gr_config::file::GitSuffix::Significant => gr_control_state::Significance::Significant,
+            gr_config::file::GitSuffix::Ignored => gr_control_state::Significance::Ignored,
+        }),
+        keys: host.keys.clone(),
+    }
+}
+
+/// `host` as a configuration file writes one.
+fn written_host(host: gr_control_state::Host) -> gr_config::file::Host {
+    gr_config::file::Host {
+        case: host.case.map(|case| match case {
+            gr_control_state::Case::Sensitive => gr_config::file::Case::Sensitive,
+            gr_control_state::Case::Insensitive => gr_config::file::Case::Insensitive,
+        }),
+        leading_slash: host.leading_slash.map(|leading_slash| match leading_slash {
+            gr_control_state::Significance::Significant => {
+                gr_config::file::LeadingSlash::Significant
+            }
+            gr_control_state::Significance::Ignored => gr_config::file::LeadingSlash::Ignored,
+        }),
+        git_suffix: host.git_suffix.map(|git_suffix| match git_suffix {
+            gr_control_state::Significance::Significant => gr_config::file::GitSuffix::Significant,
+            gr_control_state::Significance::Ignored => gr_config::file::GitSuffix::Ignored,
+        }),
+        keys: host.keys,
+    }
+}
+
+/// `credential`, a configuration file's entry, as the state shows one.
+fn shown_credential(credential: &gr_config::file::Credential) -> gr_control_state::Credential {
+    gr_control_state::Credential {
+        agent: credential.agent.clone(),
+        key_file: credential.key_file.clone(),
+        passphrase_env: credential.passphrase_env.clone(),
+    }
+}
+
+/// `credential` as a configuration file writes one.
+fn written_credential(credential: gr_control_state::Credential) -> gr_config::file::Credential {
+    gr_config::file::Credential {
+        agent: credential.agent,
+        key_file: credential.key_file,
+        passphrase_env: credential.passphrase_env,
     }
 }

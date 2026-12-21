@@ -327,6 +327,40 @@ impl Client {
             .await
     }
 
+    /// Makes `host` what the layer `layer` of the settings knows about the upstream host
+    /// `name`.
+    pub async fn set_host(
+        &self,
+        layer: &str,
+        name: &str,
+        host: &gr_control_state::Host,
+    ) -> Result<gr_control_state::Revision, Error> {
+        let path = gr_control_http_types::LAYER_HOST_PATH
+            .replace("{layer}", &segment(layer))
+            .replace("{host}", &segment(name));
+        // The body is plain data, which always makes JSON.
+        let body = serde_json::to_string(host).unwrap_or_default();
+        self.change_settings(hyper::Method::PUT, &path, Some(body))
+            .await
+    }
+
+    /// Makes `credentials` the list of upstream credentials the layer `layer` of the settings
+    /// has under `name`.
+    pub async fn set_upstream_credentials(
+        &self,
+        layer: &str,
+        name: &str,
+        credentials: &[gr_control_state::Credential],
+    ) -> Result<gr_control_state::Revision, Error> {
+        let path = gr_control_http_types::LAYER_UPSTREAM_CREDENTIALS_PATH
+            .replace("{layer}", &segment(layer))
+            .replace("{name}", &segment(name));
+        // The body is plain data, which always makes JSON.
+        let body = serde_json::to_string(credentials).unwrap_or_default();
+        self.change_settings(hyper::Method::PUT, &path, Some(body))
+            .await
+    }
+
     /// Empties the layer `layer` of the settings.
     pub async fn clear_layer(&self, layer: &str) -> Result<gr_control_state::Revision, Error> {
         let path = gr_control_http_types::LAYER_PATH.replace("{layer}", &segment(layer));

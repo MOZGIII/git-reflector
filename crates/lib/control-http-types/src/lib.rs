@@ -44,6 +44,12 @@ pub const LAYER_REPOSITORIES_PATH: &str = "/layers/{layer}/repositories";
 /// The path of a layer's rewrites.
 pub const LAYER_REWRITES_PATH: &str = "/layers/{layer}/rewrites";
 
+/// The path of an upstream host in a layer.
+pub const LAYER_HOST_PATH: &str = "/layers/{layer}/hosts/{host}";
+
+/// The path of a named list of upstream credentials in a layer.
+pub const LAYER_UPSTREAM_CREDENTIALS_PATH: &str = "/layers/{layer}/upstream-credentials/{name}";
+
 /// The path that puts the settings back to what the configuration files say.
 pub const RESET_PATH: &str = "/reset";
 

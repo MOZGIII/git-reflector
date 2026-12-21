@@ -112,12 +112,21 @@ pub struct Layer {
     /// Rewrites from request paths to upstream URLs, in order, which come before the
     /// configuration's own.
     pub rewrites: Vec<Rewrite>,
+
+    /// Upstream hosts, by name: a host of the layer's own, or one in place of the
+    /// configuration's entry of that name.
+    pub hosts: std::collections::BTreeMap<String, Host>,
+
+    /// Named lists of upstream credentials: a list of the layer's own, or one in place of the
+    /// configuration's list of that name.
+    pub upstream_credentials: std::collections::BTreeMap<String, Vec<Credential>>,
 }
 
 impl Config {
     /// This configuration with `layer` over it. An identity gets the layer's keys after its
     /// own, less the ones it has already, and the layer's access rules and rewrites come
-    /// first, so that where both have one for a request, the layer's decides.
+    /// first, so that where both have one for a request, the layer's decides. A host or a
+    /// credential list of the layer takes the place of the configuration's of the same name.
     #[must_use]
     pub fn with_layer(mut self, layer: &Layer) -> Self {
         for (name, keys) in &layer.identities {
@@ -134,6 +143,13 @@ impl Config {
         let mut rewrites = layer.rewrites.clone();
         rewrites.append(&mut self.rewrites);
         self.rewrites = rewrites;
+        for (name, host) in &layer.hosts {
+            self.hosts.insert(name.clone(), host.clone());
+        }
+        for (name, credentials) in &layer.upstream_credentials {
+            self.upstream_credentials
+                .insert(name.clone(), credentials.clone());
+        }
         self
     }
 }

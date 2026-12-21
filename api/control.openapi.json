@@ -649,6 +649,236 @@
         }
       }
     },
+    "/layers/{layer}/hosts/{host}": {
+      "put": {
+        "summary": "Sets what a layer knows about an upstream host",
+        "description": "Sets how the reflector treats an upstream host's repository paths, and the host keys it trusts for it, in a layer. The entry takes the place of the layer's own for the host, and of the entries of the layers below.",
+        "operationId": "setHost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "host",
+            "description": "The host's name or address, as repository URLs spell it, with a port if the entry is\nfor one port.",
+            "required": true,
+            "schema": {
+              "description": "The host's name or address, as repository URLs spell it, with a port if the entry is\nfor one port.",
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "path",
+            "name": "layer",
+            "description": "The layer's name, as the state's settings have it.",
+            "required": true,
+            "schema": {
+              "description": "The layer's name, as the state's settings have it.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "description": "What the reflector knows about an upstream host.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Host"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "The body isn't what the path takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Expected request with `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "With the change the settings wouldn't be valid. They stay as they were.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The change is made, and in the state at this revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Applied"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such layer, or the layer doesn't have what was to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The layer doesn't take this kind of change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The change couldn't be made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/layers/{layer}/upstream-credentials/{name}": {
+      "put": {
+        "summary": "Sets a layer's list of upstream credentials of a name",
+        "description": "Sets the credentials the reflector logs in to upstreams with under a name that access rules use, in a layer. A credential names a key the SSH agent holds or a key file on the reflector's host; no key is sent. The list takes the place of the layer's own of that name, and of the lists of the layers below.",
+        "operationId": "setUpstreamCredentials",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "layer",
+            "description": "The layer's name, as the state's settings have it.",
+            "required": true,
+            "schema": {
+              "description": "The layer's name, as the state's settings have it.",
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "description": "The list's name, which access rules name it by.",
+            "required": true,
+            "schema": {
+              "description": "The list's name, which access rules name it by.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Credential"
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "The body isn't what the path takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Expected request with `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "With the change the settings wouldn't be valid. They stay as they were.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The change is made, and in the state at this revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Applied"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such layer, or the layer doesn't have what was to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The layer doesn't take this kind of change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The change couldn't be made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/layers/{layer}": {
       "delete": {
         "summary": "Empties a layer",
@@ -931,6 +1161,49 @@
           "revision"
         ]
       },
+      "Case": {
+        "description": "Whether the case of repository paths matters at a host.",
+        "oneOf": [
+          {
+            "description": "It matters.",
+            "type": "string",
+            "const": "sensitive"
+          },
+          {
+            "description": "It doesn't.",
+            "type": "string",
+            "const": "insensitive"
+          }
+        ]
+      },
+      "Credential": {
+        "description": "One way the reflector logs in to an upstream: a key the SSH agent holds, or a key file. It\nnames the key, and holds none.",
+        "type": "object",
+        "properties": {
+          "agent": {
+            "description": "`*` for any key in the agent, or the `SHA256:` fingerprint of one key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key_file": {
+            "description": "The path of a private key file in OpenSSH form.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "passphrase_env": {
+            "description": "The name of the environment variable that holds the key file's passphrase.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "Ending": {
         "description": "How a transfer ended.",
         "oneOf": [
@@ -1104,6 +1377,54 @@
           "error"
         ]
       },
+      "Host": {
+        "description": "What the reflector knows about an upstream host.",
+        "type": "object",
+        "properties": {
+          "case": {
+            "description": "Whether repository paths match regardless of case there; they don't if absent.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Case"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "git_suffix": {
+            "description": "Whether `x` and `x.git` are the same repository there; they aren't if absent.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Significance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keys": {
+            "description": "The host's SSH host keys, in OpenSSH form. A host without keys is checked against the\n`known_hosts` file.",
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          },
+          "leading_slash": {
+            "description": "Whether `host:path` and `host:/path` are the same repository there; they aren't if\nabsent.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Significance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "IdentityKey": {
         "description": "A public key of an identity.",
         "type": "object",
@@ -1179,6 +1500,42 @@
           "items"
         ]
       },
+      "LayerCredentialsPath": {
+        "description": "What the path of a list of upstream credentials in a layer names.",
+        "type": "object",
+        "properties": {
+          "layer": {
+            "description": "The layer's name, as the state's settings have it.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The list's name, which access rules name it by.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer",
+          "name"
+        ]
+      },
+      "LayerHostPath": {
+        "description": "What the path of a host in a layer names.",
+        "type": "object",
+        "properties": {
+          "host": {
+            "description": "The host's name or address, as repository URLs spell it, with a port if the entry is\nfor one port.",
+            "type": "string"
+          },
+          "layer": {
+            "description": "The layer's name, as the state's settings have it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer",
+          "host"
+        ]
+      },
       "LayerIdentityPath": {
         "description": "What the path of an identity in a layer names.",
         "type": "object",
@@ -1208,6 +1565,49 @@
         },
         "required": [
           "layer"
+        ]
+      },
+      "LayeredCredentials": {
+        "description": "A list of upstream credentials, with the layer it is from.",
+        "type": "object",
+        "properties": {
+          "credentials": {
+            "description": "The credentials, in the order they are tried.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Credential"
+            }
+          },
+          "layer": {
+            "description": "The name of the layer the list is from.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer",
+          "credentials"
+        ]
+      },
+      "LayeredHost": {
+        "description": "An upstream host, with the layer its entry is from.",
+        "type": "object",
+        "properties": {
+          "host": {
+            "description": "What is known about the host.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Host"
+              }
+            ]
+          },
+          "layer": {
+            "description": "The name of the layer the entry is from.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer",
+          "host"
         ]
       },
       "LayeredRepositoryRule": {
@@ -1759,6 +2159,14 @@
         "description": "The settings the reflector runs from: what its layers come to together, with the layer each\nitem is from.",
         "type": "object",
         "properties": {
+          "hosts": {
+            "description": "What the reflector knows about upstream hosts, by name.",
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LayeredHost"
+            },
+            "default": {}
+          },
           "identities": {
             "description": "The identities, by name, each with its keys.",
             "type": "object",
@@ -1790,12 +2198,35 @@
             "items": {
               "$ref": "#/components/schemas/LayeredRewrite"
             }
+          },
+          "upstream_credentials": {
+            "description": "The lists of upstream credentials, by name. They name keys, and hold none.",
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LayeredCredentials"
+            },
+            "default": {}
           }
         },
         "required": [
           "layers",
           "identities",
           "repositories"
+        ]
+      },
+      "Significance": {
+        "description": "Whether a part of a repository's path tells repositories apart at a host.",
+        "oneOf": [
+          {
+            "description": "It does: with and without it are different repositories.",
+            "type": "string",
+            "const": "significant"
+          },
+          {
+            "description": "It doesn't: with and without it are the same repository.",
+            "type": "string",
+            "const": "ignored"
+          }
         ]
       },
       "Snapshot": {
@@ -1853,10 +2284,12 @@
               }
             ],
             "default": {
+              "hosts": {},
               "identities": {},
               "layers": [],
               "repositories": [],
-              "rewrites": []
+              "rewrites": [],
+              "upstream_credentials": {}
             }
           },
           "transfers": {

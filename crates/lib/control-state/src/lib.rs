@@ -196,6 +196,109 @@ pub struct Settings {
     /// first whose path matches decides.
     #[serde(default)]
     pub rewrites: Vec<LayeredRewrite>,
+
+    /// What the reflector knows about upstream hosts, by name.
+    #[serde(default)]
+    pub hosts: std::collections::BTreeMap<String, LayeredHost>,
+
+    /// The lists of upstream credentials, by name. They name keys, and hold none.
+    #[serde(default)]
+    pub upstream_credentials: std::collections::BTreeMap<String, LayeredCredentials>,
+}
+
+/// An upstream host, with the layer its entry is from.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct LayeredHost {
+    /// The name of the layer the entry is from.
+    pub layer: String,
+
+    /// What is known about the host.
+    pub host: Host,
+}
+
+/// What the reflector knows about an upstream host.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Host {
+    /// Whether repository paths match regardless of case there; they don't if absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub case: Option<Case>,
+
+    /// Whether `host:path` and `host:/path` are the same repository there; they aren't if
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leading_slash: Option<Significance>,
+
+    /// Whether `x` and `x.git` are the same repository there; they aren't if absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_suffix: Option<Significance>,
+
+    /// The host's SSH host keys, in OpenSSH form. A host without keys is checked against the
+    /// `known_hosts` file.
+    #[serde(default)]
+    pub keys: Vec<String>,
+}
+
+/// Whether the case of repository paths matters at a host.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Case {
+    /// It matters.
+    Sensitive,
+
+    /// It doesn't.
+    Insensitive,
+}
+
+/// Whether a part of a repository's path tells repositories apart at a host.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Significance {
+    /// It does: with and without it are different repositories.
+    Significant,
+
+    /// It doesn't: with and without it are the same repository.
+    Ignored,
+}
+
+/// A list of upstream credentials, with the layer it is from.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct LayeredCredentials {
+    /// The name of the layer the list is from.
+    pub layer: String,
+
+    /// The credentials, in the order they are tried.
+    pub credentials: Vec<Credential>,
+}
+
+/// One way the reflector logs in to an upstream: a key the SSH agent holds, or a key file. It
+/// names the key, and holds none.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Credential {
+    /// `*` for any key in the agent, or the `SHA256:` fingerprint of one key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+
+    /// The path of a private key file in OpenSSH form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_file: Option<String>,
+
+    /// The name of the environment variable that holds the key file's passphrase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passphrase_env: Option<String>,
 }
 
 /// A rewrite, with the layer it is from.

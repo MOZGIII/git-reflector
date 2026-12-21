@@ -102,7 +102,7 @@ fn a_snapshot_is_one_json_object_with_its_type() {
          {\"1\":{\"identity\":\"alice\",\"peer\":\"192.0.2.7:50000\",\
          \"service\":\"git-upload-pack\",\"repository\":\"git@github.com:org/repo.git\",\
          \"started_at\":1800000000,\"relayed\":{\"bytes_to_upstream\":0,\"bytes_to_client\":0}}},\
-         \"settings\":{\"layers\":[],\"identities\":{},\"repositories\":[],\"rewrites\":[]},\"unknown_keys\":{},\"prompts\":{}}}"
+         \"settings\":{\"layers\":[],\"identities\":{},\"repositories\":[],\"rewrites\":[],\"hosts\":{},\"upstream_credentials\":{}},\"unknown_keys\":{},\"prompts\":{}}}"
     );
     assert_eq!(
         serde_json::from_str::<super::Message>(&json).unwrap(),
@@ -192,6 +192,8 @@ fn settings_change_as_a_whole() {
             },
         }],
         rewrites: Vec::new(),
+        hosts: std::collections::BTreeMap::new(),
+        upstream_credentials: std::collections::BTreeMap::new(),
     };
     let change = super::Change::SettingsChanged {
         settings: settings.clone(),

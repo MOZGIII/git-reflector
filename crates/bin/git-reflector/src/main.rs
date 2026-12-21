@@ -250,6 +250,41 @@ enum ControlCommand {
         url: String,
     },
 
+    /// Sets what the runtime layer knows about an upstream host, in place of what it and the
+    /// configuration file knew.
+    SetHost {
+        /// The host's name or address, as repository URLs spell it, with a port if the entry
+        /// is for one port.
+        name: String,
+
+        /// Whether repository paths match regardless of case there.
+        #[arg(long)]
+        case: Option<HostCase>,
+
+        /// Whether `host:path` and `host:/path` are the same repository there.
+        #[arg(long)]
+        leading_slash: Option<PathPart>,
+
+        /// Whether `x` and `x.git` are the same repository there.
+        #[arg(long)]
+        git_suffix: Option<PathPart>,
+
+        /// An SSH host key of the host, in OpenSSH form; repeat for more.
+        #[arg(long = "key")]
+        keys: Vec<String>,
+    },
+
+    /// Sets the runtime layer's list of upstream credentials of a name, in place of the list
+    /// it and the configuration file had.
+    SetCredentials {
+        /// The list's name, which access rules name it by.
+        name: String,
+
+        /// The credentials as JSON, as the state shows them: `[{"agent": "*"}]`, or
+        /// `[{"key_file": "deploy_key", "passphrase_env": "DEPLOY_PASSPHRASE"}]`.
+        credentials: String,
+    },
+
     /// Empties the runtime layer of the settings.
     Clear,
 
@@ -281,6 +316,26 @@ enum RuleAllows {
 
     /// Fetching and pushing.
     Rw,
+}
+
+/// Whether the case of repository paths matters at a host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum HostCase {
+    /// It matters.
+    Sensitive,
+
+    /// It doesn't.
+    Insensitive,
+}
+
+/// Whether a part of a repository's path tells repositories apart at a host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum PathPart {
+    /// It does.
+    Significant,
+
+    /// It doesn't.
+    Ignored,
 }
 
 /// An answer to a prompt.
@@ -644,6 +699,10 @@ enum ControlCommandError {
     #[error(transparent)]
     Stream(#[from] gr_control_client::NextError),
 
+    /// The credentials given aren't the JSON a list of them is.
+    #[error("the credentials aren't a JSON list of credentials: {0}")]
+    Credentials(serde_json::Error),
+
     /// The output couldn't be written.
     #[error("writing the output: {0}")]
     Output(std::io::Error),
@@ -741,6 +800,39 @@ fn control(
             ControlCommand::AddRewrite { path, url } => {
                 let layer = gr_control_http_types::RUNTIME_LAYER;
                 applied(client.add_rewrite(layer, &path, &url).await?)?;
+            }
+            ControlCommand::SetHost {
+                name,
+                case,
+                leading_slash,
+                git_suffix,
+                keys,
+            } => {
+                let part = |part| match part {
+                    PathPart::Significant => gr_control_state::Significance::Significant,
+                    PathPart::Ignored => gr_control_state::Significance::Ignored,
+                };
+                let host = gr_control_state::Host {
+                    case: case.map(|case| match case {
+                        HostCase::Sensitive => gr_control_state::Case::Sensitive,
+                        HostCase::Insensitive => gr_control_state::Case::Insensitive,
+                    }),
+                    leading_slash: leading_slash.map(part),
+                    git_suffix: git_suffix.map(part),
+                    keys,
+                };
+                let layer = gr_control_http_types::RUNTIME_LAYER;
+                applied(client.set_host(layer, &name, &host).await?)?;
+            }
+            ControlCommand::SetCredentials { name, credentials } => {
+                let credentials: Vec<gr_control_state::Credential> =
+                    serde_json::from_str(&credentials).map_err(ControlCommandError::Credentials)?;
+                let layer = gr_control_http_types::RUNTIME_LAYER;
+                applied(
+                    client
+                        .set_upstream_credentials(layer, &name, &credentials)
+                        .await?,
+                )?;
             }
             ControlCommand::Clear => applied(
                 client

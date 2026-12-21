@@ -435,6 +435,61 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         let output = alice.run(fetch, b"").await;
         assert_eq!(output.exit_status, Some(0), "{output:?}");
 
+        // The runtime layer takes a list of upstream credentials and a host of its own. A
+        // credential is checked as one in the file is: it names an agent key or a key file.
+        let credentials_path = "/layers/runtime/upstream-credentials/tmp";
+        let neither = serde_json::json!([{"passphrase_env": "P"}]);
+        let (status, body) = unix_http(&socket, "PUT", credentials_path, Some(neither)).await;
+        assert_eq!(status, "422 Unprocessable Entity", "{body}");
+        assert_eq!(settings(&socket).await["layers"][1]["items"], 0);
+        let listed = serde_json::json!([{"key_file": "upstream_key"}]);
+        let (status, body) =
+            unix_http(&socket, "PUT", credentials_path, Some(listed.clone())).await;
+        assert_eq!(status, "200 OK", "{body}");
+        let host = serde_json::json!({"case": "insensitive", "git_suffix": "ignored"});
+        let (status, body) = unix_http(
+            &socket,
+            "PUT",
+            "/layers/runtime/hosts/git.example",
+            Some(host.clone()),
+        )
+        .await;
+        assert_eq!(status, "200 OK", "{body}");
+        let (status, body) = unix_http(
+            &socket,
+            "PUT",
+            "/layers/runtime/hosts/git.example",
+            Some(serde_json::json!({"cse": "insensitive"})),
+        )
+        .await;
+        assert_eq!(status, "400 Bad Request", "{body}");
+        let with_both = settings(&socket).await;
+        assert_eq!(with_both["upstream_credentials"]["tmp"]["layer"], "runtime");
+        assert_eq!(
+            with_both["upstream_credentials"]["tmp"]["credentials"],
+            listed
+        );
+        assert_eq!(with_both["upstream_credentials"]["up"]["layer"], "config");
+        assert_eq!(with_both["hosts"]["git.example"]["layer"], "runtime");
+        assert_eq!(
+            with_both["hosts"]["git.example"]["host"]["case"],
+            "insensitive"
+        );
+        assert_eq!(with_both["layers"][1]["items"], 2);
+        // A rule can use the runtime layer's list: carol fetches through it.
+        let rule = serde_json::json!({
+            "identities": ["carol"], "url": upstream_url, "allow": "ro", "upstream_credential": "tmp",
+        });
+        let (status, body) =
+            unix_http(&socket, "POST", "/layers/runtime/repositories", Some(rule)).await;
+        assert_eq!(status, "200 OK", "{body}");
+        let carol = gr_testkit::Client::connect(started.addr, &carol_key).await;
+        let output = carol.run(fetch, b"").await;
+        assert_eq!(output.exit_status, Some(0), "{output:?}");
+        carol.vanish().await;
+        let (status, body) = unix_http(&socket, "DELETE", "/layers/runtime", None).await;
+        assert_eq!(status, "200 OK", "{body}");
+
         // A rewrite in the runtime layer gives the upstream's repositories another path.
         let aliased = "git-upload-pack '/alias/repo'";
         let unknown_path = alice.run(aliased, b"").await;
