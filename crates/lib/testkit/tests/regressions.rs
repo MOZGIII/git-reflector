@@ -406,6 +406,102 @@ async fn a_request_that_is_to_be_confirmed_waits_for_its_answer() {
     );
 }
 
+/// Starts alice's push to `/up/confirmed` on a channel of its own and waits until it asks,
+/// returning the channel and the prompt's name.
+async fn ask_to_push(
+    scenario: &gr_testkit::Scenario,
+    alice: &gr_testkit::Client,
+) -> (
+    russh::Channel<russh::client::Msg>,
+    gr_control_state::PromptId,
+) {
+    let channel = alice.channel().await;
+    channel
+        .exec(true, "git-receive-pack '/up/confirmed'")
+        .await
+        .unwrap();
+    let asked = async {
+        loop {
+            let state = scenario.reflector.state.snapshot().state;
+            if let Some(id) = state.prompts.keys().next() {
+                return *id;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    let id = tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), asked)
+        .await
+        .expect("the request never asked");
+    (channel, id)
+}
+
+/// Waits until the reflector's state has no prompt.
+async fn wait_for_no_prompt(reflector: &gr_testkit::Reflector) {
+    let closed = async {
+        while !reflector.state.snapshot().state.prompts.is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), closed)
+        .await
+        .expect("the prompt never closed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_waits_to_be_confirmed_stops_waiting_when_its_client_goes() {
+    let scenario = pushing(CONFIRMED_RULE).await;
+    let alice = scenario.alice().await;
+    let _answerer = scenario.reflector.prompts.answerer();
+    let (channel, id) = ask_to_push(&scenario, &alice).await;
+    channel.close().await.unwrap();
+    wait_for_no_prompt(&scenario.reflector).await;
+    // Its question is withdrawn: there is nothing left to answer.
+    assert!(scenario.reflector.prompts.answer(id, true).is_err());
+    let entry = scenario.reflector.audit.wait_for(0).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit_log::Outcome::Deny { reason, .. } if reason.contains("its client went away")),
+        "{entry:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_waits_to_be_confirmed_is_refused_when_the_reflector_stops() {
+    let scenario = pushing(CONFIRMED_RULE).await;
+    let alice = scenario.alice().await;
+    let _answerer = scenario.reflector.prompts.answerer();
+    let (mut channel, _id) = ask_to_push(&scenario, &alice).await;
+    // A graceful stop: transfers in progress finish, and what only waits doesn't start.
+    scenario.reflector.shutdown.drain.cancel();
+    let output = gr_testkit::client::collect_output(&mut channel).await;
+    assert_eq!(output.exit_status, Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("shutting down"), "{stderr}");
+    assert!(scenario.reflector.state.snapshot().state.prompts.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_allowed_request_is_held_to_the_settings_as_they_are_when_it_is_allowed() {
+    let scenario = pushing(CONFIRMED_RULE).await;
+    let alice = scenario.alice().await;
+    let _answerer = scenario.reflector.prompts.answerer();
+    let (mut channel, id) = ask_to_push(&scenario, &alice).await;
+    // While the request waits, alice's key is taken away from her.
+    let other = gr_testkit::keys::generate();
+    let config = gr_testkit::Scenario::config(&scenario.upstream, &other, CONFIRMED_RULE);
+    let key_files = gr_testkit::reflector::key_files([("upstream_key", &scenario.upstream_key)]);
+    scenario.reflector.reload(&config, key_files);
+    scenario.reflector.prompts.answer(id, true).unwrap();
+    let output = gr_testkit::client::collect_output(&mut channel).await;
+    assert_eq!(output.exit_status, Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("no longer logs in"), "{stderr}");
+    let entry = scenario.reflector.audit.wait_for(0).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit_log::Outcome::Deny { .. }),
+        "{entry:?}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_empty_git_protocol_is_refused() {
     let scenario = pushing("").await;

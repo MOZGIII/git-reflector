@@ -102,7 +102,8 @@ impl<Log: gr_audit_log::Log> OpenSession<Log> {
             activity,
             confirmations,
         } = self;
-        let params = std::sync::Arc::clone(&params.borrow());
+        let current_params = params;
+        let params = std::sync::Arc::clone(&current_params.borrow());
         let command = String::from_utf8_lossy(command).into_owned();
         if params.policy.identify(&key) != Some(&identity) {
             tracing::info!(%peer, %identity, "refused: the key no longer logs in as the identity");
@@ -117,6 +118,8 @@ impl<Log: gr_audit_log::Log> OpenSession<Log> {
             client: channel,
             place,
             params,
+            current_params,
+            key,
             received_at: std::time::SystemTime::now(),
             peer,
             identity,

@@ -11,6 +11,12 @@ pub struct Request<Log> {
     /// The parameters the command runs under.
     pub params: std::sync::Arc<crate::Params>,
 
+    /// Where the parameters come from, as they change.
+    pub current_params: tokio::sync::watch::Receiver<std::sync::Arc<crate::Params>>,
+
+    /// The key the client logged in with.
+    pub key: ssh_key::public::KeyData,
+
     /// When the command came in.
     pub received_at: std::time::SystemTime,
 
@@ -90,6 +96,13 @@ const UNCONFIRMED_UNANSWERED_REASON: &str = "the request was to be confirmed, an
 /// Why a request that was to be confirmed didn't go ahead: there was nobody to ask.
 const UNCONFIRMED_NOBODY_REASON: &str =
     "the request needs to be confirmed, and nobody is there to ask";
+
+/// Why a request that was to be confirmed didn't go ahead: its client went away.
+const UNCONFIRMED_CLIENT_GONE_REASON: &str =
+    "the request was to be confirmed, and its client went away first";
+
+/// Why a request is refused once the server has begun to stop.
+const STOPPING_REASON: &str = "the reflector is shutting down";
 
 /// Why a request in progress was cut off on its own.
 const TERMINATED_REASON: &str = "the request was terminated";
@@ -244,9 +257,11 @@ impl AuthorizedRequest {
 /// Decides `request`, relays it if allowed, and records it in the audit log.
 pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
     let Request {
-        client,
+        mut client,
         place,
         params,
+        current_params,
+        key,
         received_at,
         peer,
         identity,
@@ -280,37 +295,67 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
         command: command.clone(),
     };
     if shutdown.is_stopping() {
-        let reason = "the reflector is shutting down".to_owned();
+        let reason = STOPPING_REASON.to_owned();
         let entry = received.denied(gr_audit_log::Reached::Command, reason.clone());
         records.record(entry).await;
         crate::refuse(&client, reason).await;
         return;
     }
+    let mut params = params;
     match decide(&params.policy, &identity, &command) {
-        Ok((plan, asked, rule)) => {
-            let repository = plan.repo.exact_spelling();
-            let transfer = crate::activity::Transfer {
-                identity: identity.as_ref(),
-                peer,
-                service: plan.service.service(),
-                repository: &repository,
-            };
+        Ok((mut plan, mut asked, mut rule)) => {
+            // What the client sends while its request waits to be confirmed, for the relay.
+            let mut early = std::collections::VecDeque::new();
             if plan.confirm {
-                // The request waits here for its answer, or for the server to stop.
-                let answer = tokio::select! {
-                    answer = confirmations.confirm(&transfer) => Some(answer),
-                    () = records.terminate.cancelled() => None,
+                let waited = {
+                    let repository = plan.repo.exact_spelling();
+                    let transfer = crate::activity::Transfer {
+                        identity: identity.as_ref(),
+                        peer,
+                        service: plan.service.service(),
+                        repository: &repository,
+                    };
+                    let asking = confirmations.confirm(&transfer);
+                    tokio::pin!(asking);
+                    let mut early_bytes = 0_usize;
+                    // The request waits here for its answer. It stops waiting, and its
+                    // question is withdrawn, when the server stops or its client goes.
+                    loop {
+                        tokio::select! {
+                            answer = &mut asking => break Waited::Answered(answer),
+                            () = records.terminate.cancelled() => break Waited::CutOff,
+                            () = shutdown.drain.cancelled() => break Waited::Stopping,
+                            // A client that sends a lot is left to wait for the answer.
+                            message = client.wait(), if early_bytes < EARLY_BYTES_LIMIT => {
+                                match message {
+                                    None | Some(russh::ChannelMsg::Close) => {
+                                        break Waited::ClientGone;
+                                    }
+                                    Some(message) => {
+                                        if let russh::ChannelMsg::Data { data } = &message {
+                                            early_bytes = early_bytes.saturating_add(data.len());
+                                        }
+                                        early.push_back(message);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 };
-                let refused = match answer {
-                    Some(crate::confirmations::Answer::Allowed) => None,
-                    Some(crate::confirmations::Answer::Denied) => Some(UNCONFIRMED_DENIED_REASON),
-                    Some(crate::confirmations::Answer::Unanswered) => {
+                let refused = match waited {
+                    Waited::Answered(crate::confirmations::Answer::Allowed) => None,
+                    Waited::Answered(crate::confirmations::Answer::Denied) => {
+                        Some(UNCONFIRMED_DENIED_REASON)
+                    }
+                    Waited::Answered(crate::confirmations::Answer::Unanswered) => {
                         Some(UNCONFIRMED_UNANSWERED_REASON)
                     }
-                    Some(crate::confirmations::Answer::NobodyToAsk) => {
+                    Waited::Answered(crate::confirmations::Answer::NobodyToAsk) => {
                         Some(UNCONFIRMED_NOBODY_REASON)
                     }
-                    None => Some(records.cut_off_reason()),
+                    Waited::CutOff => Some(records.cut_off_reason()),
+                    Waited::Stopping => Some(STOPPING_REASON),
+                    Waited::ClientGone => Some(UNCONFIRMED_CLIENT_GONE_REASON),
                 };
                 if let Some(reason) = refused {
                     let reached = gr_audit_log::Reached::Repository(asked);
@@ -320,7 +365,34 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
                     crate::refuse(&client, format!("access denied: {reason}")).await;
                     return;
                 }
+                // The answer allows what was asked, under the settings as they are now: what
+                // changed while the request waited holds for it too.
+                params = std::sync::Arc::clone(&current_params.borrow());
+                let still_allowed = if params.policy.identify(&key) == Some(&identity) {
+                    decide(&params.policy, &identity, &command)
+                        .map_err(|refusal| (refusal.reached, refusal.error.to_string()))
+                } else {
+                    let reason = format!("the key no longer logs in as {identity}");
+                    Err((gr_audit_log::Reached::Repository(asked.clone()), reason))
+                };
+                match still_allowed {
+                    Ok(decided) => (plan, asked, rule) = decided,
+                    Err((reached, reason)) => {
+                        records
+                            .record(received.denied(reached, reason.clone()))
+                            .await;
+                        crate::refuse(&client, format!("access denied: {reason}")).await;
+                        return;
+                    }
+                }
             }
+            let repository = plan.repo.exact_spelling();
+            let transfer = crate::activity::Transfer {
+                identity: identity.as_ref(),
+                peer,
+                service: plan.service.service(),
+                repository: &repository,
+            };
             let authorized = AuthorizedRequest {
                 received,
                 asked,
@@ -329,7 +401,11 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
             records.transfer =
                 Some(activity.transfer_started(&transfer, records.terminate.clone()));
             relay(
-                ClientChannel { client, place },
+                ClientChannel {
+                    client,
+                    place,
+                    early,
+                },
                 &params,
                 &records,
                 authorized,
@@ -519,7 +595,29 @@ struct ClientChannel {
 
     /// The channel's place among its connection's open channels.
     place: tokio::sync::OwnedSemaphorePermit,
+
+    /// What the client sent on the channel before the relay began, in order.
+    early: std::collections::VecDeque<russh::ChannelMsg>,
 }
+
+/// What became of a request's wait to be confirmed.
+enum Waited {
+    /// It got its answer.
+    Answered(crate::confirmations::Answer),
+
+    /// It was cut off, with the server or alone.
+    CutOff,
+
+    /// The server began to stop.
+    Stopping,
+
+    /// Its client went away.
+    ClientGone,
+}
+
+/// How much a client may send while its request waits to be confirmed before the server stops
+/// reading from it until the answer is there.
+const EARLY_BYTES_LIMIT: usize = 1024 * 1024;
 
 /// Runs `plan` upstream and copies data both ways until the upstream is done, checking a push
 /// against the rule's push rules on the way, and records the outcome.
@@ -531,7 +629,11 @@ async fn relay<Log: gr_audit_log::Log>(
     plan: Plan,
     git_protocol: Option<crate::command::GitProtocol>,
 ) {
-    let ClientChannel { client, place } = channel;
+    let ClientChannel {
+        client,
+        place,
+        mut early,
+    } = channel;
     let metrics = records.metrics;
     let abort = &records.terminate;
     let target = gr_ssh_client::Target {
@@ -657,7 +759,11 @@ async fn relay<Log: gr_audit_log::Log>(
     // updates are checked.
     let up = async {
         let mut inspector = gr_git_push_inspection::Inspector::default();
-        while let Some(msg) = client_rx.wait().await {
+        // What came before the relay began goes first.
+        while let Some(msg) = match early.pop_front() {
+            Some(msg) => Some(msg),
+            None => client_rx.wait().await,
+        } {
             match msg {
                 russh::ChannelMsg::Data { data } => {
                     let out = match &plan.service {
