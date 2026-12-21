@@ -207,7 +207,10 @@ and asks for the Prometheus data source; it filters by job, instance and identit
 
 ### Control API
 
-`control_socket = "control.sock"` serves the control API on a Unix socket at that path, over
+`control_socket = "control.sock"` serves the control API on a Unix socket at that path, and
+`control_socket = true` on one where a client looks without being told:
+`git-reflector/control.sock` in the user's runtime directory (`$XDG_RUNTIME_DIR` on Linux), or
+in the configuration directory where there is no such directory, as on macOS. It is served over
 HTTP, to the user the reflector runs as and nobody else: the socket has mode 0600 and each
 connection's user is checked. Without the key there is no socket. A change to it takes a
 restart, and so far there is no socket on Windows.

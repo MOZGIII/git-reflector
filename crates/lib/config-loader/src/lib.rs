@@ -146,6 +146,27 @@ pub fn default_dir() -> Option<std::path::PathBuf> {
     dirs::config_dir().map(|dir| dir.join("git-reflector"))
 }
 
+/// The name of the control API's socket in the place a client looks in without being told.
+pub const CONTROL_SOCKET_NAME: &str = "control.sock";
+
+/// The place of the control API's socket that a client looks in without being told: the user's
+/// runtime directory, where the platform has one, and else the configuration directory.
+pub fn default_control_socket() -> Option<std::path::PathBuf> {
+    dirs::runtime_dir()
+        .map(|dir| dir.join("git-reflector"))
+        .or_else(default_dir)
+        .map(|dir| dir.join(CONTROL_SOCKET_NAME))
+}
+
+/// The path of the control API's socket under `config`, if it has one. `None` inside is a
+/// socket in the default place on a platform that has no such place.
+pub fn control_socket(config: &gr_config::Config) -> Option<Option<std::path::PathBuf>> {
+    match config.control_socket.as_ref()? {
+        gr_config::ControlSocket::Default => Some(default_control_socket()),
+        gr_config::ControlSocket::Path(path) => Some(Some(path.clone())),
+    }
+}
+
 /// Finds the configuration file in `dir`, trying [`FILE_NAMES`] in order.
 pub fn locate(dir: &std::path::Path) -> Option<LocatedFile> {
     let mut found = FILE_NAMES

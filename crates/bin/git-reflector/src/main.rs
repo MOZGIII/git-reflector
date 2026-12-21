@@ -612,6 +612,10 @@ enum ControlCommandError {
     #[error("the configuration has no `control_socket`, so the reflector serves no control API")]
     NoSocket,
 
+    /// The socket is in the default place, and the platform has none.
+    #[error("there is no default place for the control socket on this platform")]
+    NoDefaultPlace,
+
     /// The async runtime didn't start.
     #[error("starting the async runtime: {0}")]
     Runtime(std::io::Error),
@@ -634,7 +638,9 @@ fn control(
     use std::io::Write as _;
 
     let config = gr_config_loader::load(config_path)?;
-    let socket = config.control_socket.ok_or(ControlCommandError::NoSocket)?;
+    let socket = gr_config_loader::control_socket(&config)
+        .ok_or(ControlCommandError::NoSocket)?
+        .ok_or(ControlCommandError::NoDefaultPlace)?;
     let client = gr_control_client::Client::new(socket);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()

@@ -45,6 +45,10 @@ pub enum StartError {
     #[error("the control API isn't supported on this platform yet")]
     Unsupported,
 
+    /// The socket was to go in the default place, and the platform has none.
+    #[error("there is no default place for the control socket on this platform; give a path")]
+    NoDefaultPlace,
+
     /// Something answers on the socket already: most likely another reflector.
     #[error("{} is in use: is another git-reflector running with it?", .0.display())]
     InUse(std::path::PathBuf),
@@ -72,17 +76,20 @@ fn state() -> (
     (store, transfers)
 }
 
-/// Starts the control API of a reflector of `version` on the socket at `socket`, for the user
+/// Starts the control API of a reflector of `version` on the socket at `socket`, which is
+/// `None` for the default place on a platform that has none, for the user
 /// the reflector runs as and nobody else. Its requests to change the settings go to `settings`,
 /// and it serves `metrics`.
 #[cfg(unix)]
 pub async fn start(
-    socket: std::path::PathBuf,
+    socket: Option<std::path::PathBuf>,
     version: &str,
     settings: std::sync::Arc<dyn gr_control_http::Settings>,
     metrics: gr_control_http::MetricsPage,
 ) -> Result<Started, StartError> {
-    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
+
+    let socket = socket.ok_or(StartError::NoDefaultPlace)?;
 
     let failed = |error| StartError::Socket {
         path: socket.clone(),
@@ -94,6 +101,15 @@ pub async fn start(
             return Err(StartError::InUse(socket));
         }
         std::fs::remove_file(&socket).map_err(failed)?;
+    }
+    // The socket's directory is made if it is missing, for its user alone: in the default
+    // place it is the reflector's own.
+    if let Some(dir) = socket.parent().filter(|dir| !dir.exists()) {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(failed)?;
     }
     let listener = tokio::net::UnixListener::bind(&socket).map_err(failed)?;
     // The file's mode keeps other users from connecting, and the listener checks each
@@ -131,7 +147,7 @@ pub async fn start(
 /// Starts the control API, which this platform has no socket for yet.
 #[cfg(not(unix))]
 pub async fn start(
-    _socket: std::path::PathBuf,
+    _socket: Option<std::path::PathBuf>,
     _version: &str,
     _settings: std::sync::Arc<dyn gr_control_http::Settings>,
     _metrics: gr_control_http::MetricsPage,

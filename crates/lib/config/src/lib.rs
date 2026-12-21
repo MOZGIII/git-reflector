@@ -22,7 +22,7 @@ pub struct Config {
     pub metrics_listen: Option<std::net::SocketAddr>,
 
     /// The local socket to serve the control API on, if anywhere.
-    pub control_socket: Option<std::path::PathBuf>,
+    pub control_socket: Option<ControlSocket>,
 
     /// A `known_hosts` file with more upstream host keys.
     pub known_hosts: Option<std::path::PathBuf>,
@@ -340,6 +340,17 @@ pub enum Warning {
     UnusedCredential(credential::Name),
 }
 
+/// Where the control API's socket is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ControlSocket {
+    /// In the place a client looks in without being told: the user's runtime directory, which
+    /// the code that makes the socket finds.
+    Default,
+
+    /// At this path.
+    Path(std::path::PathBuf),
+}
+
 /// Where the paths in a configuration lead.
 #[derive(Debug, Clone, Copy)]
 pub struct PathBases<'a> {
@@ -470,7 +481,13 @@ impl Config {
             host_keys,
             audit_log: raw.audit_log.map(|p| bases.resolve(&p)),
             metrics_listen: raw.metrics_listen,
-            control_socket: raw.control_socket.map(|p| bases.resolve(&p)),
+            control_socket: match raw.control_socket {
+                None | Some(file::ControlSocket::Default(false)) => None,
+                Some(file::ControlSocket::Default(true)) => Some(ControlSocket::Default),
+                Some(file::ControlSocket::Path(path)) => {
+                    Some(ControlSocket::Path(bases.resolve(&path)))
+                }
+            },
             known_hosts: raw.known_hosts.map(|p| bases.resolve(&p)),
             agent: raw.agent.map(|agent| match agent.as_str() {
                 "pageant" => gr_ssh_client_core::AgentLocation::Pageant,

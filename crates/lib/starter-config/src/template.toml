@@ -30,7 +30,9 @@ audit_log = "audit.jsonl"
 # metrics_listen = "127.0.0.1:9464"
 # The control API, over HTTP on a local socket, for the user the reflector runs as: what it is
 # doing now, and ending a transfer.
-# control_socket = "control.sock"
+# `true` puts the socket where a client looks without being told: git-reflector/control.sock
+# in the user's runtime directory, or beside this file where there is no such directory.
+# control_socket = true
 # known_hosts = "~/.ssh/known_hosts"  # host keys for upstreams not pinned under [hosts]
 # agent = "/path/to/agent.sock"       # default: $SSH_AUTH_SOCK; on Windows the OpenSSH pipe, or "pageant"
 

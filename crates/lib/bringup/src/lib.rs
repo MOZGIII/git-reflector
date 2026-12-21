@@ -371,9 +371,9 @@ pub async fn start(
     // The control API starts before there is anything to change the settings with, and is
     // handed it once there is.
     let late_settings = std::sync::Arc::new(settings::Late::default());
-    let control = match &config.control_socket {
+    let control = match gr_config_loader::control_socket(&config) {
         Some(socket) => match gr_control_bringup::start(
-            socket.clone(),
+            socket,
             version,
             std::sync::Arc::<settings::Late>::clone(&late_settings),
             gr_control_http::MetricsPage {

@@ -23,7 +23,7 @@ pub struct Config {
 
     /// The local socket to serve the control API on, if anywhere.
     #[serde(default, deserialize_with = "deserialize_present")]
-    pub control_socket: Option<String>,
+    pub control_socket: Option<ControlSocket>,
 
     /// A `known_hosts` file with more upstream host keys.
     #[serde(default, deserialize_with = "deserialize_present")]
@@ -81,6 +81,17 @@ pub struct Limits {
     /// How long an upstream has to connect, to log the reflector in, and to start a command.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub upstream_timeout_seconds: Option<std::num::NonZeroU64>,
+}
+
+/// Where the control API's socket is.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(untagged)]
+pub enum ControlSocket {
+    /// `true` for the place a client looks in without being told, `false` for nowhere.
+    Default(bool),
+
+    /// A path.
+    Path(String),
 }
 
 /// What a layer adds to a configuration: settings from somewhere other than the

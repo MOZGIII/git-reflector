@@ -37,6 +37,8 @@ CONFIG=/home/tester/.config/git-reflector/config.toml
 
 echo "== install"
 expect_ok "init writes the starter config" as_tester "$BIN" init
+# The control API in its default place, which under systemd is the user's runtime directory.
+as_tester sed -i 's/^# control_socket = true$/control_socket = true/' "$CONFIG"
 if out=$(as_tester "$BIN" service install 2>&1); then ok "service install succeeds"
 else bad "service install"; sed 's/^/       /' <<<"$out"; fi
 if grep -q "installed $UNIT_FILE" <<<"$out" && grep -q '^\$ systemctl --user enable' <<<"$out"; then
@@ -50,6 +52,16 @@ else bad "the unit's ExecStart"; sed 's/^/       /' "$UNIT_FILE"; fi
 expect_is "the service is enabled" enabled user_ctl is-enabled "$UNIT"
 expect_ok "the service becomes active" wait_for user_ctl is-active "$UNIT"
 expect_ok "the reflector answers on its port" wait_for answers
+
+echo "== control socket"
+SOCKET=/run/user/$TESTER_UID/git-reflector/control.sock
+expect_ok "the control socket is in the user's runtime directory" wait_for test -S "$SOCKET"
+expect_is "its directory is the user's alone" 700 stat -c %a "$(dirname "$SOCKET")"
+expect_is "the socket is the user's alone" 600 stat -c %a "$SOCKET"
+if out=$(as_tester "$BIN" control state 2>&1) && grep -q '^{"type":"snapshot",' <<<"$out"; then
+  ok "the running service answers on it"
+else bad "control state"; sed 's/^/       /' <<<"$out"; fi
+if out=$("$BIN" -c "$CONFIG" control state 2>&1); then bad "another user was served"; else ok "another user, even root, is turned away or finds no socket of its own"; fi
 
 echo "== status"
 if out=$(as_tester "$BIN" service status 2>&1) && grep -q 'active (running)' <<<"$out"; then
