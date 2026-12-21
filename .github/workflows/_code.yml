@@ -57,6 +57,48 @@ jobs:
       - name: Run cargo ${{ matrix.plan.mode.cargoCommand }}
         run: cargo ${{ matrix.plan.mode.cargoCommand }} ${{ matrix.plan.mode.cargoArgs }} ${{ matrix.plan.mode.passZigbuildTarget && matrix.plan.platform.buildTarget && format('--target={0}', matrix.plan.platform.buildTarget) || '' }}
 
+  # The tests that run the built binary in throwaway containers: against stock `git` and
+  # OpenSSH, against an OpenSSH with post-quantum keys, and against a real systemd.
+  container-tests:
+    name: tests in containers
+    runs-on: ubuntu-26.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    env:
+      # The containers are Debian, with an older glibc than the runner's, so the binary is
+      # built as the `cargo zigbuild` mode builds it on this platform, for the same target
+      # and from that mode's cache.
+      BUILD_TARGET: x86_64-unknown-linux-gnu.2.17
+      BINARY: target/x86_64-unknown-linux-gnu/debug/git-reflector
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 5
+
+      - uses: ./.github/actions/common-setup
+        with:
+          platformCacheKey: ubuntu2604-amd64
+          modeCacheKey: zigbuild
+          cacheRestoreOnly: true
+          buildEnvScript: .github/scripts/build_env/ubuntu.sh
+        timeout-minutes: 10
+
+      - name: Build the binary
+        run: cargo zigbuild --locked --package git-reflector --target="$BUILD_TARGET"
+
+      - name: End-to-end test
+        run: test/e2e-in-docker.sh "$BINARY"
+        timeout-minutes: 15
+
+      - name: Post-quantum interop test
+        run: test/pq-interop-in-docker.sh "$BINARY"
+        timeout-minutes: 15
+
+      - name: Service test
+        run: test/service-in-docker.sh "$BINARY"
+        timeout-minutes: 15
+
   downloadable-utils:
     strategy:
       matrix:
