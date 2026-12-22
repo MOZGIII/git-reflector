@@ -322,7 +322,7 @@ fn apply(
                         control_socket.and_then(|sockets| sockets.control.as_ref());
                     let control_dir = control_socket.and_then(|socket| socket.as_path().parent());
                     if let Some(dir) = control_dir {
-                        std::fs::create_dir_all(dir).map_err(|error| FileError {
+                        create_private_dir(dir).map_err(|error| FileError {
                             path: dir.to_owned(),
                             error,
                         })?;
@@ -343,9 +343,19 @@ fn apply(
                     say(format!("logs: {}", log.display()));
                 }
                 Action::Uninstall => {
+                    // The agent that is installed says where launchd made the control API's
+                    // socket, which launchd leaves behind when the agent goes.
+                    let control_socket = std::fs::read_to_string(&plist)
+                        .ok()
+                        .and_then(|plist| gr_service_definition::launchd_control_socket(&plist));
                     let _ = run_command(say, execute, "launchctl", &["bootout", &target]);
                     remove_service_file(&plist)?;
                     say(format!("removed {}", plist.display()));
+                    if let Some(socket) = control_socket
+                        && remove_left_socket(socket.as_path())
+                    {
+                        say(format!("removed {socket}"));
+                    }
                 }
                 Action::Status => {
                     let _ = run_command(say, execute, "launchctl", &["print", &target]);
@@ -428,7 +438,6 @@ fn definition(
     socket_activation: bool,
 ) -> Result<gr_service_definition::Definition, DefinitionError> {
     let service_path = gr_service_definition::ServicePath::of_this_host;
-    let config = gr_config_loader::load(config_path)?;
     // Whole paths, with symlinks followed, in the form programs take: on Windows not the
     // `\\?\` form, which takes no `/` and so breaks the paths a configuration names.
     let exe = std::env::current_exe()
@@ -438,6 +447,9 @@ fn definition(
         path: config_path.to_owned(),
         error,
     })?;
+    // Loaded by its whole path, so that the paths it names relative to itself come out whole
+    // too, as a service file has to have them.
+    let config = gr_config_loader::load(&config_path)?;
     let agent_socket = if pass_agent && config.agent.is_none() {
         let socket = envfury::maybe::<std::path::PathBuf>("SSH_AUTH_SOCK")
             .ok()
@@ -513,6 +525,28 @@ fn write_service_file(
         path: path.to_owned(),
         error,
     })
+}
+
+/// Makes the directory `dir` and those above it that are missing, for their user alone where
+/// the platform has such modes. A directory that is there stays as it is.
+fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
+/// Removes the socket at `path` that a service manager left, if what is there is a socket.
+/// Returns whether it removed one.
+fn remove_left_socket(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    let is_socket = std::fs::symlink_metadata(path)
+        .is_ok_and(|found| std::os::unix::fs::FileTypeExt::is_socket(&found.file_type()));
+    // Only a service manager that makes Unix sockets leaves one.
+    #[cfg(not(unix))]
+    let is_socket = false;
+    is_socket && std::fs::remove_file(path).is_ok()
 }
 
 /// Removes the service file at `path`, if there is one.

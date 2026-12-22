@@ -530,6 +530,25 @@ fn xml_escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// `text` as it was before [`xml_escape`].
+fn xml_unescape(text: &str) -> String {
+    text.replace("&quot;", "\"")
+        .replace("&gt;", ">")
+        .replace("&lt;", "<")
+        .replace("&amp;", "&")
+}
+
+/// The path of the socket that `plist` has launchd make for the control API, if `plist`, a
+/// launch agent as [`Definition::launchd_plist`] writes one, has launchd make one. An agent
+/// that is installed says so, whatever the configuration has come to say since.
+pub fn launchd_control_socket(plist: &str) -> Option<ServicePath> {
+    let (_, after_key) = plist.split_once("<key>SockPathName</key>")?;
+    let (_, after_open) = after_key.split_once("<string>")?;
+    let (path, _) = after_open.split_once("</string>")?;
+    // What isn't a path a definition could have named is no socket of an agent of ours.
+    ServicePath::new(&xml_unescape(path), PathStyle::Unix).ok()
+}
+
 #[cfg(test)]
 mod tests {
     /// The service path `path` spells on Unix.
@@ -540,6 +559,40 @@ mod tests {
     /// The service path `path` spells on Windows.
     fn windows(path: &str) -> super::ServicePath {
         super::ServicePath::new(path, super::PathStyle::Windows).unwrap()
+    }
+
+    #[test]
+    fn an_installed_launch_agent_says_where_its_control_socket_is() {
+        let path = "/Users/a/Library/Application Support/g/c&c <\"1\">.sock";
+        let with_socket = super::Definition {
+            exe: unix("/usr/local/bin/git-reflector"),
+            config: unix("/etc/git-reflector/config.toml"),
+            agent_socket: None,
+            stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
+            sockets: Some(super::HandedSockets {
+                ssh: "127.0.0.1:2222".parse().unwrap(),
+                metrics: Some("127.0.0.1:9464".parse().unwrap()),
+                control: Some(unix(path)),
+            }),
+        };
+        let log = unix("/Users/a/Library/Logs/g.log");
+        assert_eq!(
+            super::launchd_control_socket(&with_socket.launchd_plist(&log)),
+            Some(unix(path))
+        );
+        let relative = "<key>SockPathName</key><string>run/control.sock</string>";
+        assert_eq!(super::launchd_control_socket(relative), None);
+        let mut without = with_socket.clone();
+        without.sockets.as_mut().unwrap().control = None;
+        assert_eq!(
+            super::launchd_control_socket(&without.launchd_plist(&log)),
+            None
+        );
+        without.sockets = None;
+        assert_eq!(
+            super::launchd_control_socket(&without.launchd_plist(&log)),
+            None
+        );
     }
 
     #[test]

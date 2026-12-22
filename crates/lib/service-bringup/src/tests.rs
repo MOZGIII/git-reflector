@@ -4,10 +4,11 @@
 struct TempDir(std::path::PathBuf);
 
 impl TempDir {
-    /// Makes the directory, named after the test.
+    /// Makes the directory, named after the test. The name is kept short: a test that makes a
+    /// socket in it has about a hundred bytes for the socket's path, of which the temporary
+    /// directory of macOS takes half.
     fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("gr-service-bringup-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gr-sb-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir)
@@ -240,7 +241,7 @@ fn systemd_install_with_socket_activation_writes_the_sockets_and_goes_back() {
 
 #[test]
 fn launchd_install_with_socket_activation_has_launchd_listen() {
-    let dir = TempDir::new("launchd-sockets");
+    let dir = TempDir::new("sockets");
     let home = dir.path().to_owned();
     let host = super::Host::Launchd {
         home: home.clone(),
@@ -251,7 +252,7 @@ fn launchd_install_with_socket_activation_has_launchd_listen() {
     };
     let mut service = socket_activated_definition();
     // launchd makes the socket, and the install the directory it goes in.
-    let control_dir = home.join("run/git-reflector");
+    let control_dir = home.join("run");
     let control = control_dir.join("control.sock");
     service.sockets.as_mut().unwrap().control =
         Some(gr_service_definition::ServicePath::of_this_host(&control).unwrap());
@@ -276,6 +277,43 @@ fn launchd_install_with_socket_activation_has_launchd_listen() {
     assert_eq!(plist.unwrap(), service.launchd_plist(&log));
     assert!(service.launchd_plist(&log).contains("<key>Sockets</key>"));
     assert!(control_dir.is_dir());
+    // The directory is its user's alone, as the one the reflector makes for itself is.
+    #[cfg(unix)]
+    {
+        let mode = std::os::unix::fs::PermissionsExt::mode(
+            &std::fs::metadata(&control_dir).unwrap().permissions(),
+        );
+        assert_eq!(mode & 0o777, 0o700);
+    }
+
+    // Uninstalling removes the socket launchd made there, which launchd leaves behind, and
+    // nothing else that may be at the path.
+    #[cfg(unix)]
+    {
+        let left = std::os::unix::net::UnixListener::bind(&control).unwrap();
+        drop(left);
+        let applied = apply(&host, super::Action::Uninstall, &|_| false);
+        applied.result.unwrap();
+        assert!(!control.exists());
+        let line = format!("removed {}", control.display());
+        assert!(applied.said.contains(&line), "{:?}", applied.said);
+
+        applied_install_again(&host, &service);
+        std::fs::write(&control, "not a socket").unwrap();
+        let applied = apply(&host, super::Action::Uninstall, &|_| false);
+        applied.result.unwrap();
+        assert_eq!(std::fs::read_to_string(&control).unwrap(), "not a socket");
+    }
+}
+
+/// Installs `service` on `host` again, with socket activation.
+#[cfg(unix)]
+fn applied_install_again(host: &super::Host, service: &gr_service_definition::Definition) {
+    let install = super::Action::Install {
+        socket_activation: true,
+    };
+    let applied = apply_definition(host, install, service, &|_| false);
+    applied.result.unwrap();
 }
 
 #[test]
