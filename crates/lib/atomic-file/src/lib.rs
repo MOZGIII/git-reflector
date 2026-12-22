@@ -112,6 +112,10 @@ pub fn replace(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     let written = (|| {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
+        // The owner's alone while it is written: the content is the file's, which may be
+        // nobody else's to read, and its permissions come only once it is whole.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let mut file = options.open(&temp)?;
         std::io::Write::write_all(&mut file, data)?;
         file.set_permissions(metadata.permissions())?;

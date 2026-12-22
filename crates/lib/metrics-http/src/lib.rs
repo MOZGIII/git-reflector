@@ -33,13 +33,17 @@ impl std::fmt::Debug for Page {
 /// A response's body.
 type Body = http_body_util::Full<hyper::body::Bytes>;
 
+/// How many connections are served at once. A scraper needs one; whoever opens more than
+/// these waits to be accepted, and takes no more of the process's descriptors meanwhile.
+const CONNECTIONS_LIMIT: usize = 32;
+
 /// Serves `page` to the clients of `listener`, until the future is dropped; its connections
 /// end with it.
 pub async fn serve(listener: tokio::net::TcpListener, page: Page) {
     let mut connections = tokio::task::JoinSet::new();
     loop {
         let accepted = tokio::select! {
-            accepted = listener.accept() => accepted,
+            accepted = listener.accept(), if connections.len() < CONNECTIONS_LIMIT => accepted,
             // Collects the connections that ended, so the set doesn't grow with them.
             Some(_) = connections.join_next() => continue,
         };

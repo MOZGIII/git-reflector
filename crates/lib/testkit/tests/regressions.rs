@@ -1062,3 +1062,52 @@ async fn the_audit_entry_names_a_repository_with_its_git_suffix() {
         assert!(entry.asked().unwrap().url.ends_with(suffix), "{entry:?}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_confirmed_request_goes_nowhere_but_where_it_was_confirmed_for() {
+    let scenario = pushing(CONFIRMED_RULE).await;
+    let alice = scenario.alice().await;
+    let _answerer = scenario.reflector.prompts.answerer();
+    let (mut channel, id) = ask_to_push(&scenario, &alice).await;
+    let shown = scenario.reflector.state.snapshot().state.prompts[&id].clone();
+    assert!(shown.repository.ends_with("/srv/confirmed"), "{shown:?}");
+    // While the request waits, the path it asked for comes to lead to another repository,
+    // one that alice may push to without anybody being asked.
+    let elsewhere = "[[repositories]]\nidentities = [\"alice\"]\n\
+                     url = \"{upstream}/srv/elsewhere/*\"\nallow = \"rw\"\n\
+                     upstream_credential = \"up\"\n";
+    let config = gr_testkit::Scenario::config(&scenario.upstream, &scenario.alice_key, elsewhere)
+        .replacen("/srv/*", "/srv/elsewhere/*", 1);
+    let key_files = gr_testkit::reflector::key_files([("upstream_key", &scenario.upstream_key)]);
+    scenario.reflector.reload(&config, key_files);
+    scenario.reflector.prompts.answer(id, true).unwrap();
+    // The answer was about the repository the prompt showed, and is none for this one.
+    let output = gr_testkit::client::collect_output(&mut channel).await;
+    assert_eq!(output.exit_status, Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("no longer lead it to"), "{stderr}");
+    let entry = scenario.reflector.audit.wait_for(0).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit_log::Outcome::Deny { .. }),
+        "{entry:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_client_sends_while_it_waits_that_the_relay_has_no_use_for_is_dropped() {
+    let scenario = pushing(CONFIRMED_RULE).await;
+    let alice = scenario.alice().await;
+    let _answerer = scenario.reflector.prompts.answerer();
+    let (mut channel, id) = ask_to_push(&scenario, &alice).await;
+    // More than the server keeps of a waiting client's data, sent as what it keeps none of.
+    let chunk = vec![0_u8; 32 * 1024];
+    for _ in 0..64 {
+        channel.extended_data(1, &chunk[..]).await.unwrap();
+    }
+    // The request is still read from: what it sends for the relay arrives, and it goes ahead.
+    channel.data(gr_testkit::pkt::FLUSH).await.unwrap();
+    channel.eof().await.unwrap();
+    scenario.reflector.prompts.answer(id, true).unwrap();
+    let output = gr_testkit::client::collect_output(&mut channel).await;
+    assert_eq!(output.exit_status, Some(0), "{output:?}");
+}

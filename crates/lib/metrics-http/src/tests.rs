@@ -73,3 +73,28 @@ async fn stops_with_its_task() {
     assert!(ended.is_ok(), "the idle connection outlived the server");
     assert!(tokio::net::TcpStream::connect(addr).await.is_err());
 }
+
+#[tokio::test]
+async fn only_so_many_connections_are_served_at_once() {
+    let (addr, _task) = start("up 1\n").await;
+    // Connections that say nothing, as many as are served at once. Each has begun a request,
+    // so that the server has it by the time the next one comes.
+    let mut idle = Vec::new();
+    for _ in 0..super::CONNECTIONS_LIMIT {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream.write_all(b"GET ").await.unwrap();
+        idle.push(stream);
+    }
+    let request = "GET /metrics HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+    let one_more = exchange(addr, request);
+    tokio::pin!(one_more);
+    // One more waits: it is connected, and not served.
+    let waited = tokio::time::timeout(std::time::Duration::from_millis(300), &mut one_more).await;
+    assert!(waited.is_err(), "{waited:?}");
+    // Once one of the others goes, it is served.
+    idle.pop();
+    let response = tokio::time::timeout(std::time::Duration::from_secs(5), one_more)
+        .await
+        .expect("the connection that waited was never served");
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+}

@@ -99,7 +99,11 @@ impl Definition {
 
     /// The systemd user unit that runs the service.
     pub fn systemd_unit(&self) -> String {
-        let exec: Vec<String> = self.args().iter().map(|arg| systemd_quote(arg)).collect();
+        // systemd takes a `$` in the program's path as it is, and expands one in an argument.
+        let [exe, args @ ..] = self.args();
+        let exec: Vec<String> = std::iter::once(systemd_quote_value(&exe))
+            .chain(args.iter().map(|arg| systemd_quote(arg)))
+            .collect();
         let environment = self
             .agent_socket
             .as_ref()
@@ -367,8 +371,9 @@ fn systemd_quote(arg: &str) -> String {
     quote_for_systemd(arg, true)
 }
 
-/// `value` as the value of an `Environment=` assignment: as [`systemd_quote`], except that `$`
-/// stays as it is, since systemd doesn't expand variables there.
+/// `value` as the value of an `Environment=` assignment, or as the program a command line
+/// runs: as [`systemd_quote`], except that `$` stays as it is, since systemd doesn't expand
+/// variables in either.
 fn systemd_quote_value(value: &str) -> String {
     quote_for_systemd(value, false)
 }
@@ -455,6 +460,14 @@ mod tests {
             assert!(unit.contains(section), "{section}{unit}");
         }
         assert!(!definition(None).systemd_unit().contains("Environment"));
+        // Nor in the path of the program, where a doubled `$` would stay doubled.
+        let mut in_dollars = definition(None);
+        in_dollars.exe = "/opt/a$b/git-reflector".into();
+        let unit = in_dollars.systemd_unit();
+        assert!(
+            unit.contains("ExecStart=\"/opt/a$b/git-reflector\" \"--config\" "),
+            "{unit}"
+        );
         // systemd expands no variables in Environment=, so `$` stays as it is there.
         let dollar = definition(Some("/tmp/a$b")).systemd_unit();
         assert!(

@@ -451,10 +451,12 @@ fn main() -> std::process::ExitCode {
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(log_filter(cli.verbose)));
     let log = match &cli.log_file {
         Some(path) => {
-            let opened = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path);
+            let mut options = std::fs::OpenOptions::new();
+            options.create(true).append(true);
+            // The log tells who asked for what, as the audit log does: for its owner only.
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let opened = options.open(path);
             match opened {
                 Ok(file) => {
                     tracing_subscriber::fmt::writer::BoxMakeWriter::new(std::sync::Mutex::new(file))

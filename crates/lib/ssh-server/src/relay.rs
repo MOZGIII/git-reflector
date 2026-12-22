@@ -97,6 +97,11 @@ const UNCONFIRMED_UNANSWERED_REASON: &str = "the request was to be confirmed, an
 const UNCONFIRMED_NOBODY_REASON: &str =
     "the request needs to be confirmed, and nobody is there to ask";
 
+/// Why a request that was confirmed didn't go ahead: the settings changed while it waited, and
+/// it no longer leads to what was confirmed.
+const UNCONFIRMED_CHANGED_REASON: &str =
+    "the request was confirmed for a repository that the settings no longer lead it to";
+
 /// Why a request that was to be confirmed didn't go ahead: its client went away.
 const UNCONFIRMED_CLIENT_GONE_REASON: &str =
     "the request was to be confirmed, and its client went away first";
@@ -331,17 +336,27 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
                                     None | Some(russh::ChannelMsg::Close) => {
                                         break Waited::ClientGone;
                                     }
-                                    Some(message) => {
-                                        if let russh::ChannelMsg::Data { data } = &message {
-                                            early_bytes = early_bytes.saturating_add(data.len());
-                                        }
-                                        early.push_back(message);
+                                    // Kept for the relay, and counted whatever its size:
+                                    // a message with nothing in it takes room all the same.
+                                    Some(russh::ChannelMsg::Data { data }) => {
+                                        let cost = data.len().saturating_add(EARLY_MESSAGE_COST);
+                                        early_bytes = early_bytes.saturating_add(cost);
+                                        early.push_back(russh::ChannelMsg::Data { data });
                                     }
+                                    Some(russh::ChannelMsg::Eof) => {
+                                        early_bytes = early_bytes.saturating_add(EARLY_MESSAGE_COST);
+                                        early.push_back(russh::ChannelMsg::Eof);
+                                    }
+                                    // The relay has no use for anything else a client can
+                                    // send, so none of it is kept, however much comes.
+                                    Some(_) => {}
                                 }
                             }
                         }
                     }
                 };
+                // What the answer is about: the repository and the service the prompt showed.
+                let confirmed = (plan.repo.exact_spelling(), plan.service.service());
                 let refused = match waited {
                     Waited::Answered(crate::confirmations::Answer::Allowed) => None,
                     Waited::Answered(crate::confirmations::Answer::Denied) => {
@@ -374,6 +389,17 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
                 } else {
                     let reason = format!("the key no longer logs in as {identity}");
                     Err((gr_audit_log::Reached::Repository(asked.clone()), reason))
+                };
+                // An answer is for what was asked. Where the settings now send the request
+                // somewhere else, nobody was asked about that.
+                let still_allowed = match still_allowed {
+                    Ok((now, now_asked, _))
+                        if (now.repo.exact_spelling(), now.service.service()) != confirmed =>
+                    {
+                        let reached = gr_audit_log::Reached::Repository(now_asked);
+                        Err((reached, UNCONFIRMED_CHANGED_REASON.to_owned()))
+                    }
+                    decided => decided,
                 };
                 match still_allowed {
                     Ok(decided) => (plan, asked, rule) = decided,
@@ -618,6 +644,10 @@ enum Waited {
 /// How much a client may send while its request waits to be confirmed before the server stops
 /// reading from it until the answer is there.
 const EARLY_BYTES_LIMIT: usize = 1024 * 1024;
+
+/// What a message that is kept while its request waits counts as, on top of its data: about
+/// the room it takes, so that messages with little or nothing in them have a limit too.
+const EARLY_MESSAGE_COST: usize = 64;
 
 /// Runs `plan` upstream and copies data both ways until the upstream is done, checking a push
 /// against the rule's push rules on the way, and records the outcome.
