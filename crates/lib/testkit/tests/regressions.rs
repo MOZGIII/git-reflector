@@ -521,6 +521,55 @@ async fn an_empty_git_protocol_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_git_protocol_a_client_set_reaches_the_upstream() {
+    let scenario = pushing("").await;
+    let alice = scenario.alice().await;
+    // What the client set last is what the command runs under.
+    let mut channel = alice.channel().await;
+    for value in ["version=1", "version=2"] {
+        channel.set_env(false, "GIT_PROTOCOL", value).await.unwrap();
+    }
+    channel
+        .exec(true, "git-receive-pack '/up/repo'")
+        .await
+        .unwrap();
+    channel
+        .data_bytes(gr_testkit::pkt::FLUSH.to_vec())
+        .await
+        .unwrap();
+    channel.eof().await.unwrap();
+    let output = gr_testkit::client::collect_output(&mut channel).await;
+    assert_eq!(output.exit_status, Some(0), "{output:?}");
+    let version_2 = ("GIT_PROTOCOL".to_owned(), "version=2".to_owned());
+    assert_eq!(
+        scenario.upstream.variables(),
+        std::slice::from_ref(&version_2)
+    );
+
+    // A value that is refused takes the place of one set before it, and other variables are
+    // never passed on.
+    let mut channel = alice.channel().await;
+    channel
+        .set_env(false, "GIT_PROTOCOL", "version=2")
+        .await
+        .unwrap();
+    channel.set_env(false, "GIT_PROTOCOL", "a b").await.unwrap();
+    channel.set_env(false, "LANG", "C").await.unwrap();
+    channel
+        .exec(true, "git-receive-pack '/up/repo'")
+        .await
+        .unwrap();
+    channel
+        .data_bytes(gr_testkit::pkt::FLUSH.to_vec())
+        .await
+        .unwrap();
+    channel.eof().await.unwrap();
+    let output = gr_testkit::client::collect_output(&mut channel).await;
+    assert_eq!(output.exit_status, Some(0), "{output:?}");
+    assert_eq!(scenario.upstream.variables(), [version_2]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn data_and_requests_before_a_command_dont_freeze_the_session() {
     let scenario = pushing("").await;
     let alice = scenario.alice().await;

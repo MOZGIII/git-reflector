@@ -12,6 +12,10 @@ pub struct OpenSession<Log> {
     /// The channel the command is awaited on.
     pub channel: russh::Channel<russh::server::Msg>,
 
+    /// The `GIT_PROTOCOL` value the client set on the channel, if it set one, as the
+    /// connection read it.
+    pub git_protocol: tokio::sync::watch::Receiver<Option<crate::command::GitProtocol>>,
+
     /// Its place among the connection's open channels.
     pub place: tokio::sync::OwnedSemaphorePermit,
 
@@ -49,20 +53,13 @@ pub struct OpenSession<Log> {
 impl<Log: gr_audit_log::Log> OpenSession<Log> {
     /// Waits for the channel's command and starts it, or ends the channel without one.
     pub async fn run(mut self) {
-        let mut git_protocol = None;
         loop {
             let Some(message) = self.channel.wait().await else {
                 return;
             };
             match message {
-                russh::ChannelMsg::SetEnv {
-                    variable_name,
-                    variable_value,
-                    ..
-                } if variable_name == "GIT_PROTOCOL" => {
-                    git_protocol = variable_value.parse().ok();
-                }
                 russh::ChannelMsg::Exec { command, .. } => {
+                    let git_protocol = self.git_protocol.borrow().clone();
                     self.start(&command, git_protocol);
                     return;
                 }
@@ -90,6 +87,7 @@ impl<Log: gr_audit_log::Log> OpenSession<Log> {
     fn start(self, command: &[u8], git_protocol: Option<crate::command::GitProtocol>) {
         let Self {
             channel,
+            git_protocol: _,
             place,
             identity,
             key,

@@ -123,6 +123,9 @@ pub struct FakeUpstream {
     /// Everything the reflector sent to its commands.
     received: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
 
+    /// The environment variables the reflector set, as names and values, in order.
+    variables: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+
     /// Its accept loop.
     task: tokio::task::JoinHandle<()>,
 }
@@ -160,10 +163,12 @@ impl FakeUpstream {
         let addr = listener.local_addr().expect("the fake upstream's address");
         let commands = std::sync::Arc::default();
         let received = std::sync::Arc::default();
+        let variables = std::sync::Arc::default();
         let script: Script = std::sync::Arc::new(move |running| Box::pin(script(running)));
         let task = tokio::spawn({
             let commands = std::sync::Arc::clone(&commands);
             let received = std::sync::Arc::clone(&received);
+            let variables = std::sync::Arc::clone(&variables);
             async move {
                 while let Ok((stream, _)) = listener.accept().await {
                     // Without this, small packets wait on the other end's delayed
@@ -176,6 +181,7 @@ impl FakeUpstream {
                         channels: std::collections::HashMap::new(),
                         commands: std::sync::Arc::clone(&commands),
                         received: std::sync::Arc::clone(&received),
+                        variables: std::sync::Arc::clone(&variables),
                     };
                     let config = std::sync::Arc::clone(&config);
                     tokio::spawn(async move {
@@ -193,6 +199,7 @@ impl FakeUpstream {
             host_key: public,
             commands,
             received,
+            variables,
             task,
         }
     }
@@ -200,6 +207,14 @@ impl FakeUpstream {
     /// The commands it was asked to run so far.
     pub fn commands(&self) -> Vec<String> {
         self.commands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The environment variables the reflector set so far, as names and values.
+    pub fn variables(&self) -> Vec<(String, String)> {
+        self.variables
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
@@ -233,6 +248,9 @@ struct Session {
 
     /// The upstream's record of what it received.
     received: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+
+    /// The upstream's record of the environment variables set.
+    variables: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
 }
 
 impl russh::server::Handler for Session {
@@ -276,10 +294,14 @@ impl russh::server::Handler for Session {
     async fn env_request(
         &mut self,
         channel: russh::ChannelId,
-        _name: &str,
-        _value: &str,
+        name: &str,
+        value: &str,
         session: &mut russh::server::Session,
     ) -> Result<(), Self::Error> {
+        self.variables
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((name.to_owned(), value.to_owned()));
         session.channel_success(channel)
     }
 

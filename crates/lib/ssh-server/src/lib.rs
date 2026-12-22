@@ -202,6 +202,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
             peer,
             open_channels: std::sync::Arc::new(tokio::sync::Semaphore::new(channel::MAX_OPEN)),
             started: std::collections::HashSet::new(),
+            git_protocols: std::collections::HashMap::new(),
             shutdown: shutdown.clone(),
             relays: relays.clone(),
             audit: audit.clone(),
@@ -385,6 +386,13 @@ struct Connection<Log> {
     /// The open channels that have been given a command.
     started: std::collections::HashSet<russh::ChannelId>,
 
+    /// Where each open session channel's task is told the `GIT_PROTOCOL` value its client
+    /// set.
+    git_protocols: std::collections::HashMap<
+        russh::ChannelId,
+        tokio::sync::watch::Sender<Option<command::GitProtocol>>,
+    >,
+
     /// How the server is told to stop.
     shutdown: ShutdownTokens,
 
@@ -543,8 +551,11 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
                 .await;
             return Ok(());
         };
+        let (git_protocol_set, git_protocol) = tokio::sync::watch::channel(None);
+        self.git_protocols.insert(channel.id(), git_protocol_set);
         let open_session = channel::OpenSession {
             channel,
+            git_protocol,
             place,
             identity: identity.clone(),
             key: key.clone(),
@@ -568,6 +579,7 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
         _session: &mut russh::server::Session,
     ) -> Result<(), Self::Error> {
         self.started.remove(&channel);
+        self.git_protocols.remove(&channel);
         Ok(())
     }
 
@@ -578,8 +590,18 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
         value: &str,
         session: &mut russh::server::Session,
     ) -> Result<(), Self::Error> {
-        // The channel's task reads the value itself; this only answers the request.
-        if name == "GIT_PROTOCOL" && value.parse::<command::GitProtocol>().is_ok() {
+        if name != "GIT_PROTOCOL" {
+            return session.channel_failure(channel);
+        }
+        // The value is read here, once, and the channel's task is told what was read: this
+        // runs before the client's next request is looked at, so the task has it by the time
+        // the command arrives. A value that is none takes the place of one set before it.
+        let git_protocol = value.parse::<command::GitProtocol>().ok();
+        let answer_ok = git_protocol.is_some();
+        if let Some(told) = self.git_protocols.get(&channel) {
+            told.send_replace(git_protocol);
+        }
+        if answer_ok {
             session.channel_success(channel)
         } else {
             session.channel_failure(channel)
