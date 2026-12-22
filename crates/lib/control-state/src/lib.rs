@@ -329,8 +329,9 @@ pub struct RepositoryRule {
     /// The identities the rule is for.
     pub identities: Vec<String>,
 
-    /// A pattern over the URLs of the repositories the rule is for.
-    pub url: String,
+    /// Patterns over the URLs of the repositories the rule is for: it is for a repository that
+    /// any of them matches.
+    pub urls: Vec<String>,
 
     /// The name of the upstream credential list the reflector logs in with.
     pub upstream_credential: String,

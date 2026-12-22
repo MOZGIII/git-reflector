@@ -129,7 +129,7 @@ pub fn settings(
     let rule = |rule: &gr_policy::access::Rule<std::sync::Arc<gr_config::credential::Chain>>| {
         gr_control_state::RepositoryRule {
             identities: rule.identities.iter().map(ToString::to_string).collect(),
-            url: rule.url.to_string(),
+            urls: rule.urls.iter().map(ToString::to_string).collect(),
             upstream_credential: rule.upstream_credential.name.to_string(),
             fetch: rule.allows.fetch(),
             push: shown_push(rule.allows.push()),
@@ -316,7 +316,12 @@ mod tests {
         );
         let access = [gr_policy::access::Rule {
             identities: vec!["alice".parse().unwrap()].try_into().unwrap(),
-            url: "git@github.com:org/*".parse().unwrap(),
+            urls: vec![
+                "git@github.com:org/*".parse().unwrap(),
+                "git@github.com:other/repo".parse().unwrap(),
+            ]
+            .try_into()
+            .unwrap(),
             allows: gr_policy::access::Allows::Push(checked),
             upstream_credential: std::sync::Arc::new(gr_config::credential::Chain {
                 name: "me".parse().unwrap(),
@@ -335,7 +340,10 @@ mod tests {
         assert!(!rule.fetch);
         assert_eq!(rule.confirm, Some(true));
         assert_eq!(rule.identities, ["alice"]);
-        assert_eq!(rule.url, "git@github.com:org/*");
+        assert_eq!(
+            rule.urls,
+            ["git@github.com:org/*", "git@github.com:other/repo"]
+        );
         assert_eq!(rule.upstream_credential, "me");
         // Every entry is shown in full, with what it leaves out said.
         let push = |refs: &str, create, update, delete| gr_control_state::PushRule {

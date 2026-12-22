@@ -191,7 +191,7 @@ impl<Credential> Policy<Credential> {
                 .iter()
                 .map(|rule| access::Rule {
                     identities: rule.identities.clone(),
-                    url: rule.url.clone(),
+                    urls: rule.urls.clone(),
                     allows: rule.allows.clone(),
                     upstream_credential: map(&rule.upstream_credential),
                     confirm: rule.confirm,
@@ -252,7 +252,10 @@ impl<Credential> Policy<Credential> {
         self.access
             .iter()
             .enumerate()
-            .find(|(_, rule)| rule.identities.contains(identity) && rule.url.matches(repo, options))
+            .find(|(_, rule)| {
+                rule.identities.contains(identity)
+                    && rule.urls.iter().any(|url| url.matches(repo, options))
+            })
             .ok_or_else(no_rule)
     }
 
@@ -360,7 +363,7 @@ mod tests {
             access: vec![
                 crate::access::Rule {
                     identities: Vec1::from_one(id("alice")),
-                    url: "git@github.com:myorg/backend".parse().unwrap(),
+                    urls: Vec1::from_one("git@github.com:myorg/backend".parse().unwrap()),
                     allows: crate::access::Allows::FetchAndPush(crate::access::PushRules(
                         Vec1::from_one(crate::access::PushRule {
                             refs: crate::access::RefFilter::Matching(Vec1::from_one(
@@ -376,7 +379,7 @@ mod tests {
                 },
                 crate::access::Rule {
                     identities: vec![id("alice"), id("bob")].try_into().unwrap(),
-                    url: "git@github.com:myorg/*".parse().unwrap(),
+                    urls: Vec1::from_one("git@github.com:myorg/*".parse().unwrap()),
                     allows: crate::access::Allows::Fetch,
                     upstream_credential: "deploy",
                     confirm: false,

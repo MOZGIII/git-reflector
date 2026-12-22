@@ -161,7 +161,7 @@ fn settings_change_as_a_whole() {
         identities: [("alice".to_owned(), vec!["ssh-ed25519 AAAA".to_owned()])].into(),
         repositories: vec![super::RepositoryRule {
             identities: vec!["alice".to_owned()],
-            url: "git@github.com:org/*".to_owned(),
+            urls: vec!["git@github.com:org/*".to_owned()],
             upstream_credential: "me".to_owned(),
             fetch: true,
             push: vec![super::PushRule {
@@ -196,7 +196,7 @@ fn settings_change_as_a_whole() {
         json.starts_with(
             "{\"revision\":2,\"type\":\"settings_changed\",\"settings\":{\"config_file\":\
              \"/etc/git-reflector/config.toml\",\"identities\":{\"alice\":[\"ssh-ed25519 AAAA\"]},\
-             \"repositories\":[{\"identities\":[\"alice\"],\"url\":\"git@github.com:org/*\",\
+             \"repositories\":[{\"identities\":[\"alice\"],\"urls\":[\"git@github.com:org/*\"],\
              \"upstream_credential\":\"me\",\"fetch\":true,\"push\":[{\"refs\":[\"*\"],\
              \"create\":true,\"update\":true,\"delete\":false}]}]"
         ),

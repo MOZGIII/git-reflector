@@ -113,7 +113,17 @@ OpenSSH agent pipe or Pageant, unless `agent` names another.
 ### Repositories and paths
 
 The first `[[repositories]]` rule that matches decides. In repository patterns, `*` and `?` match
-within one path segment, and a final `**` matches any depth (for GitLab subgroups).
+within one path segment, and a final `**` matches any depth (for GitLab subgroups). A rule is
+for the repositories of one pattern, `url`, or of several, `urls`, when the same identities
+get the same of each:
+
+```toml
+[[repositories]]
+identities = ["dev-box"]
+urls = ["git@github.com:myorg/backend", "git@github.com:myorg/frontend"]
+upstream_credential = "me"
+push = true
+```
 
 A rule lets its identities fetch, and push nothing, unless it says otherwise:
 

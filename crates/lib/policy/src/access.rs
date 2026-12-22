@@ -8,8 +8,9 @@ pub struct Rule<Credential> {
     /// The identities the rule is for.
     pub identities: Vec1<crate::IdentityName>,
 
-    /// A pattern over the URLs of the repositories the rule is for.
-    pub url: gr_repo_url::Pattern,
+    /// Patterns over the URLs of the repositories the rule is for: it is for a repository that
+    /// any of them matches.
+    pub urls: Vec1<gr_repo_url::Pattern>,
 
     /// What the identities may do with them.
     pub allows: Allows,

@@ -723,14 +723,17 @@
             "description": "The name of the upstream credential list the reflector logs in with.",
             "type": "string"
           },
-          "url": {
-            "description": "A pattern over the URLs of the repositories the rule is for.",
-            "type": "string"
+          "urls": {
+            "description": "Patterns over the URLs of the repositories the rule is for: it is for a repository that\nany of them matches.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
           "identities",
-          "url",
+          "urls",
           "upstream_credential",
           "fetch"
         ]

@@ -251,8 +251,14 @@ pub struct Repository {
     /// The identities the rule is for.
     pub identities: Vec<String>,
 
-    /// A pattern over the URLs of the repositories the entry is for.
-    pub url: String,
+    /// A pattern over the URLs of the repositories the entry is for, where it is one.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub url: Option<String>,
+
+    /// Patterns over the URLs of the repositories the entry is for, in place of `url`, where
+    /// they are several: the entry is for a repository that any of them matches.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub urls: Option<Vec<String>>,
 
     /// The name of the upstream credential list.
     pub upstream_credential: String,

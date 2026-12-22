@@ -922,9 +922,11 @@ fn check_policy(
     match decision {
         Ok((repo, index, rule)) => {
             println!("ALLOW {identity} {operation} {}", repo.exact_spelling());
+            let urls: Vec<String> = rule.urls.iter().map(ToString::to_string).collect();
             println!(
                 "  repositories[{index}]: {}, upstream_credential = {}",
-                rule.url, rule.upstream_credential.name
+                urls.join(", "),
+                rule.upstream_credential.name
             );
             println!(
                 "  fetch: {}",

@@ -363,6 +363,28 @@ pub enum AccessError {
     #[error("url: {0}")]
     Pattern(gr_repo_url::pattern::ParseError),
 
+    /// One of the URL patterns is invalid.
+    #[error("urls[{index}]: {error}")]
+    PatternOf {
+        /// The pattern's place in the list, counted from 0.
+        index: usize,
+
+        /// What is wrong with it.
+        error: gr_repo_url::pattern::ParseError,
+    },
+
+    /// The rule names no repository.
+    #[error("the rule names no repository: set `url`, or `urls` for several")]
+    NoUrl,
+
+    /// The rule names its repositories in both keys.
+    #[error("`url` is for one pattern and `urls` for several: set one of them")]
+    UrlAndUrls,
+
+    /// `urls` lists nothing.
+    #[error("urls is empty")]
+    NoUrls,
+
     /// The rule says what it allows in a key that no longer says it.
     #[error(
         "`{key}` is no longer a key of a rule. A rule lets its identities fetch unless it says \
@@ -804,7 +826,22 @@ fn parse_access(
         .find(|(name, _)| name.as_str() == raw.upstream_credential)
         .map(|(_, credential)| std::sync::Arc::clone(credential))
         .ok_or_else(|| AccessError::UnknownCredential(raw.upstream_credential.clone()))?;
-    let url = raw.url.parse().map_err(AccessError::Pattern)?;
+    // The repositories are said in one of two keys: one pattern, or a list of them.
+    let urls = match (raw.url, raw.urls) {
+        (Some(url), None) => Vec1::from_one(url.parse().map_err(AccessError::Pattern)?),
+        (None, Some(urls)) => urls
+            .iter()
+            .enumerate()
+            .map(|(index, url)| {
+                url.parse()
+                    .map_err(|error| AccessError::PatternOf { index, error })
+            })
+            .collect::<Result<Vec<gr_repo_url::Pattern>, _>>()?
+            .try_into()
+            .map_err(|_| AccessError::NoUrls)?,
+        (Some(_), Some(_)) => return Err(AccessError::UrlAndUrls),
+        (None, None) => return Err(AccessError::NoUrl),
+    };
     // What a rule allows was said in other keys once. A file that still has one of them is
     // told what says it now, and isn't read as if it had said nothing.
     let moved = [
@@ -846,7 +883,7 @@ fn parse_access(
     };
     Ok(gr_policy::access::Rule {
         identities: rule_identities,
-        url,
+        urls,
         allows,
         upstream_credential: credential,
         confirm: raw.confirm.unwrap_or(false),

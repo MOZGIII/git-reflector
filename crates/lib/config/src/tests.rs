@@ -482,10 +482,10 @@ fn a_rule_says_whether_its_identities_fetch_and_what_they_push() {
         upstream_credential = "me"
         fetch = false
         push = ["refs/heads/builds/*"]
-        # Read-only, by saying nothing of pushes.
+        # Read-only, by saying nothing of pushes: two repositories, in one rule.
         [[repositories]]
         identities = ["alice"]
-        url = "git@h.example:docs"
+        urls = ["git@h.example:docs", "git@h.example:manual"]
         upstream_credential = "me"
         # The first entry that is for a ref says what a push may do to it.
         [[repositories]]
@@ -522,6 +522,15 @@ fn a_rule_says_whether_its_identities_fetch_and_what_they_push() {
         .decide_write(&alice, &"/h/docs".parse().unwrap())
         .unwrap_err();
     assert!(error.to_string().contains("read-only access"), "{error}");
+    // The rule's other repository goes by the same rule, and one it doesn't name by none.
+    let manual = "/h/manual".parse().unwrap();
+    assert_eq!(c.policy.decide_read(&alice, &manual).unwrap().1.index, 1);
+    assert!(c.policy.decide_write(&alice, &manual).is_err());
+    assert!(
+        c.policy
+            .decide_read(&alice, &"/h/other".parse().unwrap())
+            .is_err()
+    );
 
     let (_, grant) = c
         .policy
@@ -631,6 +640,11 @@ fn rejects_bad_configs() {
             {extra}"#}
     };
     assert!(try_parse(&rule("")).is_ok());
+    let several = rule("push = true").replace(
+        "url = \"git@h.example:x/y\"",
+        "urls = [\"git@h.example:x/y\", \"git@h.example:x/z\"]",
+    );
+    assert!(try_parse(&several).is_ok(), "{several}");
     for good in [
         "push = true",
         "push = false",
@@ -680,6 +694,18 @@ fn rejects_bad_configs() {
         // A rule that allows nothing.
         rule("fetch = false"),
         rule("fetch = false\npush = false"),
+        // The repositories a rule is for are said in one key or the other.
+        rule("").replace("url = \"git@h.example:x/y\"", ""),
+        rule("urls = [\"git@h.example:x/z\"]"),
+        rule("").replace("url = \"git@h.example:x/y\"", "urls = []"),
+        rule("").replace(
+            "url = \"git@h.example:x/y\"",
+            "urls = [\"git@h.example:x/y\", \"nope\"]",
+        ),
+        rule("").replace(
+            "url = \"git@h.example:x/y\"",
+            "urls = \"git@h.example:x/y\"",
+        ),
         // What a push may change.
         rule("push = []"),
         rule("push = [\"\"]"),
