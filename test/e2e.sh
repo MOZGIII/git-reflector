@@ -146,19 +146,19 @@ upstream_credential = "host-agent"
 EOF
 "$BIN" -c "$W/reflector/config.toml" validate
 
-echo "== The check command says what the policy decides =="
-check() { "$BIN" -c "$W/reflector/config.toml" check "$@"; }
-expect_ok   "check: alice may fetch"                          check alice /up/myorg/backend read
-expect_ok   "check: alice may push"                           check alice /up/myorg/backend write
-expect_ok   "check: alice may push to a ref of hers"          check alice /up/myorg/backend write --ref refs/heads/agent/x
-expect_ok   "check: and create it"                            check alice /up/myorg/backend write --ref refs/heads/agent/x --change create
-expect_ok   "check: and move it"                              check alice /up/myorg/backend write --ref refs/heads/agent/x --change update
-expect_deny "check: and not delete it" "deleting refs/heads/agent/x is not allowed"       check alice /up/myorg/backend write --ref refs/heads/agent/x --change delete
-expect_deny "check: alice may not push to main" "refs/heads/main" check alice /up/myorg/backend write --ref refs/heads/main
-expect_deny "check: alice may not push to the docs" "read-only access" check alice /up/myorg/docs write
-expect_ok   "check: bob may delete a ref of the docs"         check bob /up/myorg/docs write --ref refs/heads/main --change delete
-expect_deny "check: bob may not read the backend" "no access rule allows bob" check bob /up/myorg/backend read
-expect_deny "check: a change is of a ref" "ref"               check alice /up/myorg/backend write --change delete
+echo "== The check-policy command says what the policy decides =="
+check() { "$BIN" -c "$W/reflector/config.toml" check-policy "$@"; }
+expect_ok   "check-policy: alice may fetch"                          check alice /up/myorg/backend read
+expect_ok   "check-policy: alice may push"                           check alice /up/myorg/backend write
+expect_ok   "check-policy: alice may push to a ref of hers"          check alice /up/myorg/backend write --ref refs/heads/agent/x
+expect_ok   "check-policy: and create it"                            check alice /up/myorg/backend write --ref refs/heads/agent/x --change create
+expect_ok   "check-policy: and move it"                              check alice /up/myorg/backend write --ref refs/heads/agent/x --change update
+expect_deny "check-policy: and not delete it" "deleting refs/heads/agent/x is not allowed"       check alice /up/myorg/backend write --ref refs/heads/agent/x --change delete
+expect_deny "check-policy: alice may not push to main" "refs/heads/main" check alice /up/myorg/backend write --ref refs/heads/main
+expect_deny "check-policy: alice may not push to the docs" "read-only access" check alice /up/myorg/docs write
+expect_ok   "check-policy: bob may delete a ref of the docs"         check bob /up/myorg/docs write --ref refs/heads/main --change delete
+expect_deny "check-policy: bob may not read the backend" "no access rule allows bob" check bob /up/myorg/backend read
+expect_deny "check-policy: a change is of a ref" "ref"               check alice /up/myorg/backend write --change delete
 
 env -u SSH_AUTH_SOCK "$BIN" -c "$W/reflector/config.toml" serve > "$W/reflector.log" 2>&1 &
 REFLECTOR=$!; PIDS+=("$REFLECTOR")

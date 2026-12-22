@@ -47,8 +47,10 @@ enum Subcommand {
     /// Checks the configuration and reports likely mistakes.
     Validate,
 
-    /// Shows what the policy does when IDENTITY asks for PATH, as a client would send it.
-    Check {
+    /// Shows what the policy in the configuration decides when IDENTITY asks for PATH, as a
+    /// client would send it. Nothing is connected to: it doesn't say whether the upstream
+    /// would take the request.
+    CheckPolicy {
         /// The identity that asks.
         identity: gr_policy::IdentityName,
 
@@ -296,7 +298,7 @@ enum CliError {
     #[error(transparent)]
     Validate(#[from] gr_bringup::LoadError),
 
-    /// `check` failed.
+    /// `check-policy` failed.
     #[error(transparent)]
     Check(#[from] CheckCommandError),
 
@@ -373,7 +375,7 @@ enum InitCommandError {
     HostKey(#[from] gr_ssh_server_bringup::host_keys::LoadOrCreateError),
 }
 
-/// Why `check` failed.
+/// Why `check-policy` failed.
 #[derive(Debug, thiserror::Error)]
 enum CheckCommandError {
     /// The configuration couldn't be loaded.
@@ -531,7 +533,7 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
             Subcommand::Init => init(config)?,
             Subcommand::Serve { listen } => serve(find_config(config)?, listen)?,
             Subcommand::Validate => validate(&find_config(config)?)?,
-            Subcommand::Check {
+            Subcommand::CheckPolicy {
                 identity,
                 path,
                 operation,
@@ -546,7 +548,7 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
                         Change::Delete => gr_policy::access::RefChange::Delete,
                     }),
                 });
-                check(
+                check_policy(
                     &find_config(config)?,
                     &identity,
                     &path,
@@ -776,7 +778,7 @@ fn validate(
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// Why the policy refuses what `check` asks about.
+/// Why the policy refuses what `check-policy` asks about.
 #[derive(Debug, thiserror::Error)]
 enum DenialError {
     /// The policy refuses the fetch.
@@ -819,9 +821,9 @@ fn allowed_changes(
         .collect()
 }
 
-/// The `check` command: prints what the policy decides for a request, without making it. The
-/// exit code says whether the request is allowed.
-fn check(
+/// The `check-policy` command: prints what the policy decides for a request, without making
+/// it or reaching the upstream. The exit code says whether the policy allows the request.
+fn check_policy(
     config_path: &std::path::Path,
     identity: &gr_policy::IdentityName,
     path: &gr_policy::RequestPath,
