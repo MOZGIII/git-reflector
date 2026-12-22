@@ -12,6 +12,11 @@ fn check_policy_says_what_the_policy_decides() {
     };
     world.write_config(&world.config());
     world.bin(&["validate"]).ok("validating the configuration");
+    // The path of the file in use is printed whole, and nothing else with it.
+    let path = world
+        .bin(&["config-path"])
+        .ok("printing the configuration's path");
+    assert_eq!(path.trim_end(), world.config_path());
     let check = |args: &[&str]| world.bin(&[&["check-policy"], args].concat());
     let backend = "/up/myorg/backend";
     let hers = "refs/heads/agent/x";

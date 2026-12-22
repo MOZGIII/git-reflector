@@ -50,6 +50,11 @@ enum Subcommand {
     /// Writes a starter configuration, unless one exists, and generates the host keys.
     Init,
 
+    /// Prints the path of the configuration file in use, for opening it in an editor: the one
+    /// --config names, or the first there is in the configuration directory, or where `init`
+    /// would write one if there is none yet.
+    ConfigPath,
+
     /// Checks the configuration and reports likely mistakes.
     Validate,
 
@@ -303,6 +308,10 @@ enum CliError {
     #[error(transparent)]
     Init(#[from] InitCommandError),
 
+    /// `config-path` failed.
+    #[error(transparent)]
+    ConfigPath(#[from] ConfigPathCommandError),
+
     /// `validate` found the configuration, or a file it names, invalid.
     #[error(transparent)]
     Validate(#[from] gr_bringup::LoadError),
@@ -542,6 +551,7 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
         match cli.command.unwrap_or(Subcommand::Serve { listen: None }) {
             Subcommand::Init => init(config)?,
             Subcommand::Serve { listen } => serve(find_config(config)?, listen)?,
+            Subcommand::ConfigPath => print_config_path(config)?,
             Subcommand::Validate => validate(&find_config(config)?)?,
             Subcommand::CheckPolicy {
                 identity,
@@ -770,6 +780,35 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
             key.public_key().fingerprint(ssh_key::HashAlg::Sha256)
         );
     }
+    Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// Why `config-path` failed.
+#[derive(Debug, thiserror::Error)]
+enum ConfigPathCommandError {
+    /// No configuration file was named, and the platform has no configuration directory.
+    #[error("{0}; pass --config")]
+    NoConfigDir(#[from] gr_config_bringup::NoDefaultDirError),
+
+    /// The path couldn't be made absolute.
+    #[error("resolving the configuration path: {0}")]
+    Absolute(std::io::Error),
+}
+
+/// The `config-path` command: prints the path of the configuration file in use, whole, so
+/// that it opens from anywhere: `explicit` if given, else the first there is in the default
+/// directory, or where `init` would write one. The path is all that goes to standard output;
+/// that there is no file there yet is said beside it.
+fn print_config_path(
+    explicit: Option<std::path::PathBuf>,
+) -> Result<std::process::ExitCode, ConfigPathCommandError> {
+    let config_path = gr_config_bringup::starter_config_path(explicit)?;
+    let config_path =
+        std::path::absolute(&config_path).map_err(ConfigPathCommandError::Absolute)?;
+    if !config_path.exists() {
+        eprintln!("git-reflector: there is no file there yet; `git-reflector init` writes one");
+    }
+    println!("{}", config_path.display());
     Ok(std::process::ExitCode::SUCCESS)
 }
 

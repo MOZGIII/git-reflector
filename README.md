@@ -47,7 +47,7 @@ git clone ssh://git@gw:2222/github/myorg/backend
 git-reflector init                  # writes a starter config and generates the host keys
 git-reflector agent-keys            # fingerprints of the keys in your SSH agent
 git-reflector identities add dev-box dev-box.pub   # a client's public key, as identity dev-box
-$EDITOR ~/.config/git-reflector/config.toml        # credentials, rewrites and repositories
+$EDITOR "$(git-reflector config-path)"             # credentials, rewrites and repositories
 git-reflector validate
 git-reflector check-policy dev-box /github/myorg/backend write --ref refs/heads/main
 git-reflector check-policy dev-box /github/myorg/backend write --ref refs/heads/main --change delete
