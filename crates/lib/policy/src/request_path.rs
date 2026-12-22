@@ -65,6 +65,16 @@ impl std::str::FromStr for RequestPath {
     }
 }
 
+/// The request path that `path` spells, read as any other is: a path that ends with `.git`
+/// asks for the repository of the name before it.
+impl TryFrom<&gr_repo_url::url::Path> for RequestPath {
+    type Error = ParseError;
+
+    fn try_from(path: &gr_repo_url::url::Path) -> Result<Self, Self::Error> {
+        path.as_str().parse()
+    }
+}
+
 impl std::fmt::Display for RequestPath {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.spelling)

@@ -551,6 +551,9 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
                 .await;
             return Ok(());
         };
+        // A channel whose task has ended, with its command started or refused, has nobody
+        // left to tell, whether or not its client ever closes it.
+        self.git_protocols.retain(|_, told| !told.is_closed());
         let (git_protocol_set, git_protocol) = tokio::sync::watch::channel(None);
         self.git_protocols.insert(channel.id(), git_protocol_set);
         let open_session = channel::OpenSession {
@@ -590,7 +593,9 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
         value: &str,
         session: &mut russh::server::Session,
     ) -> Result<(), Self::Error> {
-        if name != "GIT_PROTOCOL" {
+        // A command runs under what was set before it: once the channel has its command,
+        // nothing more is set, whenever the channel's task gets round to reading the value.
+        if name != "GIT_PROTOCOL" || self.started.contains(&channel) {
             return session.channel_failure(channel);
         }
         // The value is read here, once, and the channel's task is told what was read: this

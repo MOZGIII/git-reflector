@@ -548,6 +548,51 @@ async fn a_request_with_a_bad_path_is_recorded_under_its_service() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_git_protocol_set_after_the_command_is_refused() {
+    let scenario = pushing("").await;
+    let alice = scenario.alice().await;
+    let mut channel = alice.channel().await;
+    // The two go out back to back, so the second is there before the command is under way.
+    channel
+        .exec(true, "git-receive-pack '/up/repo'")
+        .await
+        .unwrap();
+    channel
+        .set_env(true, "GIT_PROTOCOL", "version=2")
+        .await
+        .unwrap();
+    let mut replies = Vec::new();
+    while replies.len() < 2 {
+        let reply = tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), channel.wait())
+            .await
+            .unwrap();
+        match reply {
+            Some(reply @ (russh::ChannelMsg::Success | russh::ChannelMsg::Failure)) => {
+                replies.push(reply);
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+    // The command is taken, and what came after it isn't.
+    assert!(
+        matches!(
+            replies.as_slice(),
+            [russh::ChannelMsg::Success, russh::ChannelMsg::Failure]
+        ),
+        "{replies:?}"
+    );
+    channel
+        .data_bytes(gr_testkit::pkt::FLUSH.to_vec())
+        .await
+        .unwrap();
+    channel.eof().await.unwrap();
+    let output = gr_testkit::client::collect_output(&mut channel).await;
+    assert_eq!(output.exit_status, Some(0), "{output:?}");
+    assert!(scenario.upstream.variables().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_empty_git_protocol_is_refused() {
     let scenario = pushing("").await;
     let alice = scenario.alice().await;

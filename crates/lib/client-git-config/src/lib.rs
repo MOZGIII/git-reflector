@@ -120,11 +120,10 @@ pub fn instead_of_rules<Credential>(
                     .match_options(&url.join(&probe, false))
                     .unwrap_or_default();
                 let request = match path {
-                    Some(path) => format!("{path}/{probe}"),
-                    None => probe.to_string(),
+                    Some(path) => path.join(&probe),
+                    None => probe.clone(),
                 };
-                let reached = request
-                    .parse()
+                let reached = gr_policy::RequestPath::try_from(&request)
                     .ok()
                     .and_then(|request| policy.resolve(&request).ok());
                 if reached != Some(url.join(&probe, false)) {

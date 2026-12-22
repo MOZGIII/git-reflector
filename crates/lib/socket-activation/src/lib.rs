@@ -135,6 +135,30 @@ fn take_from_launchd(sockets: &mut Sockets) -> Result<(), TakeError> {
     Ok(())
 }
 
+/// Whether a socket that was taken went to a place that had none.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Placed {
+    /// It did, or there was no socket to place.
+    Once,
+
+    /// The place had a socket already.
+    Twice,
+}
+
+/// Puts `taken`, a socket taken from what was handed down, in `place`.
+#[cfg(unix)]
+fn place<Listener>(
+    place: &mut Option<Listener>,
+    taken: std::io::Result<Option<Listener>>,
+) -> std::io::Result<Placed> {
+    if place.is_some() {
+        return Ok(Placed::Twice);
+    }
+    *place = taken?;
+    Ok(Placed::Once)
+}
+
 /// Takes the sockets the environment announces, as systemd's protocol has it.
 #[cfg(unix)]
 fn take_announced() -> Result<Sockets, TakeError> {
@@ -156,26 +180,13 @@ fn take_announced() -> Result<Sockets, TakeError> {
             Err(_) => return Err(TakeError::UnknownName(announced.to_owned())),
         };
         let failed = |error| TakeError::Socket { name, error };
-        let taken_twice = || TakeError::Twice(name);
-        match name {
-            Name::Control => {
-                let socket = handed.take_unix_listener(index).map_err(failed)?;
-                if sockets.control.is_some() {
-                    return Err(taken_twice());
-                }
-                sockets.control = socket;
-            }
-            Name::Ssh | Name::Metrics => {
-                let socket = handed.take_tcp_listener(index).map_err(failed)?;
-                let place = match name {
-                    Name::Metrics => &mut sockets.metrics,
-                    Name::Ssh | Name::Control => &mut sockets.ssh,
-                };
-                if place.is_some() {
-                    return Err(taken_twice());
-                }
-                *place = socket;
-            }
+        let twice = match name {
+            Name::Ssh => place(&mut sockets.ssh, handed.take_tcp_listener(index)),
+            Name::Metrics => place(&mut sockets.metrics, handed.take_tcp_listener(index)),
+            Name::Control => place(&mut sockets.control, handed.take_unix_listener(index)),
+        };
+        if twice.map_err(failed)? == Placed::Twice {
+            return Err(TakeError::Twice(name));
         }
     }
     Ok(sockets)
