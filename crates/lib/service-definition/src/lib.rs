@@ -34,17 +34,109 @@ impl ServiceManager {
     }
 }
 
+/// A path a service definition names: absolute, in text, and without control characters, which
+/// no service file can hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServicePath(String);
+
+/// How a platform spells paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathStyle {
+    /// From `/`.
+    Unix,
+
+    /// From a drive, as in `C:\`, or a share, as in `\\host\share`.
+    Windows,
+}
+
+impl PathStyle {
+    /// The style of the platform this runs on.
+    pub const HOST: Self = if cfg!(windows) {
+        Self::Windows
+    } else {
+        Self::Unix
+    };
+
+    /// Whether `path` is absolute in this style.
+    fn is_absolute(self, path: &str) -> bool {
+        match self {
+            Self::Unix => path.starts_with('/'),
+            Self::Windows => {
+                let mut chars = path.chars();
+                let drive = matches!(
+                    (chars.next(), chars.next(), chars.next()),
+                    (Some(letter), Some(':'), Some('\\' | '/')) if letter.is_ascii_alphabetic()
+                );
+                drive || path.starts_with("\\\\")
+            }
+        }
+    }
+}
+
+/// Why a path is none a service definition can name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ServicePathError {
+    /// The path isn't text.
+    #[error("{} is not Unicode text, which a service file is", .0.display())]
+    NotUnicode(std::path::PathBuf),
+
+    /// The path isn't absolute.
+    #[error("{0:?} is not an absolute path")]
+    NotAbsolute(String),
+
+    /// The path has a control character.
+    #[error("{0:?} has a control character, which a service file can't hold")]
+    ControlCharacter(String),
+}
+
+impl ServicePath {
+    /// The service path `path` spells in `style`.
+    pub fn new(path: &str, style: PathStyle) -> Result<Self, ServicePathError> {
+        if !style.is_absolute(path) {
+            return Err(ServicePathError::NotAbsolute(path.to_owned()));
+        }
+        if path.chars().any(char::is_control) {
+            return Err(ServicePathError::ControlCharacter(path.to_owned()));
+        }
+        Ok(Self(path.to_owned()))
+    }
+
+    /// The service path that `path`, a path of the platform this runs on, is.
+    pub fn of_this_host(path: &std::path::Path) -> Result<Self, ServicePathError> {
+        let text = path
+            .to_str()
+            .ok_or_else(|| ServicePathError::NotUnicode(path.to_owned()))?;
+        Self::new(text, PathStyle::HOST)
+    }
+
+    /// The path's text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The path, as one of the platform this runs on.
+    pub fn as_path(&self) -> &std::path::Path {
+        std::path::Path::new(&self.0)
+    }
+}
+
+impl std::fmt::Display for ServicePath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// What the service runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Definition {
-    /// The reflector's binary, as an absolute path.
-    pub exe: std::path::PathBuf,
+    /// The reflector's binary.
+    pub exe: ServicePath,
 
-    /// The configuration file, as an absolute path.
-    pub config: std::path::PathBuf,
+    /// The configuration file.
+    pub config: ServicePath,
 
     /// The SSH agent socket to hand the reflector, if the service manager wouldn't.
-    pub agent_socket: Option<std::path::PathBuf>,
+    pub agent_socket: Option<ServicePath>,
 
     /// How long the service manager waits for the reflector to stop before it kills it.
     pub stop_timeout: gr_nonzero_duration::NonZeroDuration,
@@ -64,7 +156,7 @@ pub struct HandedSockets {
     pub metrics: Option<std::net::SocketAddr>,
 
     /// The path of the control API's socket, if the API is served.
-    pub control: Option<std::path::PathBuf>,
+    pub control: Option<ServicePath>,
 }
 
 /// A systemd socket unit: its file's name, and its text.
@@ -91,9 +183,9 @@ impl Definition {
     /// The service's command line.
     fn args(&self) -> [String; 4] {
         [
-            self.exe.display().to_string(),
+            self.exe.to_string(),
             "--config".to_owned(),
-            self.config.display().to_string(),
+            self.config.to_string(),
             "serve".to_owned(),
         ]
     }
@@ -109,7 +201,7 @@ impl Definition {
             .agent_socket
             .as_ref()
             .map(|socket| {
-                let assignment = format!("SSH_AUTH_SOCK={}", socket.display());
+                let assignment = format!("SSH_AUTH_SOCK={socket}");
                 format!("Environment={}\n", systemd_quote_value(&assignment))
             })
             .unwrap_or_default();
@@ -197,7 +289,7 @@ impl Definition {
             units.push(unit(
                 control_unit,
                 "its control API",
-                control.display().to_string(),
+                control.to_string(),
                 gr_socket_activation::Name::Control,
                 "SocketMode=0600\nDirectoryMode=0700\nRemoveOnStop=yes\n",
             ));
@@ -206,14 +298,14 @@ impl Definition {
     }
 
     /// The launchd agent that runs the service, logging to `log`.
-    pub fn launchd_plist(&self, log: &std::path::Path) -> String {
+    pub fn launchd_plist(&self, log: &ServicePath) -> String {
         let args = self
             .args()
             .iter()
             .map(|arg| format!("<string>{}</string>", xml_escape(arg)))
             .collect::<Vec<_>>()
             .join("\n        ");
-        let log = xml_escape(&log.display().to_string());
+        let log = xml_escape(&log.to_string());
         let stop_timeout = self.stop_timeout.get().as_secs();
         let sockets = self.launchd_sockets();
         indoc::formatdoc!(
@@ -256,13 +348,13 @@ impl Definition {
     ///
     /// The reflector is a console program, and a task in the user's session would show its
     /// console as a window. `conhost --headless` gives it a console that has none.
-    pub fn task_scheduler_xml(&self, user: &str, log: &std::path::Path) -> String {
+    pub fn task_scheduler_xml(&self, user: &str, log: &ServicePath) -> String {
         let args = [
-            self.exe.display().to_string(),
+            self.exe.to_string(),
             "--config".to_owned(),
-            self.config.display().to_string(),
+            self.config.to_string(),
             "--log-file".to_owned(),
-            log.display().to_string(),
+            log.to_string(),
             "serve".to_owned(),
         ];
         let quoted: Vec<String> = args.iter().map(|arg| windows_quote(arg)).collect();
@@ -358,7 +450,7 @@ impl Definition {
                         </dict>
                 ",
                 name = gr_socket_activation::Name::Control,
-                path = xml_escape(&control.display().to_string()),
+                path = xml_escape(&control.to_string()),
             ));
         }
         // Each entry sits two levels in.
@@ -440,12 +532,49 @@ fn xml_escape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The service path `path` spells on Unix.
+    fn unix(path: &str) -> super::ServicePath {
+        super::ServicePath::new(path, super::PathStyle::Unix).unwrap()
+    }
+
+    /// The service path `path` spells on Windows.
+    fn windows(path: &str) -> super::ServicePath {
+        super::ServicePath::new(path, super::PathStyle::Windows).unwrap()
+    }
+
+    #[test]
+    fn a_service_path_is_absolute_text_without_control_characters() {
+        let (unix_style, windows_style) = (super::PathStyle::Unix, super::PathStyle::Windows);
+        assert_eq!(unix("/a b/c").as_str(), "/a b/c");
+        for path in [r"C:\a b\c", "c:/a", r"\\host\share\a"] {
+            assert_eq!(windows(path).as_str(), path);
+        }
+        for relative in ["", "a", "./a", "~/a", r"C:\a"] {
+            assert_eq!(
+                super::ServicePath::new(relative, unix_style),
+                Err(super::ServicePathError::NotAbsolute(relative.to_owned()))
+            );
+        }
+        for relative in ["", "a", "/a", "C:a", r"\a", "1:/a"] {
+            assert_eq!(
+                super::ServicePath::new(relative, windows_style),
+                Err(super::ServicePathError::NotAbsolute(relative.to_owned()))
+            );
+        }
+        assert_eq!(
+            super::ServicePath::new("/a\nb", unix_style),
+            Err(super::ServicePathError::ControlCharacter(
+                "/a\nb".to_owned()
+            ))
+        );
+    }
+
     /// A definition with an odd config path.
     fn definition(agent_socket: Option<&str>) -> super::Definition {
         super::Definition {
-            exe: "/usr/local/bin/git-reflector".into(),
-            config: "/home/a b/.config/git-reflector/100%\"$x\\.toml".into(),
-            agent_socket: agent_socket.map(Into::into),
+            exe: unix("/usr/local/bin/git-reflector"),
+            config: unix("/home/a b/.config/git-reflector/100%\"$x\\.toml"),
+            agent_socket: agent_socket.map(unix),
             stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
             sockets: None,
         }
@@ -467,7 +596,7 @@ mod tests {
         assert!(!definition(None).systemd_unit().contains("Environment"));
         // Nor in the path of the program, where a doubled `$` would stay doubled.
         let mut in_dollars = definition(None);
-        in_dollars.exe = "/opt/a$b/git-reflector".into();
+        in_dollars.exe = unix("/opt/a$b/git-reflector");
         let unit = in_dollars.systemd_unit();
         assert!(
             unit.contains("ExecStart=\"/opt/a$b/git-reflector\" \"--config\" "),
@@ -484,9 +613,9 @@ mod tests {
     /// A definition with plain paths.
     fn plain_definition() -> super::Definition {
         super::Definition {
-            exe: "/usr/local/bin/git-reflector".into(),
-            config: "/etc/git-reflector/config.toml".into(),
-            agent_socket: Some("/run/user/1000/ssh-agent.socket".into()),
+            exe: unix("/usr/local/bin/git-reflector"),
+            config: unix("/etc/git-reflector/config.toml"),
+            agent_socket: Some(unix("/run/user/1000/ssh-agent.socket")),
             stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
             sockets: None,
         }
@@ -521,7 +650,7 @@ mod tests {
         definition.sockets = Some(super::HandedSockets {
             ssh: "127.0.0.1:2222".parse().unwrap(),
             metrics: Some("[::1]:9418".parse().unwrap()),
-            control: Some("/run/user/1000/git-reflector/100%.sock".into()),
+            control: Some(unix("/run/user/1000/git-reflector/100%.sock")),
         });
         let units = definition.systemd_socket_units();
         let names: Vec<&str> = units.iter().map(|unit| unit.name.as_str()).collect();
@@ -593,9 +722,11 @@ mod tests {
         definition.sockets = Some(super::HandedSockets {
             ssh: "127.0.0.1:2222".parse().unwrap(),
             metrics: Some("[::1]:9464".parse().unwrap()),
-            control: Some("/Users/a/Library/Application Support/git-reflector/c&c.sock".into()),
+            control: Some(unix(
+                "/Users/a/Library/Application Support/git-reflector/c&c.sock",
+            )),
         });
-        let plist = definition.launchd_plist(std::path::Path::new("/Users/a/Library/Logs/g.log"));
+        let plist = definition.launchd_plist(&unix("/Users/a/Library/Logs/g.log"));
         let sockets = indoc::indoc! {"
             #    <integer>75</integer>
             #    <key>Sockets</key>
@@ -636,7 +767,7 @@ mod tests {
             metrics: None,
             control: None,
         });
-        let plist = definition.launchd_plist(std::path::Path::new("/Users/a/Library/Logs/g.log"));
+        let plist = definition.launchd_plist(&unix("/Users/a/Library/Logs/g.log"));
         assert!(plist.contains("<key>ssh</key>"), "{plist}");
         assert!(!plist.contains("<key>metrics</key>"), "{plist}");
         assert!(!plist.contains("<key>control</key>"), "{plist}");
@@ -656,14 +787,14 @@ mod tests {
             assert_eq!(super::windows_quote(arg), quoted, "{arg}");
         }
         let definition = super::Definition {
-            exe: r"C:\Program Files\git-reflector\git-reflector.exe".into(),
-            config: r"C:\Users\a b\AppData\Roaming\git-reflector\config.toml".into(),
+            exe: windows(r"C:\Program Files\git-reflector\git-reflector.exe"),
+            config: windows(r"C:\Users\a b\AppData\Roaming\git-reflector\config.toml"),
             agent_socket: None,
             stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
             sockets: None,
         };
-        let log = std::path::Path::new(r"C:\Logs\git reflector.log");
-        let task = definition.task_scheduler_xml("S-1-5-21-1-2-3-1001", log);
+        let log = windows(r"C:\Logs\git reflector.log");
+        let task = definition.task_scheduler_xml("S-1-5-21-1-2-3-1001", &log);
         assert!(
             task.starts_with("<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task "),
             "{task}"
@@ -694,7 +825,7 @@ mod tests {
     #[test]
     fn the_whole_launchd_plist() {
         assert_eq!(
-            plain_definition().launchd_plist(std::path::Path::new("/Users/a/Library/Logs/g.log")),
+            plain_definition().launchd_plist(&unix("/Users/a/Library/Logs/g.log")),
             indoc::indoc! {r#"
                 <?xml version="1.0" encoding="UTF-8"?>
                 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
@@ -731,8 +862,7 @@ mod tests {
 
     #[test]
     fn launchd_plist() {
-        let plist =
-            definition(None).launchd_plist(std::path::Path::new("/Users/a/Library/Logs/l&g"));
+        let plist = definition(None).launchd_plist(&unix("/Users/a/Library/Logs/l&g"));
         assert!(
             plist.contains("<string>/home/a b/.config/git-reflector/100%&quot;$x\\.toml</string>")
         );

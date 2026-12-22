@@ -1365,6 +1365,7 @@ dependencies = [
  "gr-nonzero-duration",
  "gr-socket-activation",
  "indoc",
+ "thiserror",
 ]
 
 [[package]]

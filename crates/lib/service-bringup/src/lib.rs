@@ -41,6 +41,10 @@ pub enum Error {
     #[error(transparent)]
     File(#[from] FileError),
 
+    /// The file the service logs to is none a service file can name.
+    #[error(transparent)]
+    LogPath(#[from] gr_service_definition::ServicePathError),
+
     /// A service manager command couldn't run or failed.
     #[error(transparent)]
     Command(#[from] RunCommandError),
@@ -86,9 +90,9 @@ pub enum DefinitionError {
     #[error(transparent)]
     File(#[from] FileError),
 
-    /// A path the service names has a control character, which no service file can hold.
-    #[error("{0:?} has a control character, which a service file can't hold")]
-    ControlCharacter(std::path::PathBuf),
+    /// A path the service names is none a service file can hold.
+    #[error(transparent)]
+    Path(#[from] gr_service_definition::ServicePathError),
 }
 
 /// A file the service involves couldn't be found, written or removed.
@@ -316,7 +320,8 @@ fn apply(
                     let control_socket = service.sockets.as_ref();
                     let control_socket =
                         control_socket.and_then(|sockets| sockets.control.as_ref());
-                    if let Some(dir) = control_socket.and_then(|socket| socket.parent()) {
+                    let control_dir = control_socket.and_then(|socket| socket.as_path().parent());
+                    if let Some(dir) = control_dir {
                         std::fs::create_dir_all(dir).map_err(|error| FileError {
                             path: dir.to_owned(),
                             error,
@@ -326,7 +331,8 @@ fn apply(
                         home.join(format!("Library/Logs/{}.log", gr_service_definition::NAME));
                     // An agent loaded already has to go before the new one can come in.
                     let _ = run_command(say, execute, "launchctl", &["bootout", &target]);
-                    write_service_file(&dir, &plist, service.launchd_plist(&log))?;
+                    let log_path = gr_service_definition::ServicePath::of_this_host(&log)?;
+                    write_service_file(&dir, &plist, service.launchd_plist(&log_path))?;
                     run_command(
                         say,
                         execute,
@@ -357,7 +363,8 @@ fn apply(
                         return Err(Error::SocketActivationUnsupported);
                     }
                     let log = dir.join(format!("{name}.log"));
-                    let xml = service.task_scheduler_xml(user, &log);
+                    let log_path = gr_service_definition::ServicePath::of_this_host(&log)?;
+                    let xml = service.task_scheduler_xml(user, &log_path);
                     write_service_file(dir, &task, utf16_with_mark(&xml))?;
                     // A reflector that runs is ended before its task is replaced; one that
                     // doesn't, or a task that isn't there yet, is fine all the same.
@@ -420,6 +427,7 @@ fn definition(
     stop_timeout: gr_nonzero_duration::NonZeroDuration,
     socket_activation: bool,
 ) -> Result<gr_service_definition::Definition, DefinitionError> {
+    let service_path = gr_service_definition::ServicePath::of_this_host;
     let config = gr_config_loader::load(config_path)?;
     // Whole paths, with symlinks followed, in the form programs take: on Windows not the
     // `\\?\` form, which takes no `/` and so breaks the paths a configuration names.
@@ -454,27 +462,18 @@ fn definition(
         Some(gr_service_definition::HandedSockets {
             ssh: config.listen,
             metrics: config.metrics_listen,
-            control: gr_config_loader::control_socket(&config)?,
+            control: gr_config_loader::control_socket(&config)?
+                .as_deref()
+                .map(service_path)
+                .transpose()?,
         })
     } else {
         None
     };
-    let control_socket = sockets
-        .as_ref()
-        .and_then(|sockets| sockets.control.as_ref());
-    for path in [&exe, &config_path]
-        .into_iter()
-        .chain(agent_socket.as_ref())
-        .chain(control_socket)
-    {
-        if path.to_string_lossy().chars().any(char::is_control) {
-            return Err(DefinitionError::ControlCharacter(path.clone()));
-        }
-    }
     Ok(gr_service_definition::Definition {
-        exe,
-        config: config_path,
-        agent_socket,
+        exe: service_path(&exe)?,
+        config: service_path(&config_path)?,
+        agent_socket: agent_socket.as_deref().map(service_path).transpose()?,
         stop_timeout,
         sockets,
     })

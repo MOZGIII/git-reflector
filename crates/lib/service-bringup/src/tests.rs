@@ -25,11 +25,16 @@ impl Drop for TempDir {
     }
 }
 
+/// The service path `path` spells on Unix.
+fn unix(path: &str) -> gr_service_definition::ServicePath {
+    gr_service_definition::ServicePath::new(path, gr_service_definition::PathStyle::Unix).unwrap()
+}
+
 /// What a service runs, as the tests have it.
 fn definition() -> gr_service_definition::Definition {
     gr_service_definition::Definition {
-        exe: "/usr/local/bin/git-reflector".into(),
-        config: "/etc/git-reflector/config.toml".into(),
+        exe: unix("/usr/local/bin/git-reflector"),
+        config: unix("/etc/git-reflector/config.toml"),
         agent_socket: None,
         stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
         sockets: None,
@@ -42,7 +47,7 @@ fn socket_activated_definition() -> gr_service_definition::Definition {
         sockets: Some(gr_service_definition::HandedSockets {
             ssh: "127.0.0.1:2222".parse().unwrap(),
             metrics: None,
-            control: Some("/run/user/1000/git-reflector/control.sock".into()),
+            control: Some(unix("/run/user/1000/git-reflector/control.sock")),
         }),
         ..definition()
     }
@@ -247,7 +252,9 @@ fn launchd_install_with_socket_activation_has_launchd_listen() {
     let mut service = socket_activated_definition();
     // launchd makes the socket, and the install the directory it goes in.
     let control_dir = home.join("run/git-reflector");
-    service.sockets.as_mut().unwrap().control = Some(control_dir.join("control.sock"));
+    let control = control_dir.join("control.sock");
+    service.sockets.as_mut().unwrap().control =
+        Some(gr_service_definition::ServicePath::of_this_host(&control).unwrap());
     let applied = apply_definition(&host, install, &service, &|command| {
         command.contains("bootout")
     });
@@ -265,6 +272,7 @@ fn launchd_install_with_socket_activation_has_launchd_listen() {
     );
     let plist = std::fs::read_to_string(home.join("Library/LaunchAgents/git-reflector.plist"));
     let log = home.join("Library/Logs/git-reflector.log");
+    let log = gr_service_definition::ServicePath::of_this_host(&log).unwrap();
     assert_eq!(plist.unwrap(), service.launchd_plist(&log));
     assert!(service.launchd_plist(&log).contains("<key>Sockets</key>"));
     assert!(control_dir.is_dir());
@@ -364,7 +372,8 @@ fn launchd_install_replaces_the_agent() {
     );
     assert_eq!(
         std::fs::read_to_string(&plist).unwrap(),
-        definition().launchd_plist(&log)
+        definition()
+            .launchd_plist(&gr_service_definition::ServicePath::of_this_host(&log).unwrap())
     );
     assert_eq!(
         applied.said.last(),
@@ -435,7 +444,10 @@ fn task_scheduler_install_registers_the_task_and_runs_it() {
     let units: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
     assert_eq!(
         String::from_utf16(&units).unwrap(),
-        definition().task_scheduler_xml("S-1-5-21-1-2-3-1001", &log)
+        definition().task_scheduler_xml(
+            "S-1-5-21-1-2-3-1001",
+            &gr_service_definition::ServicePath::of_this_host(&log).unwrap()
+        )
     );
     let line = format!("logs: {}", log.display());
     assert!(applied.said.contains(&line), "{:?}", applied.said);
