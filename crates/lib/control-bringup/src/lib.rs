@@ -62,7 +62,7 @@ pub struct Parts {
     pub settings: gr_control_state::Settings,
 
     /// The metrics it serves.
-    pub metrics: gr_metrics_http::Page,
+    pub metrics: gr_control_http::Metrics,
 
     /// How long a request that is to be confirmed waits for its answer.
     pub prompt_timeout: gr_nonzero_duration::NonZeroDuration,
@@ -199,8 +199,8 @@ mod tests {
         };
         let parts = super::Parts {
             settings: settings.clone(),
-            metrics: gr_metrics_http::Page {
-                content_type: "text/plain".parse().unwrap(),
+            metrics: gr_control_http::Metrics {
+                content_type: "text/plain",
                 render: std::sync::Arc::new(String::new),
             },
             prompt_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap(),

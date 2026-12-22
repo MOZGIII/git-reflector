@@ -377,7 +377,13 @@ pub async fn start(
     let control_parts =
         |recorder: &std::sync::Arc<gr_metrics_prometheus::Recorder>| gr_control_bringup::Parts {
             settings: gr_control_bringup::settings(&config_path, &file),
-            metrics: gr_metrics_bringup::page(std::sync::Arc::clone(recorder)),
+            metrics: gr_control_http::Metrics {
+                content_type: gr_metrics_prometheus::CONTENT_TYPE,
+                render: std::sync::Arc::new({
+                    let recorder = std::sync::Arc::clone(recorder);
+                    move || recorder.render()
+                }),
+            },
             prompt_timeout: config.limits.confirm_timeout,
         };
     let control = match (handed_control, control_socket, &recorder) {

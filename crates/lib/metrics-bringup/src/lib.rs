@@ -33,7 +33,7 @@ pub fn recorder(
 }
 
 /// What `recorder` counted, as a page to serve.
-pub fn page(recorder: std::sync::Arc<gr_metrics_prometheus::Recorder>) -> gr_metrics_http::Page {
+fn page(recorder: std::sync::Arc<gr_metrics_prometheus::Recorder>) -> gr_metrics_http::Page {
     gr_metrics_http::Page {
         content_type: hyper::header::HeaderValue::from_static(gr_metrics_prometheus::CONTENT_TYPE),
         render: std::sync::Arc::new(move || recorder.render()),

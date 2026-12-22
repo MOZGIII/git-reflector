@@ -23,15 +23,30 @@ pub struct Api {
     pub prompts: gr_control_prompts::Prompts,
 
     /// The reflector's metrics.
-    pub metrics: gr_metrics_http::Page,
+    pub metrics: Metrics,
+}
+
+/// The reflector's metrics, as the API serves them: a page, whatever its format.
+#[derive(Clone)]
+pub struct Metrics {
+    /// The `Content-Type` of what `render` returns.
+    pub content_type: &'static str,
+
+    /// Renders the metrics as they are now.
+    pub render: std::sync::Arc<dyn Fn() -> String + Send + Sync>,
+}
+
+impl std::fmt::Debug for Metrics {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Metrics")
+            .field("content_type", &self.content_type)
+            .finish_non_exhaustive()
+    }
 }
 
 /// `GET` [`gr_control_http_types::METRICS_PATH`]: the metrics as they are now.
 async fn metrics(axum::extract::State(api): axum::extract::State<Api>) -> axum::response::Response {
-    let headers = [(
-        axum::http::header::CONTENT_TYPE,
-        api.metrics.content_type.clone(),
-    )];
+    let headers = [(axum::http::header::CONTENT_TYPE, api.metrics.content_type)];
     axum::response::IntoResponse::into_response((headers, (api.metrics.render)()))
 }
 
