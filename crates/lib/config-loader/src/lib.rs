@@ -1,5 +1,5 @@
 //! Loading the reflector's configuration: finding the file, parsing it into
-//! [`gr_config::written::Config`] in the format its extension names, and checking it.
+//! [`gr_config::FileConfig`] in the format its extension names, and checking it.
 
 pub mod edit;
 
@@ -59,7 +59,7 @@ impl Format {
     }
 
     /// Parses `text` in this format, as a configuration file.
-    pub fn parse(self, text: &str) -> Result<gr_config::written::Config, ParseError> {
+    pub fn parse(self, text: &str) -> Result<gr_config::FileConfig, ParseError> {
         self.parse_any(text)
     }
 
@@ -171,16 +171,16 @@ fn default_control_socket() -> Option<std::path::PathBuf> {
 #[error("there is no default place for the control socket on this platform; give a path")]
 pub struct NoDefaultControlSocketError;
 
-/// The path of the control API's socket under `config`, if it has one.
+/// Where the control API's socket is under `loaded`, if it is to be served.
 pub fn control_socket(
-    config: &gr_config::Config,
+    loaded: &Loaded,
 ) -> Result<Option<std::path::PathBuf>, NoDefaultControlSocketError> {
-    match &config.control_socket {
-        None => Ok(None),
-        Some(gr_config::ControlSocket::Default) => default_control_socket()
+    match &loaded.config.control_socket {
+        None | Some(gr_config::ControlSocket::Default(false)) => Ok(None),
+        Some(gr_config::ControlSocket::Default(true)) => default_control_socket()
             .map(Some)
             .ok_or(NoDefaultControlSocketError),
-        Some(gr_config::ControlSocket::Path(path)) => Ok(Some(path.clone())),
+        Some(gr_config::ControlSocket::Path(path)) => Ok(Some(loaded.bases.resolve(path))),
     }
 }
 
@@ -257,10 +257,6 @@ pub enum TextError {
     /// A file it includes couldn't be had.
     #[error(transparent)]
     Include(#[from] IncludeError),
-
-    /// The configuration in the text is invalid.
-    #[error(transparent)]
-    Check(#[from] CheckFileError),
 }
 
 /// Why a configuration file's text isn't a configuration as one is written.
@@ -287,51 +283,47 @@ pub enum ParseTextError {
     },
 }
 
-/// The configuration a file holds is invalid.
-#[derive(Debug, thiserror::Error)]
-#[error("{}: {error}", path.display())]
-pub struct CheckFileError {
-    /// The file.
-    pub path: std::path::PathBuf,
+/// A configuration as it is loaded: what its file and the files that one includes say, with
+/// what tells where its paths lead.
+#[derive(Debug, Clone)]
+pub struct Loaded {
+    /// The configuration.
+    pub config: gr_config::Config,
 
-    /// What is wrong with it.
-    pub error: Box<gr_config_build::CheckError>,
+    /// Where the paths it names lead: relative ones to the file's directory, and `~/` to the
+    /// home directory.
+    pub bases: gr_config::Bases,
+
+    /// The files the configuration file includes, by their whole paths.
+    pub included_files: Vec<std::path::PathBuf>,
 }
 
 /// Reads the configuration file at `path` in the format its extension names, with the files
-/// it includes, and makes the configuration of them. Relative paths in it are relative to its
-/// directory.
-pub fn load(path: &std::path::Path) -> Result<gr_config::Config, LoadError> {
-    Ok(load_whole(path)?.config)
-}
-
-/// Does what [`load`] does, and gives what the configuration was made of with it: the file as
-/// it is written, with what the files it includes hold.
-pub fn load_whole(path: &std::path::Path) -> Result<gr_config_build::Built, LoadError> {
+/// it includes.
+pub fn load(path: &std::path::Path) -> Result<Loaded, LoadError> {
     let text = std::fs::read_to_string(path).map_err(|error| LoadError::Read {
         path: path.to_owned(),
         error,
     })?;
-    let file = parse_text(path, &text).map_err(TextError::from)?;
-    Ok(build(path, file)?)
+    Ok(load_text(path, &text)?)
 }
 
-/// Makes the configuration of `text` as the content of the configuration file at `path`: in
-/// the format its extension names, with relative paths relative to its directory.
-///
-/// The files it includes are read, as they are when the file itself is.
-pub fn load_text(path: &std::path::Path, text: &str) -> Result<gr_config::Config, TextError> {
-    Ok(build(path, parse_text(path, text)?)?.config)
+/// Reads `text` as the content of the configuration file at `path`, in the format its
+/// extension names. The files it includes are read, as they are when the file itself is.
+pub fn load_text(path: &std::path::Path, text: &str) -> Result<Loaded, TextError> {
+    let built = build(path, parse_text(path, text)?)?;
+    Ok(Loaded {
+        config: built.config,
+        bases: path_bases(path, dirs::home_dir()),
+        included_files: built.included_files,
+    })
 }
 
-/// Where the paths that the configuration file at `path` names lead: relative ones to its
-/// directory, and `~/` to `home`.
-fn path_bases<'a>(
-    path: &'a std::path::Path,
-    home: Option<&'a std::path::Path>,
-) -> gr_config_build::PathBases<'a> {
-    gr_config_build::PathBases {
-        dir: path.parent().unwrap_or_else(|| std::path::Path::new("")),
+/// Where the paths that the file at `path` names lead: relative ones to its directory, and
+/// `~/` to `home`.
+fn path_bases(path: &std::path::Path, home: Option<std::path::PathBuf>) -> gr_config::Bases {
+    gr_config::Bases {
+        dir: path.parent().map(ToOwned::to_owned).unwrap_or_default(),
         home,
     }
 }
@@ -343,37 +335,22 @@ fn path_bases<'a>(
 /// all that is done here, those wanted at one time each on a thread of its own.
 fn build(
     path: &std::path::Path,
-    file: gr_config::written::Config,
-) -> Result<gr_config_build::Built, TextError> {
+    file: gr_config::FileConfig,
+) -> Result<gr_config_build::Built, IncludeError> {
     let home = dirs::home_dir();
-    let home = home.as_deref();
     let mut build = gr_config_build::Build::start(file, path.to_owned(), identity(path));
     loop {
         let wanted = build.wanted();
         if wanted.is_empty() {
-            return build
-                .finish(path_bases(path, home))
-                .map_err(|error| match error {
-                    gr_config_build::FinishError::Include(error) => {
-                        IncludeError::Walk(error).into()
-                    }
-                    gr_config_build::FinishError::Invalid(error) => {
-                        TextError::Check(CheckFileError {
-                            path: path.to_owned(),
-                            error: Box::new(error),
-                        })
-                    }
-                });
+            return Ok(build.finish()?);
         }
         // Where each is, before any is read: a file that wouldn't be taken isn't read.
         let mut found = Vec::new();
         for wanted in &wanted {
             // A path an entry names is relative to the directory of the file the entry is in.
-            let path = path_bases(&wanted.from, home).resolve(&wanted.named);
+            let path = path_bases(&wanted.from, home.clone()).resolve(&wanted.named);
             let identity = identity(&path);
-            build
-                .admits(&wanted.ticket, &path, &identity)
-                .map_err(IncludeError::Walk)?;
+            build.admits(&wanted.ticket, &path, &identity)?;
             found.push((wanted, path, identity));
         }
         let read: Vec<_> = if let [(wanted, path, identity)] = found.as_slice() {
@@ -396,9 +373,7 @@ fn build(
         };
         // In the order they are named, so that what is wrong is the same each time.
         for (wanted, read) in wanted.into_iter().zip(read) {
-            build
-                .supply(wanted.ticket, read?)
-                .map_err(IncludeError::Walk)?;
+            build.supply(wanted.ticket, read?)?;
         }
     }
 }
@@ -422,7 +397,7 @@ fn read_wanted(
         file: path.to_owned(),
         error,
     })?;
-    let held: gr_config::written::RepositoriesFile = parse_as(path, &text)?;
+    let held: gr_config::repositories::RepositoriesFile = parse_as(path, &text)?;
     Ok(gr_config_build::Read {
         path: path.to_owned(),
         identity: identity.to_owned(),
@@ -435,7 +410,7 @@ fn read_wanted(
 pub fn parse_text(
     path: &std::path::Path,
     text: &str,
-) -> Result<gr_config::written::Config, ParseTextError> {
+) -> Result<gr_config::FileConfig, ParseTextError> {
     parse_as(path, text)
 }
 

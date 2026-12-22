@@ -621,17 +621,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "derive-where"
-version = "1.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e2b94854e8576378ccda7c8de8a66ed8b4e8acbd2c50ec3418ea6c8aaf4b567"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "des"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1075,13 +1064,13 @@ dependencies = [
  "gr-absolute-path",
  "gr-audit-log-bringup",
  "gr-config",
- "gr-config-build",
  "gr-config-loader",
  "gr-config-reload",
  "gr-config-reload-bringup",
  "gr-control-bringup",
  "gr-control-http",
  "gr-control-socket",
+ "gr-control-state",
  "gr-control-store",
  "gr-control-unknown-keys",
  "gr-metrics-bringup",
@@ -1114,12 +1103,10 @@ dependencies = [
 name = "gr-config"
 version = "0.1.0"
 dependencies = [
- "derive-where",
  "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
  "gr-ssh-client-core",
- "gr-ssh-core",
  "mitsein",
  "serde",
  "serde_path_to_error",
@@ -1134,6 +1121,10 @@ version = "0.1.0"
 dependencies = [
  "gr-config",
  "gr-config-loader",
+ "gr-policy",
+ "gr-policy-bringup",
+ "gr-ssh-client-bringup",
+ "gr-ssh-server-bringup",
  "gr-starter-config",
  "thiserror",
 ]
@@ -1144,8 +1135,11 @@ version = "0.1.0"
 dependencies = [
  "gr-config",
  "gr-policy",
+ "gr-policy-bringup",
  "gr-repo-url",
+ "gr-ssh-client-bringup",
  "gr-ssh-client-core",
+ "gr-ssh-server-bringup",
  "indoc",
  "mitsein",
  "ssh-key",
@@ -1163,6 +1157,7 @@ dependencies = [
  "gr-config",
  "gr-config-build",
  "gr-policy",
+ "gr-policy-bringup",
  "indoc",
  "jsonc-parser",
  "proptest",
@@ -1211,8 +1206,7 @@ dependencies = [
  "gr-control-unknown-keys",
  "gr-nonzero-duration",
  "gr-policy",
- "gr-repo-url",
- "gr-ssh-client-core",
+ "gr-policy-bringup",
  "indoc",
  "rand",
  "ssh-key",
@@ -1424,6 +1418,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-policy-bringup"
+version = "0.1.0"
+dependencies = [
+ "gr-config",
+ "gr-policy",
+ "gr-repo-url",
+ "mitsein",
+ "thiserror",
+]
+
+[[package]]
 name = "gr-repo-url"
 version = "0.1.0"
 dependencies = [
@@ -1439,6 +1444,7 @@ dependencies = [
  "dirs",
  "dunce",
  "envfury",
+ "gr-config-bringup",
  "gr-config-loader",
  "gr-nonzero-duration",
  "gr-service-definition",
@@ -1518,6 +1524,7 @@ dependencies = [
  "gr-ssh-client",
  "gr-ssh-client-core",
  "indoc",
+ "mitsein",
  "rand",
  "russh",
  "ssh-key",
@@ -1570,7 +1577,12 @@ dependencies = [
  "gr-atomic-file",
  "gr-audit-log",
  "gr-config",
+ "gr-policy-bringup",
+ "gr-repo-url",
  "gr-ssh-client",
+ "gr-ssh-client-bringup",
+ "gr-ssh-client-core",
+ "gr-ssh-core",
  "gr-ssh-server",
  "mitsein",
  "rand",
@@ -1586,6 +1598,7 @@ version = "0.1.0"
 dependencies = [
  "gr-config-build",
  "gr-config-loader",
+ "gr-policy-bringup",
  "thiserror",
 ]
 

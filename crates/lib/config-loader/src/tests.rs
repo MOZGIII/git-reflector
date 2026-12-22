@@ -110,12 +110,12 @@ repositories:
     )
 }
 
-/// Bases that resolve relative paths against `/etc/x`, with no home directory.
-fn bases() -> gr_config_build::PathBases<'static> {
-    gr_config_build::PathBases {
-        dir: std::path::Path::new("/etc/x"),
-        home: None,
-    }
+/// Loads the configuration at `path` as a command would: with what its rules name looked up.
+fn load_checked(path: &std::path::Path) -> Result<super::Loaded, String> {
+    let loaded = super::load(path).map_err(|error| error.to_string())?;
+    gr_policy_bringup::policy(&loaded.config, gr_policy_bringup::by_name(&loaded.config))
+        .map_err(|error| error.to_string())?;
+    Ok(loaded)
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn every_format_reads_the_same_configuration() {
         assert_eq!(file, expected, "{format:?}");
     }
     let build = gr_config_build::Build::start(expected, "config".into(), "config".into());
-    let config = build.finish(bases()).unwrap().config;
+    let config = build.finish().unwrap().config;
     assert_eq!(config.repositories.len(), 1);
 }
 
@@ -305,12 +305,12 @@ fn rules_of_included_files_go_where_the_entry_that_names_them_is() {
     ] }"#;
     std::fs::write(dir.join("c.jsonc"), jsonc).unwrap();
 
-    let built = super::load_whole(&path).unwrap();
+    let built = load_checked(&path).unwrap();
     let loaded = &built.config;
     let urls: Vec<String> = loaded
         .repositories
         .iter()
-        .map(|rule| rule.value.urls.first().to_string())
+        .map(|rule| rule.value.url.as_ref().unwrap().to_string())
         .collect();
     let names: Vec<&str> = urls
         .iter()
@@ -341,7 +341,7 @@ fn rules_of_included_files_go_where_the_entry_that_names_them_is() {
     );
     assert_eq!(origins[6], "repositories[4]");
     // Read as it is written, the file has what it includes with it.
-    assert!(super::load_whole(&path).is_ok());
+    assert!(load_checked(&path).is_ok());
 
     // An entry that includes `included`, written as TOML says the value, and `more` after it.
     let fails = |included: &str, more: &str, says: &str| {
@@ -350,7 +350,7 @@ fn rules_of_included_files_go_where_the_entry_that_names_them_is() {
             include = {included}
             {more}"};
         std::fs::write(&path, config(&entry)).unwrap();
-        let error = super::load(&path).unwrap_err().to_string();
+        let error = load_checked(&path).unwrap_err();
         assert!(error.contains(says), "{error}");
     };
     fails(r#""teams/none.toml""#, "", "teams/none.toml");
@@ -427,12 +427,12 @@ fn included_files_include_others_to_a_depth() {
     let a = format!("{}{}{}", rule("a1"), include("more/b.toml"), rule("a2"));
     std::fs::write(dir.join("teams/a.toml"), a).unwrap();
     std::fs::write(dir.join("teams/more/b.toml"), rule("b1")).unwrap();
-    let built = super::load_whole(&path).unwrap();
+    let built = load_checked(&path).unwrap();
     let loaded = &built.config;
     let names: Vec<String> = loaded
         .repositories
         .iter()
-        .map(|rule| rule.value.urls.first().to_string())
+        .map(|rule| rule.value.url.as_ref().unwrap().to_string())
         .map(|url| url.rsplit('/').next().unwrap().to_owned())
         .collect();
     assert_eq!(names, ["first", "a1", "b1", "a2", "last"]);
@@ -454,7 +454,7 @@ fn included_files_include_others_to_a_depth() {
         rule("b1").replace("\"me\"", "\"nope\""),
     )
     .unwrap();
-    let error = super::load(&path).unwrap_err().to_string();
+    let error = load_checked(&path).unwrap_err();
     assert!(
         error.contains("b.toml, which repositories[1] includes: unknown upstream_credential"),
         "{error}"
@@ -485,7 +485,7 @@ fn included_files_include_others_to_a_depth() {
         }
         let config = [head.clone(), include("1.toml")].concat();
         std::fs::write(&path, config).unwrap();
-        super::load_whole(&path)
+        super::load(&path)
     };
     let deepest = chain(gr_config_build::MAX_DEPTH).unwrap();
     assert_eq!(deepest.config.repositories.len(), 1);
@@ -502,8 +502,12 @@ fn loads_by_extension() {
     let dir = temp_dir("load");
     let yaml = dir.join("config.yaml");
     std::fs::write(&yaml, yaml_text()).unwrap();
-    let config = super::load(&yaml).unwrap();
-    assert_eq!(config.audit_log, Some(dir.join("audit.jsonl")));
+    let loaded = super::load(&yaml).unwrap();
+    let audit_log = loaded.config.audit_log.as_ref();
+    assert_eq!(
+        audit_log.map(|path| loaded.bases.resolve(path)),
+        Some(dir.join("audit.jsonl"))
+    );
 
     let unknown = dir.join("config.ini");
     std::fs::write(&unknown, toml_text()).unwrap();

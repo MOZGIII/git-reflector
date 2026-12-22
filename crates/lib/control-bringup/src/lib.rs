@@ -119,21 +119,24 @@ pub fn start_on(listener: gr_control_socket::Listener, version: &str, parts: Par
 }
 
 /// The settings the reflector runs by, as the state shows them: what `config`, the
-/// configuration made of the file at `config_path`, holds. The state shows what is in use, and
-/// has no reading of the file of its own.
-pub fn settings(
+/// configuration made of the file at `config_path`, holds, with paths leading where `bases`
+/// say, and its rewrites and access rules as `policy`, the policy made of it, has them: a
+/// rule's credential list is known by the name `named` gives for it. The state shows what is in use,
+/// and has no reading of the file of its own.
+pub fn settings<Credential>(
     config_path: &std::path::Path,
     config: &gr_config::Config,
+    bases: &gr_config::Bases,
+    policy: &gr_policy::Policy<Credential>,
+    named: impl Fn(&Credential) -> String,
 ) -> gr_control_state::Settings {
-    let rule = |rule: &gr_policy::access::Rule<std::sync::Arc<gr_config::credential::Chain>>| {
-        gr_control_state::RepositoryRule {
-            identities: rule.identities.iter().map(ToString::to_string).collect(),
-            urls: rule.urls.iter().map(ToString::to_string).collect(),
-            upstream_credential: rule.upstream_credential.name.to_string(),
-            fetch: rule.allows.fetch(),
-            push: shown_push(rule.allows.push()),
-            confirm: rule.confirm.then_some(true),
-        }
+    let rule = |rule: &gr_policy::access::Rule<Credential>| gr_control_state::RepositoryRule {
+        identities: rule.identities.iter().map(ToString::to_string).collect(),
+        urls: rule.urls.iter().map(ToString::to_string).collect(),
+        upstream_credential: named(&rule.upstream_credential),
+        fetch: rule.allows.fetch(),
+        push: shown_push(rule.allows.push()),
+        confirm: rule.confirm.then_some(true),
     };
     // A rewrite is shown as a file would say it.
     let rewrite = |rewrite: &gr_policy::Rewrite| match rewrite {
@@ -148,7 +151,9 @@ pub fn settings(
             url: url.to_string(),
         },
     };
-    let keys = |keys: &[ssh_key::PublicKey]| keys.iter().map(shown_key).collect();
+    let keys = |keys: &[gr_config::Parsed<gr_config::Key>]| {
+        keys.iter().map(|key| shown_key(&key.0)).collect()
+    };
     gr_control_state::Settings {
         config_file: config_path.display().to_string(),
         identities: config
@@ -156,16 +161,17 @@ pub fn settings(
             .iter()
             .map(|(name, of)| (name.to_string(), keys(of)))
             .collect(),
-        repositories: config
-            .repositories
-            .iter()
-            .map(|sourced| rule(&sourced.value))
-            .collect(),
-        rewrites: config.rewrites.iter().map(rewrite).collect(),
+        repositories: policy.access.iter().map(rule).collect(),
+        rewrites: policy.rewrites.iter().map(rewrite).collect(),
         hosts: config
             .hosts
             .iter()
-            .map(|(host, of)| (host.to_string(), gr_control_state::Host { keys: keys(of) }))
+            .map(|(host, of)| {
+                let host_keys = gr_control_state::Host {
+                    keys: keys(&of.keys),
+                };
+                (host.clone(), host_keys)
+            })
             .collect(),
         upstream_paths: config
             .upstream_paths
@@ -175,9 +181,11 @@ pub fn settings(
         upstream_credentials: config
             .upstream_credentials
             .iter()
-            .map(|(name, chain)| {
-                let list = chain.credentials.iter().map(shown_credential).collect();
-                (name.to_string(), list)
+            .map(|(name, list)| {
+                let list = list
+                    .iter()
+                    .map(|credential| shown_credential(credential, bases));
+                (name.to_string(), list.collect())
             })
             .collect(),
     }
@@ -209,51 +217,36 @@ fn shown_push(push: gr_policy::access::Pushing<'_>) -> Vec<gr_control_state::Pus
     shown.collect()
 }
 
-/// `paths`, an entry of `upstream_paths`, as the state shows one: with what it says of case
-/// and of the `.git` suffix, said in the file or not.
-fn shown_upstream_paths(paths: &gr_policy::UpstreamPaths) -> gr_control_state::UpstreamPaths {
+/// `paths`, an entry of `upstream_paths`, as the state shows one.
+fn shown_upstream_paths(paths: &gr_config::UpstreamPaths) -> gr_control_state::UpstreamPaths {
     gr_control_state::UpstreamPaths {
         url: paths.url.to_string(),
-        mode: match paths.options.leading_slash {
-            gr_repo_url::pattern::LeadingSlash::Ignored => gr_control_state::UpstreamMode::Forge,
-            gr_repo_url::pattern::LeadingSlash::Significant => {
-                gr_control_state::UpstreamMode::Filesystem
-            }
+        mode: match paths.mode {
+            gr_config::UpstreamMode::Forge => gr_control_state::UpstreamMode::Forge,
+            gr_config::UpstreamMode::Filesystem => gr_control_state::UpstreamMode::Filesystem,
         },
-        case: Some(match paths.options.case {
-            gr_repo_url::glob::Case::Sensitive => gr_control_state::Case::Sensitive,
-            gr_repo_url::glob::Case::Insensitive => gr_control_state::Case::Insensitive,
+        case: paths.case.map(|case| match case {
+            gr_config::Case::Sensitive => gr_control_state::Case::Sensitive,
+            gr_config::Case::Insensitive => gr_control_state::Case::Insensitive,
         }),
-        git_suffix: Some(match paths.options.git_suffix {
-            gr_repo_url::pattern::GitSuffix::Significant => {
-                gr_control_state::GitSuffix::Significant
-            }
-            gr_repo_url::pattern::GitSuffix::Ignored => gr_control_state::GitSuffix::Ignored,
+        git_suffix: paths.git_suffix.map(|git_suffix| match git_suffix {
+            gr_config::GitSuffix::Significant => gr_control_state::GitSuffix::Significant,
+            gr_config::GitSuffix::Ignored => gr_control_state::GitSuffix::Ignored,
         }),
     }
 }
 
-/// `credential`, one of a list, as the state shows one.
-fn shown_credential(credential: &gr_ssh_client_core::Credential) -> gr_control_state::Credential {
-    match credential {
-        gr_ssh_client_core::Credential::Agent(key) => gr_control_state::Credential {
-            agent: Some(match key {
-                gr_ssh_client_core::AgentKeySelector::Any => "*".to_owned(),
-                gr_ssh_client_core::AgentKeySelector::Fingerprint(fingerprint) => {
-                    fingerprint.to_string()
-                }
-            }),
-            key_file: None,
-            passphrase_env: None,
-        },
-        gr_ssh_client_core::Credential::KeyFile(key_file) => gr_control_state::Credential {
-            agent: None,
-            key_file: Some(key_file.path.display().to_string()),
-            passphrase_env: key_file
-                .passphrase_env
-                .as_ref()
-                .map(|name| name.as_str().to_owned()),
-        },
+/// `credential`, one of a list, as the state shows one: a key file where `bases` say it is.
+fn shown_credential(
+    credential: &gr_config::Credential,
+    bases: &gr_config::Bases,
+) -> gr_control_state::Credential {
+    let key_file = credential.key_file.as_ref();
+    let passphrase_env = credential.passphrase_env.as_ref();
+    gr_control_state::Credential {
+        agent: credential.agent.clone(),
+        key_file: key_file.map(|path| bases.resolve(path).display().to_string()),
+        passphrase_env: passphrase_env.map(|name| name.0.as_str().to_owned()),
     }
 }
 
@@ -335,14 +328,17 @@ mod tests {
             ]
             confirm = true
         "#};
-        let file: gr_config::written::Config = toml::from_str(&text).unwrap();
+        let file: gr_config::FileConfig = toml::from_str(&text).unwrap();
         let build = gr_config_build::Build::start(file, "config".into(), "config".into());
-        let bases = gr_config_build::PathBases {
-            dir: std::path::Path::new("/etc/gr"),
+        let bases = gr_config::Bases {
+            dir: "/etc/gr".into(),
             home: None,
         };
-        let config = build.finish(bases).unwrap().config;
-        let settings = super::settings(std::path::Path::new("/etc/gr/config.toml"), &config);
+        let config = build.finish().unwrap().config;
+        let policy =
+            gr_policy_bringup::policy(&config, gr_policy_bringup::by_name(&config)).unwrap();
+        let path = std::path::Path::new("/etc/gr/config.toml");
+        let settings = super::settings(path, &config, &bases, &policy, ToString::to_string);
         assert_eq!(settings.config_file, "/etc/gr/config.toml");
         assert_eq!(settings.identities["alice"], [CLIENT_KEY]);
         let rule = &settings.repositories[0];
@@ -383,15 +379,9 @@ mod tests {
             paths.git_suffix,
             Some(gr_control_state::GitSuffix::Significant)
         );
-        // What an entry leaves out is shown as what holds for it.
-        assert_eq!(
-            settings.upstream_paths[1].case,
-            Some(gr_control_state::Case::Insensitive)
-        );
-        assert_eq!(
-            settings.upstream_paths[1].git_suffix,
-            Some(gr_control_state::GitSuffix::Ignored)
-        );
+        // What an entry leaves out is left out.
+        assert_eq!(settings.upstream_paths[1].case, None);
+        assert_eq!(settings.upstream_paths[1].git_suffix, None);
         let list = &settings.upstream_credentials["me"];
         assert_eq!(list[0].agent.as_deref(), Some("*"));
         // A path is shown whole.

@@ -55,7 +55,7 @@ pub struct Read {
     pub identity: std::path::PathBuf,
 
     /// Its entries.
-    pub entries: Vec<gr_config::written::RepositoryEntry>,
+    pub entries: Vec<gr_config::repositories::RepositoryEntry>,
 }
 
 /// Which wanted file one that is handed over is: the place, in each file on the way to it, of
@@ -77,7 +77,7 @@ pub struct Wanted {
     pub index: usize,
 
     /// The file, as the entry names it.
-    pub named: gr_config::written::PathText,
+    pub named: gr_config::PathText,
 }
 
 /// A file on the way to a wanted one.
@@ -99,10 +99,6 @@ impl From<&Node> for Leading {
     }
 }
 
-/// The entries of the configuration file while a walk has them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Taken {}
-
 /// A file that was read.
 #[derive(Debug)]
 struct Node {
@@ -120,7 +116,7 @@ struct Node {
 #[derive(Debug)]
 enum Entry {
     /// An access rule.
-    Rule(Box<gr_config::written::Repository>),
+    Rule(Box<gr_config::repositories::Repository>),
 
     /// The files it includes, in their order.
     Include(Vec1<Slot>),
@@ -143,10 +139,12 @@ impl Node {
         let entries = entries
             .map(|(index, entry)| {
                 let include = match entry {
-                    gr_config::written::RepositoryEntry::Rule(rule) => return Entry::Rule(rule),
-                    gr_config::written::RepositoryEntry::Include(include) => include,
+                    gr_config::repositories::RepositoryEntry::Rule(rule) => {
+                        return Entry::Rule(rule);
+                    }
+                    gr_config::repositories::RepositoryEntry::Include(include) => include,
                 };
-                let mut want = |(file, named): (usize, &gr_config::written::PathText)| {
+                let mut want = |(file, named): (usize, &gr_config::PathText)| {
                     let mut ticket = at.to_vec();
                     ticket.push((index, file));
                     wanted.push(Wanted {
@@ -177,7 +175,9 @@ impl Node {
     fn done(
         self,
     ) -> Result<
-        Vec<gr_config::written::RepositoryEntry<gr_config::written::IncludedRepositories>>,
+        Vec<
+            gr_config::repositories::RepositoryEntry<gr_config::repositories::IncludedRepositories>,
+        >,
         usize,
     > {
         let mut entries = Vec::new();
@@ -185,7 +185,7 @@ impl Node {
         for entry in self.entries {
             let slots = match entry {
                 Entry::Rule(rule) => {
-                    entries.push(gr_config::written::RepositoryEntry::Rule(rule));
+                    entries.push(gr_config::repositories::RepositoryEntry::Rule(rule));
                     continue;
                 }
                 Entry::Include(slots) => slots,
@@ -198,13 +198,13 @@ impl Node {
                 };
                 let path = node.path.clone();
                 match node.done() {
-                    Ok(held) => files.push(gr_config::written::FromFile { path, held }),
+                    Ok(held) => files.push(gr_config::repositories::FromFile { path, held }),
                     Err(more) => wanted += more,
                 }
             }
             if let Ok(files) = Vec1::try_from(files) {
-                let included = gr_config::written::IncludedRepositories(files);
-                entries.push(gr_config::written::RepositoryEntry::Include(included));
+                let included = gr_config::repositories::IncludedRepositories(files);
+                entries.push(gr_config::repositories::RepositoryEntry::Include(included));
             }
         }
         if wanted == 0 {
@@ -222,7 +222,7 @@ impl Node {
 #[derive(Debug)]
 pub struct Walk {
     /// The configuration file, without its entries.
-    config: gr_config::written::Config<Taken>,
+    config: gr_config::Config<()>,
 
     /// The configuration file's entries.
     root: Node,
@@ -235,14 +235,14 @@ impl Walk {
     /// Starts on `file`, the configuration file at `path`, which `identity` tells from other
     /// files.
     pub fn start(
-        file: gr_config::written::Config,
+        file: gr_config::FileConfig,
         path: std::path::PathBuf,
         identity: std::path::PathBuf,
     ) -> Self {
         let mut entries = Vec::new();
         let config = file.try_map_repositories(|taken| {
             entries = taken;
-            Ok::<_, std::convert::Infallible>(Vec::new())
+            Ok::<_, std::convert::Infallible>(())
         });
         let config = match config {
             Ok(config) => config,
@@ -342,7 +342,7 @@ impl Walk {
     /// handed over.
     pub fn finish(
         self,
-    ) -> Result<gr_config::written::Config<gr_config::written::IncludedRepositories>, Error> {
+    ) -> Result<gr_config::FileConfig<gr_config::repositories::IncludedRepositories>, Error> {
         let entries = self.root.done().map_err(Error::Unfinished)?;
         let done = self
             .config

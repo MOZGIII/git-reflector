@@ -171,7 +171,14 @@ pub fn add_identity_key_to_file(
         AddToFileError::Config(unknown.into())
     })?;
     let config = crate::load_text(config_path, &old).map_err(AddToFileError::Config)?;
-    match config.policy().identify(key.key_data()) {
+    let has = |keys: &Vec<gr_config::Parsed<gr_config::Key>>| {
+        keys.iter().any(|of| of.0.key_data() == key.key_data())
+    };
+    let mut owners = config.config.identities.iter();
+    match owners
+        .find(|(_, keys)| has(keys))
+        .map(|(owner, _)| &owner.0)
+    {
         Some(owner) if owner == identity => return Ok(KeyAddition::AlreadyThere),
         Some(owner) => return Err(AddToFileError::KeyTaken(owner.clone())),
         None => {}
@@ -202,8 +209,8 @@ mod tests {
     /// The keys `text` lists for `identity`.
     fn keys(format: crate::Format, text: &str, identity: &str) -> Vec<String> {
         let file = format.parse(text).unwrap();
-        let keys = file.identities[&identity.parse().unwrap()].iter();
-        keys.map(|key| key.to_openssh().unwrap()).collect()
+        let keys = file.identities[&identity.parse::<gr_policy::IdentityName>().unwrap()].iter();
+        keys.map(|key| key.0.to_openssh().unwrap()).collect()
     }
 
     #[test]

@@ -2,17 +2,15 @@
 //! metrics listener and the control API where there are any, the audit log, the SSH server and
 //! the reloading of the configuration, in that order, and the stop signals that end it.
 
-/// A configuration, and the server's parameters under it.
+/// A configuration loaded with what it names: what the server works from, made of it and of
+/// the files it names.
 #[derive(Debug)]
 pub struct Loaded {
-    /// The checked configuration.
-    pub config: gr_config::Config,
+    /// The configuration, with where its paths lead and the files it includes.
+    pub loaded: gr_config_loader::Loaded,
 
     /// What the server works from under it, with the files it names read in.
     pub params: gr_ssh_server::Params,
-
-    /// The files the configuration file includes, by their whole paths.
-    pub included_files: Vec<std::path::PathBuf>,
 }
 
 /// Why a configuration and the server's parameters under it couldn't be loaded.
@@ -21,6 +19,10 @@ pub enum LoadError {
     /// The configuration couldn't be read, or what its files hold is invalid.
     #[error(transparent)]
     Config(#[from] gr_config_loader::LoadError),
+
+    /// The configuration gives the server nothing to work from.
+    #[error(transparent)]
+    Params(#[from] gr_ssh_server_bringup::ParamsError),
 
     /// A file the configuration names couldn't be read.
     #[error(transparent)]
@@ -42,27 +44,29 @@ pub enum LoadWarning {
 /// Reads the configuration at `config_path` and the key files and `known_hosts` file it names,
 /// and makes the server's parameters from them.
 pub fn load(config_path: &std::path::Path) -> Result<(Loaded, Vec<LoadWarning>), LoadError> {
-    let built = gr_config_loader::load_whole(config_path)?;
-    let gr_config_build::Built {
-        config,
-        included_files,
-    } = built;
+    let loaded = gr_config_loader::load(config_path)?;
+    let (config, bases) = (&loaded.config, &loaded.bases);
     let config_warnings = config.warnings();
-    let (files, file_warnings) = gr_ssh_client_bringup::read_files(&config)?;
+    let (files, file_warnings) = gr_ssh_client_bringup::read_files(config, bases)?;
     let warnings = config_warnings
         .into_iter()
         .map(LoadWarning::from)
         .chain(file_warnings.into_iter().map(LoadWarning::from))
         .collect();
-    let params = gr_ssh_server_bringup::params(&config, files.key_files, files.known_hosts);
-    Ok((
-        Loaded {
-            config,
-            params,
-            included_files,
-        },
-        warnings,
-    ))
+    let params = gr_ssh_server_bringup::params(config, bases, files.key_files, files.known_hosts)?;
+    Ok((Loaded { loaded, params }, warnings))
+}
+
+/// The settings the reflector runs by under `loaded`, the configuration of the file at
+/// `config_path`, and `params`, what the server works from under it, as the state shows them.
+fn settings(
+    config_path: &std::path::Path,
+    loaded: &gr_config_loader::Loaded,
+    params: &gr_ssh_server::Params,
+) -> gr_control_state::Settings {
+    let named = |chain: &std::sync::Arc<gr_ssh_server::CredentialChain>| chain.name.clone();
+    let policy = &params.policy;
+    gr_control_bringup::settings(config_path, &loaded.config, &loaded.bases, policy, named)
 }
 
 /// The reloading of the configuration: what is loaded, and where it goes once it is loaded.
@@ -71,11 +75,8 @@ struct ConfigReload {
     /// change notifications name them.
     config_path: gr_absolute_path::AbsolutePath,
 
-    /// The configuration in use.
-    config: tokio::sync::watch::Sender<std::sync::Arc<gr_config::Config>>,
-
-    /// The files the configuration in use includes.
-    included_files: tokio::sync::watch::Sender<Vec<std::path::PathBuf>>,
+    /// The configuration in use, with where its paths lead and the files it includes.
+    loaded: tokio::sync::watch::Sender<std::sync::Arc<gr_config_loader::Loaded>>,
 
     /// Where the server gets its parameters.
     params: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Params>>,
@@ -116,11 +117,11 @@ enum ApplyError {
 
 impl gr_config_reload::Reload for ConfigReload {
     fn files(&self) -> std::collections::HashSet<std::path::PathBuf> {
-        let config = self.config.borrow();
-        let mut files = gr_ssh_client_bringup::file_paths(&config);
+        let loaded = self.loaded.borrow();
+        let mut files = gr_ssh_client_bringup::file_paths(&loaded.config, &loaded.bases);
         files.insert(self.config_path.as_path().to_owned());
         // A change to a file the configuration includes is a change to the configuration.
-        files.extend(self.included_files.borrow().iter().cloned());
+        files.extend(loaded.included_files.iter().cloned());
         files
     }
 
@@ -149,16 +150,14 @@ impl ConfigReload {
         let config_path = self.config_path.clone();
         let (loaded, warnings) =
             tokio::task::spawn_blocking(move || load(config_path.as_path())).await??;
-        let Loaded {
-            config: new,
-            params,
-            included_files,
-        } = loaded;
+        let Loaded { loaded, params } = loaded;
+        let new = &loaded.config;
         for warning in warnings {
             tracing::warn!("{warning}");
         }
         {
-            let old = self.config.borrow();
+            let old = self.loaded.borrow();
+            let old = &old.config;
             for (field, changed) in [
                 ("listen", old.listen != new.listen),
                 ("metrics_listen", old.metrics_listen != new.metrics_listen),
@@ -168,7 +167,7 @@ impl ConfigReload {
                     "limits",
                     // The upstream timeout applies to each request, and so changes at once.
                     gr_config::Limits {
-                        upstream_timeout: new.limits.upstream_timeout,
+                        upstream_timeout_seconds: new.limits.upstream_timeout_seconds,
                         ..old.limits
                     } != new.limits,
                 ),
@@ -178,10 +177,11 @@ impl ConfigReload {
                 }
             }
         }
-        self.audit_path.send_replace(new.audit_log.clone());
+        let audit_log = new.audit_log.as_ref();
+        self.audit_path
+            .send_replace(audit_log.map(|path| loaded.bases.resolve(path)));
         self.params.send_replace(std::sync::Arc::new(params));
-        self.config.send_replace(std::sync::Arc::new(new));
-        self.included_files.send_replace(included_files);
+        self.loaded.send_replace(std::sync::Arc::new(loaded));
         self.show_settings();
         Ok(())
     }
@@ -191,16 +191,17 @@ impl ConfigReload {
         let Some(control) = &self.control else {
             return;
         };
-        let config = self.config.borrow();
+        let loaded = self.loaded.borrow();
         // A key that belongs to an identity now is no longer one to decide about.
-        let known = config
+        let known = loaded
+            .config
             .identities
             .values()
             .flatten()
-            .map(|key| key.fingerprint(ssh_key::HashAlg::Sha256))
+            .map(|key| key.0.fingerprint(ssh_key::HashAlg::Sha256))
             .collect();
         control.unknown_keys.forget_known(&known);
-        let settings = gr_control_bringup::settings(self.config_path.as_path(), &config);
+        let settings = settings(self.config_path.as_path(), &loaded, &self.params.borrow());
         control.store.set_settings(settings);
     }
 
@@ -333,17 +334,15 @@ pub async fn start(
     sockets: gr_socket_activation::Sockets,
     shutdown: gr_ssh_server::ShutdownTokens,
 ) -> Result<Started, StartError> {
-    let Loaded {
-        config,
-        params,
-        included_files,
-    } = loaded;
+    let Loaded { loaded, params } = loaded;
+    let (config, bases) = (&loaded.config, &loaded.bases);
     // Nothing runs yet, so generating a key here holds nothing up.
-    let host_keys = gr_ssh_server_bringup::host_keys::load_or_create(&config.host_keys)?;
+    let host_key_paths = gr_ssh_server_bringup::host_keys::paths(config, bases);
+    let host_keys = gr_ssh_server_bringup::host_keys::load_or_create(&host_key_paths)?;
     let limits = gr_ssh_server_bringup::limits(&config.limits);
     // The configuration was loaded just before this, which is as close as its time is known.
     let loaded_at = std::time::SystemTime::now();
-    let control_socket = gr_config_loader::control_socket(&config)?;
+    let control_socket = gr_config_loader::control_socket(&loaded)?;
     // A control socket is handed down where there are Unix sockets, and nowhere else.
     #[cfg(unix)]
     let handed_control = sockets
@@ -376,7 +375,7 @@ pub async fn start(
         (None, None) => None,
     };
     let control_parts = || gr_control_bringup::Parts {
-        settings: gr_control_bringup::settings(config_path.as_path(), &config),
+        settings: settings(config_path.as_path(), &loaded, &params),
         metrics: gr_control_http::Metrics {
             content_type: gr_metrics_prometheus::CONTENT_TYPE,
             render: std::sync::Arc::new({
@@ -384,7 +383,7 @@ pub async fn start(
                 move || recorder.render()
             }),
         },
-        prompt_timeout: config.limits.confirm_timeout,
+        prompt_timeout: config.limits.confirm_timeout_seconds.duration(),
     };
     let control = match (handed_control, control_socket) {
         (Some(listener), _) => match listener {
@@ -433,7 +432,8 @@ pub async fn start(
         Some(control) => std::sync::Arc::new(control.prompts.clone()),
         None => std::sync::Arc::new(()),
     };
-    let audit_log = gr_audit_log_bringup::start(config.audit_log.clone());
+    let audit_log = config.audit_log.as_ref().map(|path| bases.resolve(path));
+    let audit_log = gr_audit_log_bringup::start(audit_log);
     let reports = gr_ssh_server::Reports {
         audit: audit_log.log,
         metrics: server_metrics,
@@ -469,12 +469,10 @@ pub async fn start(
             return Err(error);
         }
     };
-    let (config, _) = tokio::sync::watch::channel(std::sync::Arc::new(config));
-    let (included_files, _) = tokio::sync::watch::channel(included_files);
+    let (loaded, _) = tokio::sync::watch::channel(std::sync::Arc::new(loaded));
     let reload = ConfigReload {
         config_path,
-        config,
-        included_files,
+        loaded,
         params: server.params,
         audit_path: audit_log.path,
         metrics: reload_metrics,

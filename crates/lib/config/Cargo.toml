@@ -9,9 +9,7 @@ gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
 gr-repo-url = { workspace = true }
 gr-ssh-client-core = { workspace = true }
-gr-ssh-core = { workspace = true }
 
-derive-where = { workspace = true }
 mitsein = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
 serde_path_to_error = { workspace = true }

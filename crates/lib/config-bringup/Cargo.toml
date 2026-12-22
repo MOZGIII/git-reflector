@@ -7,6 +7,10 @@ publish = false
 [dependencies]
 gr-config = { workspace = true }
 gr-config-loader = { workspace = true }
+gr-policy = { workspace = true }
+gr-policy-bringup = { workspace = true }
+gr-ssh-client-bringup = { workspace = true }
+gr-ssh-server-bringup = { workspace = true }
 gr-starter-config = { workspace = true }
 
 thiserror = { workspace = true }

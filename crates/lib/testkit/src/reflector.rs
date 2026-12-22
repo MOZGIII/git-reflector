@@ -35,10 +35,13 @@ fn params_and_limits(
     key_files: gr_ssh_client::KeyFiles,
 ) -> (gr_ssh_server::Params, gr_ssh_server::Limits) {
     let path = std::path::Path::new(CONFIG_DIR).join("config.toml");
-    let config = gr_config_loader::load_text(&path, config)
-        .unwrap_or_else(|error| panic!("the test configuration is invalid: {error}\n{config}"));
-    let params = gr_ssh_server_bringup::params(&config, key_files, None);
-    (params, gr_ssh_server_bringup::limits(&config.limits))
+    let invalid = |error: &dyn std::fmt::Display| -> ! {
+        panic!("the test configuration is invalid: {error}\n{config}")
+    };
+    let loaded = gr_config_loader::load_text(&path, config).unwrap_or_else(|error| invalid(&error));
+    let params = gr_ssh_server_bringup::params(&loaded.config, &loaded.bases, key_files, None)
+        .unwrap_or_else(|error| invalid(&error));
+    (params, gr_ssh_server_bringup::limits(&loaded.config.limits))
 }
 
 /// A running reflector.

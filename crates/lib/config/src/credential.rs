@@ -1,7 +1,5 @@
 //! Upstream credentials.
 
-use mitsein::prelude::*;
-
 /// The name an access rule refers to a credential chain by.
 ///
 /// Letters, digits, `.`, `_` and `-`, starting with a letter, a digit or `_`.
@@ -47,14 +45,4 @@ impl std::fmt::Display for Name {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
-}
-
-/// The credentials an access rule names, to log in with in order until one works.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Chain<Location = std::path::PathBuf> {
-    /// The name the configuration gives the chain.
-    pub name: Name,
-
-    /// The credentials, in the order to try them.
-    pub credentials: Vec1<gr_ssh_client_core::Credential<Location>>,
 }

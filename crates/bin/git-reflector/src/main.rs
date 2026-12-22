@@ -386,7 +386,7 @@ enum InitCommandError {
 
     /// The configuration couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] gr_config_loader::LoadError),
+    Config(#[from] gr_config_bringup::LoadError),
 
     /// The host key couldn't be loaded or generated.
     #[error(transparent)]
@@ -398,7 +398,7 @@ enum InitCommandError {
 enum CheckCommandError {
     /// The configuration couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] gr_config_loader::LoadError),
+    Config(#[from] gr_config_bringup::LoadError),
 
     /// The identity isn't in the configuration.
     #[error("unknown identity {0}")]
@@ -410,7 +410,7 @@ enum CheckCommandError {
 enum HostKeyCommandError {
     /// The configuration couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] gr_config_loader::LoadError),
+    Config(#[from] gr_config_bringup::LoadError),
 
     /// The host key couldn't be loaded or generated.
     #[error(transparent)]
@@ -426,7 +426,7 @@ enum HostKeyCommandError {
 enum AgentKeysCommandError {
     /// The configuration, which may name the agent, couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] gr_config_loader::LoadError),
+    Config(#[from] gr_config_bringup::LoadError),
 
     /// The async runtime didn't start.
     #[error("starting the async runtime: {0}")]
@@ -467,6 +467,10 @@ enum IdentitiesAddCommandError {
         error: ssh_key::Error,
     },
 
+    /// The configuration isn't one to go by, so nothing is added to it.
+    #[error(transparent)]
+    Config(#[from] gr_config_bringup::LoadError),
+
     /// The key couldn't be added to the configuration file.
     #[error(transparent)]
     File(#[from] gr_config_loader::edit::AddToFileError),
@@ -477,7 +481,7 @@ enum IdentitiesAddCommandError {
 enum ClientGitConfigCommandError {
     /// The configuration couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] gr_config_loader::LoadError),
+    Config(#[from] gr_config_bringup::LoadError),
 
     /// The configuration listens on every address, so it doesn't say which one clients use.
     #[error("the reflector listens on {0}; pass --host with the address clients reach it at")]
@@ -619,7 +623,7 @@ fn serve(
     for warning in warnings {
         tracing::warn!("{warning}");
     }
-    let listen = listen.unwrap_or(loaded.config.listen);
+    let listen = listen.unwrap_or(loaded.loaded.config.listen);
     // What started the reflector may have handed it the sockets to serve on. They are taken
     // while the process has one thread, before the runtime starts its own.
     let sockets = gr_socket_activation::take()?;
@@ -640,7 +644,7 @@ fn serve(
 enum ControlCommandError {
     /// The configuration couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] gr_config_loader::LoadError),
+    Config(#[from] gr_config_bringup::LoadError),
 
     /// The configuration names no control socket.
     #[error("the configuration has no `control_socket`, so the reflector serves no control API")]
@@ -675,8 +679,9 @@ fn control(
 ) -> Result<std::process::ExitCode, ControlCommandError> {
     use std::io::Write as _;
 
-    let config = gr_config_loader::load(config_path)?;
-    let socket = gr_config_loader::control_socket(&config)?.ok_or(ControlCommandError::NoSocket)?;
+    let checked = gr_config_bringup::load(config_path)?;
+    let socket =
+        gr_config_loader::control_socket(&checked.loaded)?.ok_or(ControlCommandError::NoSocket)?;
     let client = gr_control_client::Client { socket };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
@@ -771,9 +776,11 @@ fn init(explicit: Option<std::path::PathBuf>) -> Result<std::process::ExitCode, 
         gr_starter_config::write(config_path)?;
         println!("wrote a starter config: {}", config_path.display());
     }
-    let config = gr_config_loader::load(config_path)?;
-    let keys = gr_ssh_server_bringup::host_keys::load_or_create(&config.host_keys)?;
-    for (path, key) in config.host_keys.iter().zip(keys.iter()) {
+    let checked = gr_config_bringup::load(config_path)?;
+    let paths =
+        gr_ssh_server_bringup::host_keys::paths(&checked.loaded.config, &checked.loaded.bases);
+    let keys = gr_ssh_server_bringup::host_keys::load_or_create(&paths)?;
+    for (path, key) in paths.iter().zip(keys.iter()) {
         println!(
             "host key: {} ({})",
             path.display(),
@@ -817,7 +824,8 @@ fn print_config_path(
 fn validate(
     config_path: &std::path::Path,
 ) -> Result<std::process::ExitCode, gr_bringup::LoadError> {
-    let (gr_bringup::Loaded { config, .. }, warnings) = gr_bringup::load(config_path)?;
+    let (loaded, warnings) = gr_bringup::load(config_path)?;
+    let config = &loaded.loaded.config;
     println!(
         "ok: {} identities, {} upstream credentials, {} hosts, {} rewrites, {} repository rules",
         config.identities.len(),
@@ -884,11 +892,12 @@ fn check_policy(
     operation: Operation,
     pushed: Option<&PushedRef>,
 ) -> Result<std::process::ExitCode, CheckCommandError> {
-    let config = gr_config_loader::load(config_path)?;
+    let checked = gr_config_bringup::load(config_path)?;
+    let config = &checked.loaded.config;
     if !config.identities.contains_key(identity) {
         return Err(CheckCommandError::UnknownIdentity(identity.clone()));
     }
-    let policy = &config.policy();
+    let policy = &checked.policy;
     let decision = (|| match operation {
         Operation::Read => {
             let (repo, grant) = policy.decide_read(identity, path)?;
@@ -932,7 +941,7 @@ fn check_policy(
             println!(
                 "  {origin}: {}, upstream_credential = {}",
                 urls.join(", "),
-                rule.upstream_credential.name
+                rule.upstream_credential
             );
             println!(
                 "  fetch: {}",
@@ -988,8 +997,10 @@ fn print_host_keys(
     config_path: &std::path::Path,
     name: &str,
 ) -> Result<std::process::ExitCode, HostKeyCommandError> {
-    let config = gr_config_loader::load(config_path)?;
-    for key in gr_ssh_server_bringup::host_keys::load_or_create(&config.host_keys)? {
+    let checked = gr_config_bringup::load(config_path)?;
+    let paths =
+        gr_ssh_server_bringup::host_keys::paths(&checked.loaded.config, &checked.loaded.bases);
+    for key in gr_ssh_server_bringup::host_keys::load_or_create(&paths)? {
         let public = key
             .public_key()
             .to_openssh()
@@ -1009,7 +1020,8 @@ fn print_client_git_config(
     port: Option<std::num::NonZeroU16>,
     https: bool,
 ) -> Result<std::process::ExitCode, ClientGitConfigCommandError> {
-    let config = gr_config_loader::load(config_path)?;
+    let checked = gr_config_bringup::load(config_path)?;
+    let config = &checked.loaded.config;
     let host: gr_repo_url::address::Host = match host {
         Some(host) => host,
         None => {
@@ -1030,7 +1042,7 @@ fn print_client_git_config(
     println!(
         "# The client must also trust the reflector's host keys: see `git-reflector host-key`."
     );
-    let rules = gr_client_git_config::instead_of_rules(&config.policy(), &base, https);
+    let rules = gr_client_git_config::instead_of_rules(&checked.policy, &base, https);
     for left_out in &rules.left_out {
         println!("# {left_out}");
     }
@@ -1091,6 +1103,8 @@ fn identities_add(
         }
     })?;
     let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
+    // A file the server wouldn't take is put right first, and not written to.
+    gr_config_bringup::load(config_path)?;
     match gr_config_loader::edit::add_identity_key_to_file(config_path, identity, &key)? {
         gr_config_loader::edit::KeyAddition::AlreadyThere => {
             println!("{identity} has key {fingerprint} already");
@@ -1110,7 +1124,12 @@ fn print_agent_keys(
     // The configuration may name the agent; without one, the default agent will do. One that
     // is there and doesn't load is an error: the default agent may not be the one it names.
     let agent = match config_path {
-        Some(path) => gr_config_loader::load(path)?.agent.map(Into::into),
+        Some(path) => {
+            let checked = gr_config_bringup::load(path)?;
+            let (config, bases) = (&checked.loaded.config, &checked.loaded.bases);
+            let agent = config.agent.as_ref();
+            agent.map(|agent| gr_ssh_server_bringup::agent_location(agent, bases))
+        }
         None => None,
     };
     let runtime = tokio::runtime::Runtime::new().map_err(AgentKeysCommandError::Runtime)?;

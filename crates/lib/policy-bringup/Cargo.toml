@@ -1,0 +1,16 @@
+[package]
+name = "gr-policy-bringup"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gr-config = { workspace = true }
+gr-policy = { workspace = true }
+gr-repo-url = { workspace = true }
+
+mitsein = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

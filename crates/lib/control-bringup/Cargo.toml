@@ -15,8 +15,6 @@ gr-control-transfers = { workspace = true }
 gr-control-unknown-keys = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
-gr-repo-url = { workspace = true }
-gr-ssh-client-core = { workspace = true }
 
 rand = { workspace = true }
 ssh-key = { workspace = true }
@@ -26,6 +24,7 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 gr-config-build = { workspace = true }
+gr-policy-bringup = { workspace = true }
 
 indoc = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }

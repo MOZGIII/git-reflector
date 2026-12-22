@@ -76,7 +76,7 @@ pub enum CurrentHostError {
 pub enum DefinitionError {
     /// The configuration couldn't be loaded.
     #[error(transparent)]
-    Config(#[from] gr_config_loader::LoadError),
+    Config(#[from] gr_config_bringup::LoadError),
 
     /// The control API's socket has no place.
     #[error(transparent)]
@@ -452,7 +452,8 @@ fn definition(
     })?;
     // Loaded by its whole path, so that the paths it names relative to itself come out whole
     // too, as a service file has to have them.
-    let config = gr_config_loader::load(&config_path)?;
+    let checked = gr_config_bringup::load(&config_path)?;
+    let config = &checked.loaded.config;
     let agent_socket = if pass_agent && config.agent.is_none() {
         let socket = envfury::maybe::<std::path::PathBuf>("SSH_AUTH_SOCK")
             .ok()
@@ -477,7 +478,7 @@ fn definition(
         Some(gr_service_definition::HandedSockets {
             ssh: config.listen,
             metrics: config.metrics_listen,
-            control: gr_config_loader::control_socket(&config)?
+            control: gr_config_loader::control_socket(&checked.loaded)?
                 .as_deref()
                 .map(service_path)
                 .transpose()?,

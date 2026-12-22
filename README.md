@@ -362,7 +362,7 @@ The settings in the state are what the reflector runs by, as it made them of its
 file and the files that one includes: the identities and their keys, the access rules, the
 rewrites, the upstream hosts and the lists of upstream credentials, which name keys and hold
 none. They are shown as they hold, not as they were typed: a path is whole, a rewrite is as a
-file would say it, and what an entry leaves out is what holds for it. The API shows them and
+file would say it, and a rule has what a push preset it names says. The API shows them and
 changes none of them. The reflector runs from
 its configuration file and nothing else, and reads it again when it changes; what is to change
 goes into the file, by hand, by whatever manages it, or for a client's key with

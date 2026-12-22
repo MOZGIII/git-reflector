@@ -9,6 +9,8 @@ gr-config = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-client-core = { workspace = true }
 
+mitsein = { workspace = true }
+
 envfury = { workspace = true }
 russh = { workspace = true }
 ssh-key = { workspace = true }

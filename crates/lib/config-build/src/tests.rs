@@ -89,32 +89,51 @@ enum TryParseError {
     #[error(transparent)]
     Toml(#[from] toml::de::Error),
 
-    /// The configuration is invalid.
+    /// What its rules name isn't there.
     #[error(transparent)]
-    Check(#[from] crate::CheckError),
+    Check(#[from] gr_policy_bringup::Error),
+
+    /// What it says of an upstream host is wrong.
+    #[error(transparent)]
+    Hosts(#[from] gr_ssh_server_bringup::HostsError),
+
+    /// A list of upstream credentials is wrong.
+    #[error(transparent)]
+    Credentials(#[from] gr_ssh_client_bringup::CredentialsError),
 }
 
-/// Builds the configuration of `file`, which includes no other.
-fn build(
-    file: gr_config::written::Config,
-    bases: crate::PathBases<'_>,
-) -> Result<gr_config::Config, crate::CheckError> {
-    let build = crate::Build::start(file, "config".into(), "config".into());
-    match build.finish(bases) {
-        Ok(built) => Ok(built.config),
-        Err(crate::FinishError::Invalid(error)) => Err(error),
-        Err(crate::FinishError::Include(error)) => panic!("no file is included: {error}"),
+/// Where the paths of a test configuration lead.
+fn bases() -> gr_config::Bases {
+    gr_config::Bases {
+        dir: base().to_owned(),
+        home: Some("/home/user".into()),
     }
 }
 
-/// Parses `text` as TOML and builds the configuration of it.
+/// Where `path` of a test configuration leads.
+fn at(path: &gr_config::PathText) -> std::path::PathBuf {
+    bases().resolve(path)
+}
+
+/// The policy `config`, which the test expects to make one, makes.
+fn policy_of(config: &gr_config::Config) -> gr_policy::Policy<gr_config::credential::Name> {
+    gr_policy_bringup::policy(config, gr_policy_bringup::by_name(config)).unwrap()
+}
+
+/// Puts the configuration of `file`, which includes no other, together.
+fn build(file: gr_config::FileConfig) -> gr_config::Config {
+    let build = crate::Build::start(file, "config".into(), "config".into());
+    build.finish().expect("no file is included").config
+}
+
+/// Parses `text` as TOML and makes the configuration of it, as a command would: with what
+/// its rules name looked up.
 fn try_parse(text: &str) -> Result<gr_config::Config, TryParseError> {
-    let file: gr_config::written::Config = toml::from_str(text)?;
-    let bases = crate::PathBases {
-        dir: base(),
-        home: Some(std::path::Path::new("/home/user")),
-    };
-    Ok(build(file, bases)?)
+    let config = build(toml::from_str(text)?);
+    gr_policy_bringup::policy(&config, gr_policy_bringup::by_name(&config))?;
+    gr_ssh_server_bringup::pinned_host_keys(&config)?;
+    gr_ssh_client_bringup::credential_lists(&config, &bases())?;
+    Ok(config)
 }
 
 /// Parses `s`, which the test expects to be valid.
@@ -126,28 +145,32 @@ fn id(s: &str) -> gr_policy::IdentityName {
 fn full_config() {
     let c = parse(&full());
     assert_eq!(c.listen, "0.0.0.0:2200".parse().unwrap());
-    assert_eq!(c.host_keys.as_slice(), [base().join("host_ed25519_key")]);
-    assert_eq!(c.audit_log, Some(base().join("audit.jsonl")));
+    assert_eq!(at(c.host_keys.first()), base().join("host_ed25519_key"));
+    assert_eq!(
+        c.audit_log.as_ref().map(at),
+        Some(base().join("audit.jsonl"))
+    );
     assert_eq!(c.metrics_listen, Some("127.0.0.1:9464".parse().unwrap()));
+    let path = |text: &str| gr_config::PathText::try_from(text.to_owned()).unwrap();
     assert_eq!(
         c.control_socket,
-        Some(gr_config::ControlSocket::Path(base().join("control.sock")))
+        Some(gr_config::ControlSocket::Path(path("control.sock")))
     );
     // `true` is the default place, and `false` is none, as leaving the key out is.
     let with = |value: &str| parse(&full().replace("\"control.sock\"", value)).control_socket;
-    assert_eq!(with("true"), Some(gr_config::ControlSocket::Default));
-    assert_eq!(with("false"), None);
+    assert_eq!(with("true"), Some(gr_config::ControlSocket::Default(true)));
     assert_eq!(
-        c.agent,
-        Some(gr_config::Agent::Path(base().join("agent.sock")))
+        with("false"),
+        Some(gr_config::ControlSocket::Default(false))
     );
+    assert_eq!(c.agent, Some(gr_config::Agent::Path(path("agent.sock"))));
     assert_eq!(c.identities.len(), 3);
     assert_eq!(c.upstream_credentials.len(), 3);
     assert_eq!(c.rewrites.len(), 3);
     assert_eq!(c.repositories.len(), 2);
 
     let address = |url: &str| url.parse::<gr_repo_url::Url>().unwrap().address;
-    let options = |url: &str| c.policy().match_options(&url.parse().unwrap());
+    let options = |url: &str| policy_of(&c).match_options(&url.parse().unwrap());
     let forge = options("git@github.com:x").unwrap();
     assert_eq!(forge.case, gr_repo_url::glob::Case::Insensitive);
     assert_eq!(
@@ -166,11 +189,9 @@ fn full_config() {
             .key_data()
             .clone()
     };
+    let pinned_keys = gr_ssh_server_bringup::pinned_host_keys(&c).unwrap();
     let pinned = |url| {
-        gr_repo_url::HostSelector::lookup(&c.hosts, &address(url)).map(|keys| {
-            let keys = keys.iter().map(|key| key.key_data().clone());
-            keys.collect::<Vec<_>>()
-        })
+        gr_repo_url::HostSelector::lookup(&pinned_keys, &address(url)).map(|keys| keys.to_vec())
     };
     assert_eq!(pinned("git@git.example:x"), Some(vec![key(CLIENT_KEY_1)]));
     assert_eq!(
@@ -183,13 +204,12 @@ fn full_config() {
     );
     assert_eq!(pinned("git@github.com:x"), None);
 
-    let backend = c
-        .policy()
+    let backend = policy_of(&c)
         .resolve(&"/github/MyOrg/backend".parse().unwrap())
         .unwrap();
-    let policy = c.policy();
+    let policy = policy_of(&c);
     let grant = policy.authorize_write(&id("alice"), &backend).unwrap();
-    assert_eq!(grant.rule.upstream_credential.name.as_str(), "me");
+    assert_eq!(grant.rule.upstream_credential.as_str(), "me");
     assert!(
         grant
             .push
@@ -200,21 +220,22 @@ fn full_config() {
             .is_err()
     );
     assert_eq!(
-        c.policy()
+        policy_of(&c)
             .resolve(&"/backend".parse().unwrap())
             .unwrap()
             .upstream_path(),
         "myorg/backend.git"
     );
     assert_eq!(
-        c.policy()
+        policy_of(&c)
             .resolve(&"/team/x".parse().unwrap())
             .unwrap()
             .upstream_path(),
         "/srv/team/x"
     );
 
-    let dep = &c.upstream_credentials[&"dep".parse().unwrap()].credentials;
+    let lists = gr_ssh_client_bringup::credential_lists(&c, &bases()).unwrap();
+    let dep = &lists[&"dep".parse().unwrap()];
     assert_eq!(
         dep.as_slice(),
         [gr_ssh_client_core::Credential::KeyFile(
@@ -224,7 +245,7 @@ fn full_config() {
             }
         )]
     );
-    let me = &c.upstream_credentials[&"me".parse().unwrap()].credentials;
+    let me = &lists[&"me".parse().unwrap()];
     assert_eq!(me.len().get(), 2);
     assert_eq!(
         me[1],
@@ -251,10 +272,8 @@ fn warnings() {
 #[test]
 fn host_keys() {
     let c = parse("host_keys = [\"keys/ed25519\", \"/etc/rsa\"]");
-    assert_eq!(
-        c.host_keys.as_slice(),
-        [base().join("keys/ed25519"), "/etc/rsa".into()]
-    );
+    let paths: Vec<_> = c.host_keys.iter().map(at).collect();
+    assert_eq!(paths, [base().join("keys/ed25519"), "/etc/rsa".into()]);
 }
 
 #[test]
@@ -262,13 +281,14 @@ fn limits() {
     assert_eq!(parse("").limits, gr_config::Limits::DEFAULT);
     // A request that is to be confirmed waits a minute, unless the limits say otherwise.
     assert_eq!(
-        parse("").limits.confirm_timeout.get(),
+        parse("").limits.confirm_timeout_seconds.duration().get(),
         std::time::Duration::from_secs(60)
     );
     assert_eq!(
         parse("[limits]\nconfirm_timeout_seconds = 5")
             .limits
-            .confirm_timeout
+            .confirm_timeout_seconds
+            .duration()
             .get(),
         std::time::Duration::from_secs(5)
     );
@@ -277,13 +297,13 @@ fn limits() {
         connections = 8
         login_timeout_seconds = 5
     "});
-    assert_eq!(c.limits.connections.get(), 8);
+    assert_eq!(c.limits.connections.get().get(), 8);
     assert_eq!(
         c.limits.connections_per_identity,
         gr_config::Limits::DEFAULT.connections_per_identity
     );
     assert_eq!(
-        c.limits.login_timeout.get(),
+        c.limits.login_timeout_seconds.duration().get(),
         std::time::Duration::from_secs(5)
     );
     for bad in [
@@ -302,7 +322,7 @@ fn limits() {
         connections = 1000000
         login_timeout_seconds = 86400
     "});
-    assert_eq!(most.limits.connections, gr_config::Limits::MAX_CONNECTIONS);
+    assert_eq!(most.limits.connections.get(), gr_config::Connections::MAX);
 }
 
 #[test]
@@ -317,7 +337,7 @@ fn an_upstream_is_a_forge_or_a_file_system_and_the_first_entry_that_covers_a_rep
         url = "git@git.example:**"
         mode = "forge"
     "#});
-    let options = |url: &str| c.policy().match_options(&url.parse().unwrap());
+    let options = |url: &str| policy_of(&c).match_options(&url.parse().unwrap());
     // The first entry, in any spelling of a repository it covers: which entry a repository
     // is under is decided the loosest way.
     for url in ["git@git.example:strict/x", "git@git.example:/STRICT/x.git"] {
@@ -420,13 +440,13 @@ fn a_rule_for_a_repository_holds_for_every_spelling_a_client_can_give_it() {
         "/up/BACKEND.GIT",
     ] {
         assert!(
-            c.policy()
+            policy_of(&c)
                 .decide_read(&alice, &request.parse().unwrap())
                 .is_ok(),
             "{request}"
         );
         assert!(
-            c.policy()
+            policy_of(&c)
                 .decide_write(&alice, &request.parse().unwrap())
                 .is_err(),
             "{request}"
@@ -434,7 +454,7 @@ fn a_rule_for_a_repository_holds_for_every_spelling_a_client_can_give_it() {
     }
     // Another repository goes by the rule after it.
     assert!(
-        c.policy()
+        policy_of(&c)
             .decide_write(&alice, &"/up/frontend".parse().unwrap())
             .is_ok()
     );
@@ -470,17 +490,17 @@ fn an_upstream_that_keeps_x_and_x_git_apart_can_be_said_to() {
     let alice = id("alice");
     // `backend.git` goes by its own rule, and `backend`, another repository, by the next.
     assert!(
-        c.policy()
+        policy_of(&c)
             .decide_write(&alice, &"/up/backend.git".parse().unwrap())
             .is_err()
     );
     assert!(
-        c.policy()
+        policy_of(&c)
             .decide_read(&alice, &"/up/backend.git".parse().unwrap())
             .is_ok()
     );
     assert!(
-        c.policy()
+        policy_of(&c)
             .decide_write(&alice, &"/up/backend".parse().unwrap())
             .is_ok()
     );
@@ -527,37 +547,38 @@ fn a_rule_says_whether_its_identities_fetch_and_what_they_push() {
         "#
     ));
     let alice = id("alice");
-    let error = c
-        .policy()
+    let error = policy_of(&c)
         .decide_read(&alice, &"/h/artifacts".parse().unwrap())
         .unwrap_err();
     assert!(error.to_string().contains("write-only access"), "{error}");
     assert!(
-        c.policy()
+        policy_of(&c)
             .decide_write(&alice, &"/h/artifacts".parse().unwrap())
             .is_ok()
     );
     assert!(
-        c.policy()
+        policy_of(&c)
             .decide_read(&alice, &"/h/docs".parse().unwrap())
             .is_ok()
     );
-    let error = c
-        .policy()
+    let error = policy_of(&c)
         .decide_write(&alice, &"/h/docs".parse().unwrap())
         .unwrap_err();
     assert!(error.to_string().contains("read-only access"), "{error}");
     // The rule's other repository goes by the same rule, and one it doesn't name by none.
     let manual = "/h/manual".parse().unwrap();
-    assert_eq!(c.policy().decide_read(&alice, &manual).unwrap().1.index, 1);
-    assert!(c.policy().decide_write(&alice, &manual).is_err());
+    assert_eq!(
+        policy_of(&c).decide_read(&alice, &manual).unwrap().1.index,
+        1
+    );
+    assert!(policy_of(&c).decide_write(&alice, &manual).is_err());
     assert!(
-        c.policy()
+        policy_of(&c)
             .decide_read(&alice, &"/h/other".parse().unwrap())
             .is_err()
     );
 
-    let policy = c.policy();
+    let policy = policy_of(&c);
     let (_, grant) = policy
         .decide_write(&alice, &"/h/code".parse().unwrap())
         .unwrap();
@@ -620,7 +641,7 @@ fn rules_share_what_may_be_pushed_through_presets() {
     ));
     let alice = id("alice");
     let may = |path: &str, name: &str| {
-        let policy = c.policy();
+        let policy = policy_of(&c);
         let (_, grant) = policy.decide_write(&alice, &path.parse().unwrap()).unwrap();
         let update = gr_policy::access::RefChange::Update;
         grant.push.check(&name.parse().unwrap(), update).is_ok()
@@ -704,9 +725,9 @@ fn what_a_rule_allowed_is_no_longer_said_in_one_word() {
     ] {
         let message = try_parse(&rule(key)).unwrap_err().to_string();
         assert!(
-            message.contains(&format!("\n`{name}` is no longer a key of a rule"))
-                && message.contains("5 | [[repositories]]")
-                && message.contains("push = true")
+            message.starts_with(&format!(
+                "repositories[0]: `{name}` is no longer a key of a rule"
+            )) && message.contains("push = true")
                 && message.contains("fetch = false"),
             "{message}"
         );
@@ -724,8 +745,8 @@ fn how_paths_count_is_no_longer_said_per_host() {
         let name = key.split(' ').next().unwrap();
         let message = error.to_string();
         assert!(
-            message.contains(&format!(
-                "\nhosts.\"github.com\": `{name}` is no longer set under [hosts]"
+            message.starts_with(&format!(
+                "hosts.\"github.com\": `{name}` is no longer set under [hosts]"
             )) && message.contains("mode = \"forge\""),
             "{message}"
         );
@@ -742,7 +763,7 @@ fn ipv6_hosts_are_one_host_however_spelled() {
     "#});
     let url: gr_repo_url::Url = "git@[2001:0db8::1]:a/b".parse().unwrap();
     assert_eq!(
-        c.policy().match_options(&url).unwrap().case,
+        policy_of(&c).match_options(&url).unwrap().case,
         gr_repo_url::glob::Case::Sensitive
     );
 }
@@ -750,16 +771,24 @@ fn ipv6_hosts_are_one_host_however_spelled() {
 #[test]
 fn home_paths() {
     let c = parse("known_hosts = \"~/.ssh/known_hosts\"\naudit_log = \"logs/audit.jsonl\"");
-    assert_eq!(c.known_hosts, Some("/home/user/.ssh/known_hosts".into()));
-    assert_eq!(c.audit_log, Some(base().join("logs/audit.jsonl")));
+    assert_eq!(
+        c.known_hosts.as_ref().map(at),
+        Some("/home/user/.ssh/known_hosts".into())
+    );
+    assert_eq!(
+        c.audit_log.as_ref().map(at),
+        Some(base().join("logs/audit.jsonl"))
+    );
 
-    let file: gr_config::written::Config = toml::from_str("known_hosts = \"~/kh\"").unwrap();
-    let homeless = crate::PathBases {
-        dir: base(),
+    let c = parse("known_hosts = \"~/kh\"");
+    let homeless = gr_config::Bases {
+        dir: base().to_owned(),
         home: None,
     };
-    let c = build(file, homeless).unwrap();
-    assert_eq!(c.known_hosts, Some(base().join("~/kh")));
+    assert_eq!(
+        c.known_hosts.as_ref().map(|path| homeless.resolve(path)),
+        Some(base().join("~/kh"))
+    );
 }
 
 #[test]
@@ -878,16 +907,12 @@ fn rejects_bad_configs() {
 fn credential_errors_name_the_entry() {
     let text = "[upstream_credentials]\nx = [{ agent = \"*\" }, { agent = \"nope\" }]";
     let error = try_parse(text).unwrap_err();
-    let expected = "\nupstream_credentials.x[1]: `agent` must be \"*\" or a \"SHA256:...\" \
-                    fingerprint, not \"nope\"";
-    assert!(error.to_string().contains(expected), "{error}");
-    let error = try_parse("[upstream_credentials]\nx = []").unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("\nupstream_credentials.x is empty"),
-        "{error}"
+    assert_eq!(
+        error.to_string(),
+        "upstream_credentials.x[1]: `agent` must be \"*\" or a \"SHA256:...\" fingerprint, not \"nope\""
     );
+    let error = try_parse("[upstream_credentials]\nx = []").unwrap_err();
+    assert_eq!(error.to_string(), "upstream_credentials.x is empty");
 }
 
 #[test]
@@ -899,11 +924,9 @@ fn host_errors_name_the_entry() {
         "{error}"
     );
     let error = try_parse("[hosts.h]\n[hosts.H]").unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("\nhosts.\"h\": h has another entry, spelled differently"),
-        "{error}"
+    assert_eq!(
+        error.to_string(),
+        "hosts.\"h\": h has another entry, spelled differently"
     );
 }
 
@@ -914,7 +937,6 @@ fn an_empty_path_is_none() {
     for text in [
         "audit_log = \"\"",
         "known_hosts = \"\"",
-        "control_socket = \"\"",
         "agent = \"\"",
         "host_keys = [\"k\", \"\"]",
     ] {
@@ -924,10 +946,16 @@ fn an_empty_path_is_none() {
             "{text}: {error}"
         );
     }
+    // The control socket is a path or a yes or no, and what is neither is told so.
+    let error = try_parse("control_socket = \"\"").unwrap_err().to_string();
+    assert!(
+        error.contains("true, false, or a path, which isn't empty"),
+        "{error}"
+    );
     let credential = "[upstream_credentials]\nme = [{ key_file = \"\" }]";
     let error = try_parse(credential).unwrap_err().to_string();
     assert!(
-        error.contains("\nupstream_credentials.me[0].key_file: the path is empty"),
+        error.contains("2 | me = [{ key_file = \"\" }]") && error.contains("\nthe path is empty"),
         "{error}"
     );
 }
@@ -959,17 +987,15 @@ fn error_messages_name_the_entry() {
         url = "git@github.com:org"
     "#};
     let error = try_parse(text).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("\nrewrites[1]: path ends in `*`, so url must too, as in `git@github.com:*`"),
-        "{error}"
+    assert_eq!(
+        error.to_string(),
+        "rewrites[1]: path ends in `*`, so url must too, as in `git@github.com:*`"
     );
 }
 
 /// The entries a file of rules for `repositories` and includes of `includes` holds.
-fn entries_of(text: &str) -> Vec<gr_config::written::RepositoryEntry> {
-    let file: gr_config::written::RepositoriesFile = toml::from_str(text).unwrap();
+fn entries_of(text: &str) -> Vec<gr_config::repositories::RepositoryEntry> {
+    let file: gr_config::repositories::RepositoriesFile = toml::from_str(text).unwrap();
     file.repositories
 }
 
@@ -1004,7 +1030,7 @@ fn included_files_are_wanted_together_and_taken_in_any_order() {
         include(r#"["a", "b"]"#),
         rule("last")
     );
-    let config: gr_config::written::Config = toml::from_str(&config).unwrap();
+    let config: gr_config::FileConfig = toml::from_str(&config).unwrap();
     let start = || {
         crate::include_repositories::Walk::start(config.clone(), "config".into(), "config".into())
     };
@@ -1040,10 +1066,10 @@ fn included_files_are_wanted_together_and_taken_in_any_order() {
         let mut entries = entries.into_iter();
         for entry in entries.by_ref() {
             match entry {
-                gr_config::written::RepositoryEntry::Rule(rule) => {
-                    urls.push(rule.urls.first().to_string())
+                gr_config::repositories::RepositoryEntry::Rule(rule) => {
+                    urls.push(rule.url.as_ref().unwrap().to_string())
                 }
-                gr_config::written::RepositoryEntry::Include(included) => {
+                gr_config::repositories::RepositoryEntry::Include(included) => {
                     // What is after the entry is looked at after what it includes.
                     left.push(entries.collect());
                     let files = included.0.into_iter().rev();

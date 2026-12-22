@@ -8,7 +8,12 @@ publish = false
 gr-atomic-file = { workspace = true }
 gr-audit-log = { workspace = true }
 gr-config = { workspace = true }
+gr-policy-bringup = { workspace = true }
+gr-repo-url = { workspace = true }
 gr-ssh-client = { workspace = true }
+gr-ssh-client-bringup = { workspace = true }
+gr-ssh-client-core = { workspace = true }
+gr-ssh-core = { workspace = true }
 gr-ssh-server = { workspace = true }
 
 mitsein = { workspace = true }

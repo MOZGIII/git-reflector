@@ -33,6 +33,7 @@ gr-metrics-http = { path = "crates/lib/metrics-http" }
 gr-metrics-prometheus = { path = "crates/lib/metrics-prometheus" }
 gr-nonzero-duration = { path = "crates/lib/nonzero-duration" }
 gr-policy = { path = "crates/lib/policy" }
+gr-policy-bringup = { path = "crates/lib/policy-bringup" }
 gr-repo-url = { path = "crates/lib/repo-url" }
 gr-service-bringup = { path = "crates/lib/service-bringup" }
 gr-service-definition = { path = "crates/lib/service-definition" }
@@ -53,7 +54,6 @@ aide = { version = "0.16.0-alpha.4", default-features = false }
 axum = { version = "0.8", default-features = false }
 base64ct = "1"
 clap = "4"
-derive-where = "1"
 dirs = "7"
 dunce = "1"
 envfury = "0.3"

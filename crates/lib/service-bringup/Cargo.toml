@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+gr-config-bringup = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 gr-service-definition = { workspace = true }

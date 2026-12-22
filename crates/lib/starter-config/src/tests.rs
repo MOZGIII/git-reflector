@@ -5,12 +5,10 @@ fn the_template_is_a_configuration_without_warnings() {
     let file = gr_config_loader::Format::Toml
         .parse(super::TEMPLATE)
         .unwrap();
-    let bases = gr_config_build::PathBases {
-        dir: std::path::Path::new("/etc/x"),
-        home: None,
-    };
     let build = gr_config_build::Build::start(file, "config".into(), "config".into());
-    let config = build.finish(bases).unwrap().config;
+    let config = build.finish().unwrap().config;
+    // What its rules name is there.
+    gr_policy_bringup::policy(&config, gr_policy_bringup::by_name(&config)).unwrap();
     assert_eq!(config.warnings(), []);
     assert_eq!(config.hosts.len(), 3);
     // The forges take a path with a leading slash or without.

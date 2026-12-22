@@ -37,6 +37,13 @@ pub enum LoadOrCreateError {
     },
 }
 
+/// Where the host keys `config` names are, with paths leading where `bases` say.
+pub fn paths(config: &gr_config::Config, bases: &gr_config::Bases) -> Vec1<std::path::PathBuf> {
+    let (first, later) = config.host_keys.split_first();
+    let resolved = |path| bases.resolve(path);
+    Vec1::from_head_and_tail(resolved(first), later.iter().map(resolved))
+}
+
 /// Loads the host keys at `paths`, generating any that are missing.
 pub fn load_or_create(
     paths: &Slice1<std::path::PathBuf>,

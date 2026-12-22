@@ -11,6 +11,7 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 gr-config-build = { workspace = true }
+gr-policy-bringup = { workspace = true }
 
 [lints]
 workspace = true

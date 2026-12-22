@@ -1,14 +1,80 @@
 //! Bringup for the configuration: which file it is in, where a starter configuration goes,
-//! and from a file to a checked configuration.
+//! and from a file to a configuration that is checked.
 
-/// Reads and checks the configuration at `config_path`. With it come the things in it that
-/// are allowed but likely a mistake.
-pub fn load(
-    config_path: &std::path::Path,
-) -> Result<(gr_config::Config, Vec<gr_config::Warning>), gr_config_loader::LoadError> {
-    let config = gr_config_loader::load(config_path)?;
-    let warnings = config.warnings();
-    Ok((config, warnings))
+/// A configuration that is loaded, and whose rules name only what it has.
+#[derive(Debug, Clone)]
+pub struct Checked {
+    /// The configuration, with where its paths lead and the files it includes.
+    pub loaded: gr_config_loader::Loaded,
+
+    /// Who may reach what, as the configuration says: each rule with the name of its upstream
+    /// credential list.
+    pub policy: gr_policy::Policy<gr_config::credential::Name>,
+}
+
+/// Why a configuration isn't one to go by.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    /// It couldn't be read.
+    #[error(transparent)]
+    Config(#[from] gr_config_loader::LoadError),
+
+    /// A rule of it names what it doesn't have.
+    #[error("{}: {error}", path.display())]
+    Policy {
+        /// The configuration file.
+        path: std::path::PathBuf,
+
+        /// What is wrong.
+        error: Box<gr_policy_bringup::Error>,
+    },
+
+    /// A list of upstream credentials is wrong.
+    #[error("{}: {error}", path.display())]
+    Credentials {
+        /// The configuration file.
+        path: std::path::PathBuf,
+
+        /// What is wrong.
+        error: Box<gr_ssh_client_bringup::CredentialsError>,
+    },
+
+    /// What it says of an upstream host is wrong.
+    #[error("{}: {error}", path.display())]
+    Hosts {
+        /// The configuration file.
+        path: std::path::PathBuf,
+
+        /// What is wrong.
+        error: Box<gr_ssh_server_bringup::HostsError>,
+    },
+}
+
+/// Reads the configuration at `config_path`, and looks up what its rules name: a command that
+/// goes by a configuration goes by one that the server would take.
+pub fn load(config_path: &std::path::Path) -> Result<Checked, LoadError> {
+    let loaded = gr_config_loader::load(config_path)?;
+    let config = &loaded.config;
+    let policy =
+        gr_policy_bringup::policy(config, gr_policy_bringup::by_name(config)).map_err(|error| {
+            LoadError::Policy {
+                path: config_path.to_owned(),
+                error: Box::new(error),
+            }
+        })?;
+    // What the server makes of the rest is made here too, and thrown away: a file it wouldn't
+    // take is not one to go by.
+    gr_ssh_client_bringup::credential_lists(&loaded.config, &loaded.bases).map_err(|error| {
+        LoadError::Credentials {
+            path: config_path.to_owned(),
+            error: Box::new(error),
+        }
+    })?;
+    gr_ssh_server_bringup::pinned_host_keys(&loaded.config).map_err(|error| LoadError::Hosts {
+        path: config_path.to_owned(),
+        error: Box::new(error),
+    })?;
+    Ok(Checked { loaded, policy })
 }
 
 /// The platform has no configuration directory to look in.
