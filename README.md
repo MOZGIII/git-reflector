@@ -153,6 +153,28 @@ can't tell a move that loses commits from one that doesn't, since it never has t
 A push with one refused ref is refused whole. An empty `push` list, an entry for no refs, and
 an entry or a rule that allows nothing are errors.
 
+Rules that would say the same of what may be pushed can share it as a preset, a list of
+entries under a name in `[push_presets]`:
+
+```toml
+[push_presets]
+branches-only = [
+  { refs = ["refs/heads/main", "refs/heads/master"], readonly = true },
+  "refs/heads/*",
+]
+
+[[repositories]]
+identities = ["dev-box"]
+urls = ["git@github.com:myorg/backend", "git@github.com:myorg/frontend"]
+upstream_credential = "me"
+push = { preset = "branches-only" }
+```
+
+`push = { preset = "..." }` is the preset as it is. As an entry of a list,
+`push = ["refs/tags/*", { preset = "branches-only" }]`, the preset's entries go in that entry's
+place, so what comes before them in the list is looked at first. A preset is made of entries
+of its own and names no other. The starter configuration has `branches-only`.
+
 A repository URL is `user@host:path` or `ssh://user@host[:port]/path`; `git+ssh://` and
 `ssh+git://` are read as `ssh://`. In a pattern, `*` in the place of the user matches any
 user: `*@github.com:myorg/*`. The host and the port are always as written.

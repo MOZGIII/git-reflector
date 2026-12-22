@@ -53,6 +53,11 @@ pub struct Config {
     #[serde(default)]
     pub hosts: std::collections::BTreeMap<String, Host>,
 
+    /// What may be pushed, under names that rules refer to in their `push`: lists of entries,
+    /// as a rule's `push` is one, for rules that would say the same.
+    #[serde(default)]
+    pub push_presets: std::collections::BTreeMap<String, Vec<PushEntry>>,
+
     /// How upstreams treat repository paths, in order: the first entry whose `url` covers a
     /// repository says how its path is matched.
     #[serde(default)]
@@ -297,6 +302,9 @@ pub enum Push {
     /// `true` for anything to any ref, and `false` for nothing.
     Any(bool),
 
+    /// What the preset of this name says.
+    Preset(PresetRef),
+
     /// What may be done to which refs, in order: the first entry that is for a ref says what
     /// a push may do to it.
     Rules(Vec<PushEntry>),
@@ -309,8 +317,40 @@ pub enum PushEntry {
     /// A glob over refs that a push may do anything to.
     Refs(String),
 
+    /// The entries of the preset of this name, in this entry's place.
+    Preset(PresetRef),
+
     /// Refs, and what a push may do to them.
     Rule(PushRule),
+}
+
+/// The name of one of the configuration's `push_presets`, said as a table with the one key
+/// `preset`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "std::collections::BTreeMap<String, String>")]
+pub struct PresetRef {
+    /// The name.
+    pub preset: String,
+}
+
+/// A table that names no preset: it has other keys than `preset`, or not that one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("expected a table with the one key `preset`")]
+pub struct NoPresetRefError;
+
+/// Read from a table, and from nothing else: a list of one string is not a preset's name,
+/// which is what a struct would also be read from.
+impl TryFrom<std::collections::BTreeMap<String, String>> for PresetRef {
+    type Error = NoPresetRefError;
+
+    fn try_from(
+        mut table: std::collections::BTreeMap<String, String>,
+    ) -> Result<Self, Self::Error> {
+        match (table.remove("preset"), table.is_empty()) {
+            (Some(preset), true) => Ok(Self { preset }),
+            _ => Err(NoPresetRefError),
+        }
+    }
 }
 
 /// Refs, and what a push may do to them. What it doesn't say a push may not do, it may.

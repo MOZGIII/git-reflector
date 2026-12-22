@@ -554,6 +554,113 @@ fn a_rule_says_whether_its_identities_fetch_and_what_they_push() {
 }
 
 #[test]
+fn rules_share_what_may_be_pushed_through_presets() {
+    let config = |presets: &str, push: &str| {
+        format!(
+            r#"
+            [identities]
+            alice = ["{CLIENT_KEY_1}"]
+            [upstream_credentials]
+            me = [{{ agent = "*" }}]
+            [[upstream_paths]]
+            url = "git@h.example:**"
+            mode = "forge"
+            [[rewrites]]
+            path = "/h/*"
+            url = "git@h.example:*"
+            [push_presets]
+            {presets}
+            [[repositories]]
+            identities = ["alice"]
+            urls = ["git@h.example:one", "git@h.example:two"]
+            upstream_credential = "me"
+            push = {{ preset = "branches-only" }}
+            [[repositories]]
+            identities = ["alice"]
+            url = "git@h.example:three"
+            upstream_credential = "me"
+            push = {push}
+            "#
+        )
+    };
+    let branches_only = r#"branches-only = [
+        { refs = ["refs/heads/main", "refs/heads/master"], readonly = true },
+        "refs/heads/*",
+    ]"#;
+    // The preset's entries go where the entry that names it is: after the tags, and before
+    // an entry for `main` that then comes too late.
+    let c = parse(&config(
+        branches_only,
+        r#"["refs/tags/*", { preset = "branches-only" }, "refs/heads/main"]"#,
+    ));
+    let alice = id("alice");
+    let may = |path: &str, name: &str| {
+        let (_, grant) = c
+            .policy
+            .decide_write(&alice, &path.parse().unwrap())
+            .unwrap();
+        let update = gr_policy::access::RefChange::Update;
+        grant.push.check(&name.parse().unwrap(), update).is_ok()
+    };
+    for path in ["/h/one", "/h/two", "/h/three"] {
+        assert!(may(path, "refs/heads/feature"), "{path}");
+        assert!(!may(path, "refs/heads/main"), "{path}");
+        assert!(!may(path, "refs/heads/master"), "{path}");
+    }
+    assert!(may("/h/three", "refs/tags/v1"));
+    assert!(!may("/h/one", "refs/tags/v1"));
+
+    let fails = |presets: &str, push: &str, says: &str| {
+        let error = try_parse(&config(presets, push)).unwrap_err().to_string();
+        assert!(error.contains(says), "{error}");
+    };
+    let named = r#"{ preset = "branches-only" }"#;
+    fails(
+        branches_only,
+        r#"{ preset = "nope" }"#,
+        "there is no push preset \"nope\"",
+    );
+    fails(
+        branches_only,
+        r#"["refs/tags/*", { preset = "nope" }]"#,
+        "repositories[1]: push[1]: there is no push preset \"nope\"",
+    );
+    fails(
+        "branches-only = []",
+        named,
+        "push_presets.branches-only is empty",
+    );
+    fails(
+        r#"branches-only = ["refs/heads/*", { refs = [] }]"#,
+        named,
+        "push_presets.branches-only[1]: refs is empty",
+    );
+    // A preset is made of entries of its own.
+    let nested = format!("{branches_only}\nother = [{{ preset = \"branches-only\" }}]");
+    fails(
+        &nested,
+        named,
+        "push_presets.other[0]: a preset's entries name no other preset",
+    );
+    // A preset whose entries are all read-only lets nothing through, as a list of them.
+    fails(
+        r#"branches-only = [{ refs = ["refs/heads/*"], readonly = true }]"#,
+        "true",
+        "every entry of push is read-only",
+    );
+    // A preset is named in a table, and a list of one string names none.
+    assert!(try_parse(&config(branches_only, r#"[["branches-only"]]"#)).is_err());
+    // An entry is a preset or refs, not both.
+    assert!(
+        try_parse(&config(
+            branches_only,
+            r#"[{ preset = "branches-only", refs = ["refs/tags/*"] }]"#
+        ))
+        .is_err()
+    );
+}
+
+#[test]
 fn what_a_rule_allowed_is_no_longer_said_in_one_word() {
     let rule = |key: &str| {
         format!(

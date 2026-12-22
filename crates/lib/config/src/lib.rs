@@ -258,6 +258,26 @@ pub enum CheckError {
         error: RewriteError,
     },
 
+    /// An entry of a push preset is invalid.
+    #[error("push_presets.{name}[{index}]: {error}")]
+    PushPreset {
+        /// The preset's name.
+        name: String,
+
+        /// The entry's place in the preset, counted from 0.
+        index: usize,
+
+        /// What is wrong with it.
+        error: PushError,
+    },
+
+    /// A push preset has no entries.
+    #[error("push_presets.{name} is empty")]
+    EmptyPushPreset {
+        /// The preset's name.
+        name: String,
+    },
+
     /// An entry of `repositories` is invalid.
     #[error("repositories[{index}]: {error}")]
     Access {
@@ -405,6 +425,10 @@ pub enum AccessError {
     #[error("push is empty; leave it out to allow no push, or say `push = true` for any ref")]
     EmptyPush,
 
+    /// `push` names a preset the configuration doesn't have.
+    #[error("push: there is no push preset {0:?}")]
+    UnknownPreset(String),
+
     /// Every entry of `push` refuses its refs, so no push could change anything.
     #[error("every entry of push is read-only; leave push out to allow no push")]
     PushRefusesAll,
@@ -434,6 +458,14 @@ pub enum PushError {
     /// `write` is set next to one of the two it stands for.
     #[error("`write` says both `create` and `update`: set it, or them")]
     WriteAndItsParts,
+
+    /// The entry names a preset the configuration doesn't have.
+    #[error("there is no push preset {0:?}")]
+    UnknownPreset(String),
+
+    /// The entry of a preset names a preset.
+    #[error("a preset's entries name no other preset")]
+    PresetInPreset,
 
     /// `readonly` is on next to a key that says what a push may do.
     #[error(
@@ -600,12 +632,31 @@ impl Config {
             })
             .collect::<Result<_, _>>()?;
 
+        let mut presets = PushPresets::new();
+        for (name, entries) in raw.push_presets {
+            let rules = entries
+                .into_iter()
+                .enumerate()
+                .map(|(index, entry)| {
+                    parse_push_entry(entry).map_err(|error| CheckError::PushPreset {
+                        name: name.clone(),
+                        index,
+                        error,
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let Ok(rules) = Vec1::try_from(rules) else {
+                return Err(CheckError::EmptyPushPreset { name });
+            };
+            presets.insert(name, rules);
+        }
+
         let access = raw
             .repositories
             .into_iter()
             .enumerate()
             .map(|(index, raw)| {
-                parse_access(raw, &identities, &credentials)
+                parse_access(raw, &identities, &credentials, &presets)
                     .map_err(|error| CheckError::Access { index, error })
             })
             .collect::<Result<_, _>>()?;
@@ -802,11 +853,16 @@ fn parse_rewrite(raw: file::Rewrite) -> Result<gr_policy::Rewrite, RewriteError>
     }
 }
 
-/// Checks an access rule against the identities and credentials the configuration defines.
+/// The push presets of a configuration, checked, by their names.
+type PushPresets = std::collections::BTreeMap<String, Vec1<gr_policy::access::PushRule>>;
+
+/// Checks an access rule against the identities, the credentials and the push presets the
+/// configuration defines.
 fn parse_access(
     raw: file::Repository,
     identities: &std::collections::BTreeSet<gr_policy::IdentityName>,
     credentials: &std::collections::BTreeMap<credential::Name, std::sync::Arc<credential::Chain>>,
+    presets: &PushPresets,
 ) -> Result<gr_policy::access::Rule<std::sync::Arc<credential::Chain>>, AccessError> {
     let rule_identities = raw
         .identities
@@ -853,28 +909,37 @@ fn parse_access(
         return Err(AccessError::Moved { key });
     }
     let fetch = raw.fetch.unwrap_or(true);
+    let preset = |name: &str| presets.get(name).ok_or_else(|| name.to_owned());
     let push = match raw.push {
         None | Some(file::Push::Any(false)) => None,
         Some(file::Push::Any(true)) => Some(gr_policy::access::PushRules::anything()),
+        Some(file::Push::Preset(named)) => {
+            let rules = preset(&named.preset).map_err(AccessError::UnknownPreset)?;
+            Some(gr_policy::access::PushRules(rules.clone()))
+        }
         Some(file::Push::Rules(entries)) => {
-            let rules = entries
-                .into_iter()
-                .enumerate()
-                .map(|(index, entry)| {
-                    parse_push_entry(entry).map_err(|error| AccessError::Push { index, error })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let rules: Vec1<gr_policy::access::PushRule> =
-                rules.try_into().map_err(|_| AccessError::EmptyPush)?;
-            let refuses = |rule: &gr_policy::access::PushRule| {
-                rule.pushes == gr_policy::access::Pushes::Refused
-            };
-            if rules.iter().all(refuses) {
-                return Err(AccessError::PushRefusesAll);
+            let mut rules = Vec::new();
+            for (index, entry) in entries.into_iter().enumerate() {
+                let failed = |error| AccessError::Push { index, error };
+                match entry {
+                    // The preset's entries go where the entry that names it is.
+                    file::PushEntry::Preset(named) => {
+                        let named = preset(&named.preset)
+                            .map_err(|name| failed(PushError::UnknownPreset(name)))?;
+                        rules.extend(named.iter().cloned());
+                    }
+                    entry => rules.push(parse_push_entry(entry).map_err(failed)?),
+                }
             }
+            let rules = Vec1::try_from(rules).map_err(|_| AccessError::EmptyPush)?;
             Some(gr_policy::access::PushRules(rules))
         }
     };
+    let refuses =
+        |rule: &gr_policy::access::PushRule| rule.pushes == gr_policy::access::Pushes::Refused;
+    if push.as_ref().is_some_and(|push| push.0.iter().all(refuses)) {
+        return Err(AccessError::PushRefusesAll);
+    }
     let allows = match (fetch, push) {
         (true, None) => gr_policy::access::Allows::Fetch,
         (true, Some(push)) => gr_policy::access::Allows::FetchAndPush(push),
@@ -904,6 +969,8 @@ fn parse_push_entry(entry: file::PushEntry) -> Result<gr_policy::access::PushRul
         file::PushEntry::Refs(glob) => {
             return Ok(gr_policy::access::PushRule::anything(matching(&[glob])?));
         }
+        // A preset is made of entries of its own, and names no other.
+        file::PushEntry::Preset(_) => return Err(PushError::PresetInPreset),
         file::PushEntry::Rule(raw) => raw,
     };
     let refs = matching(&raw.refs)?;
