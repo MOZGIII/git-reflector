@@ -344,8 +344,9 @@ The reflector is the same program on Windows, with these differences:
 - **Service:** a service of the system, not of your user; see above.
 - **Socket activation:** there is none.
 
-None of this has run on a Windows machine: it is built and type-checked for Windows, and the
-parts that aren't Windows' own are what the tests on Linux run.
+None of this has run on a Windows machine. The whole of it, the tests included, is built and
+linked for Windows on Linux, and the parts that aren't Windows' own are what the tests on Linux
+run.
 
 ## On each client
 

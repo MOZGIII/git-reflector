@@ -328,10 +328,13 @@ pub async fn start(
     // The configuration was loaded just before this, which is as close as its time is known.
     let loaded_at = std::time::SystemTime::now();
     let control_socket = gr_config_loader::control_socket(&config)?;
+    // A control socket is handed down where there are Unix sockets, and nowhere else.
     #[cfg(unix)]
-    let handed_control = sockets.control;
+    let handed_control = sockets
+        .control
+        .map(gr_control_socket::Listener::from_handed_down);
     #[cfg(not(unix))]
-    let handed_control = None::<std::convert::Infallible>;
+    let handed_control = None::<std::io::Result<gr_control_socket::Listener>>;
     let (handed_ssh, handed_metrics) = (sockets.ssh, sockets.metrics);
     // The recorder is there if anything serves it: the metrics listener, or the control API.
     // Without either, what the server and the reloader report is dropped.
@@ -372,7 +375,7 @@ pub async fn start(
             prompt_timeout: config.limits.confirm_timeout,
         };
     let control = match (handed_control, control_socket, &recorder) {
-        (Some(listener), _, Some(recorder)) => match control_listener(listener) {
+        (Some(listener), _, Some(recorder)) => match listener {
             Ok(listener) => Some(gr_control_bringup::start_on(
                 listener,
                 version,
@@ -523,20 +526,4 @@ pub async fn run(
 fn tokio_listener(listener: std::net::TcpListener) -> std::io::Result<tokio::net::TcpListener> {
     listener.set_nonblocking(true)?;
     tokio::net::TcpListener::from_std(listener)
-}
-
-/// The control API's listener for `socket`, which is listened on already.
-#[cfg(unix)]
-fn control_listener(
-    socket: std::os::unix::net::UnixListener,
-) -> std::io::Result<gr_control_socket::Listener> {
-    gr_control_socket::Listener::from_handed_down(socket)
-}
-
-/// The control API's listener for a socket that this platform has none of to hand down.
-#[cfg(not(unix))]
-fn control_listener(
-    socket: std::convert::Infallible,
-) -> std::io::Result<gr_control_socket::Listener> {
-    match socket {}
 }
