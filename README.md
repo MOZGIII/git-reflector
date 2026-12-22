@@ -450,8 +450,14 @@ Property tests check the matchers, parsers and push inspector over generated inp
 to both the inspector and a real `git receive-pack`: git must read no ref update the inspector
 didn't check.
 
-`test/e2e-in-docker.sh [binary]` runs the whole path: stock `git` and `ssh` → reflector → an
-OpenSSH upstream, logged in through a real `ssh-agent`. It covers clone, fetch, protocol v0 and v2,
+`GR_E2E=1 cargo test -p gr-e2e` runs the end-to-end tests, the whole path: stock `git` and `ssh`
+→ reflector → an OpenSSH upstream, logged in through a real `ssh-agent`. The tests run on the
+host and what they test runs in Docker: each test has a throwaway container of its own, with the
+upstream, the agent, the clients and the debug build of the binary in it, so any one runs by
+itself, as in `GR_E2E=1 cargo test -p gr-e2e signed_push`, and all of them run side by side.
+Without `GR_E2E=1`, or where there is no Docker, they say so and pass. The binary is the
+workspace's debug build, or the one `GIT_REFLECTOR_BIN` names, and has to be one that runs on
+Debian trixie. They cover clone, fetch, protocol v0 and v2,
 shallow clones, pushes, signed pushes, ref rules, deletions, key-file credentials, a wrong agent
 key, known_hosts and pinned host keys, case-sensitive paths, no shell, exec, forwarding or sftp,
 path and quote injection, live config reload, post-quantum-only key exchange, the limits, the
@@ -469,8 +475,8 @@ are systemd's, each part answers on the one it was handed, a client that comes w
 reflector is stopped starts it, and an install without the option goes back. Its container boots systemd, for which
 it gets `CAP_SYS_ADMIN` and no AppArmor profile.
 
-All three run their tests in a throwaway Debian container. The scripts inside, `test/e2e.sh`,
-`test/pq-interop.sh` and `test/service.sh`, run as root and add a user, so they refuse to run anywhere else.
+Both run their tests in a throwaway Debian container. The scripts inside, `test/pq-interop.sh`
+and `test/service.sh`, run as root and add a user, so they refuse to run anywhere else.
 
 `test/service-macos.sh [binary]` is the same test against a real launchd, and runs on a Mac, as
 the user who is logged in, with a binary built there. It installs that user's launch agent

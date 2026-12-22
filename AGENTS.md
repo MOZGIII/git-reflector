@@ -65,8 +65,9 @@ can send anything (`gr_testkit::Scenario`). A bug in how the reflector starts, r
 gets one in `crates/lib/bringup/tests`, which brings a whole reflector up from files.
 
 Changes to the server, the upstream client, the configuration or the command line also need the
-end-to-end test, which runs stock `git` and `ssh` against an OpenSSH upstream in a throwaway
-container: `test/e2e-in-docker.sh` (Docker required). Changes to SSH algorithms or keys also need
+end-to-end tests, which run stock `git` and `ssh` against an OpenSSH upstream, each test in a
+throwaway container of its own: `GR_E2E=1 cargo test -p gr-e2e` (Docker required), with a
+debug build of the binary made first. A new scenario is a test in `crates/lib/e2e/tests`. Changes to SSH algorithms or keys also need
 the post-quantum interop test against OpenSSH 10.6 or later: `test/pq-interop-in-docker.sh`.
 Changes to the service commands, or to how the reflector stops on a signal, also need the service
 test against a real systemd: `test/service-in-docker.sh`, and, where a Mac is at hand, the one
