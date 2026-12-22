@@ -75,19 +75,22 @@ async fn a_finished_request_frees_its_place_on_the_connection_at_once() {
 async fn a_request_does_not_wait_on_delayed_acknowledgements() {
     let scenario = pushing("").await;
     let alice = scenario.alice().await;
-    let started = std::time::Instant::now();
+    // A connection to the upstream that leaves its small packets to wait for acknowledgements
+    // loses some forty milliseconds to each wait, and a request has a few: every request
+    // then takes well over that. The fastest of many is what a busy machine slows least, so
+    // it tells the two apart where the sum of them wouldn't.
+    let mut fastest = std::time::Duration::MAX;
     for _ in 0..20 {
+        let started = std::time::Instant::now();
         let output = alice
             .run("git-receive-pack '/up/repo'", gr_testkit::pkt::FLUSH)
             .await;
         assert_eq!(output.exit_status, Some(0), "{output:?}");
+        fastest = fastest.min(started.elapsed());
     }
-    // A connection to the upstream that leaves its small packets to wait for acknowledgements
-    // loses some forty milliseconds to each wait, and a request has a few.
     assert!(
-        started.elapsed() < std::time::Duration::from_millis(500),
-        "{:?}",
-        started.elapsed()
+        fastest < std::time::Duration::from_millis(40),
+        "the fastest request took {fastest:?}"
     );
 }
 
