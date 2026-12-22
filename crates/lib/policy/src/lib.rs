@@ -366,7 +366,9 @@ mod tests {
                             refs: crate::access::RefFilter::Matching(Vec1::from_one(
                                 "refs/heads/agent/*".parse().unwrap(),
                             )),
-                            changes: crate::access::Changes::new(true, true, false).unwrap(),
+                            pushes: crate::access::Pushes::Allowed(
+                                crate::access::Changes::new(true, true, false).unwrap(),
+                            ),
                         }),
                     )),
                     upstream_credential: "me",

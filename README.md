@@ -128,13 +128,16 @@ A rule lets its identities fetch, and push nothing, unless it says otherwise:
 push = [
   { refs = ["refs/heads/main"], create = false, delete = false },  # moved, and no more
   { refs = ["refs/tags/*"], write = false },                       # deleted, and no more
-  "refs/heads/agent/*",                                            # anything
+  { refs = ["refs/heads/release/*"], readonly = true },            # not pushed to at all
+  "refs/heads/*",                                                  # anything, the rest
 ]
 ```
 
 An entry is a glob over refs, which a push may then create, move and delete, or a table with
 `refs` that takes some of that away: `create = false`, `update = false`, `delete = false`, or
-`write = false` for both of the first two. Ref globs match across `/`. A push says of each ref
+`write = false` for both of the first two. `readonly = true` takes all of it away, and so takes
+its refs out of what an entry after it is for: above, the release branches are under
+`refs/heads/*` and can't be pushed to. Ref globs match across `/`. A push says of each ref
 whether it creates, moves or deletes it, and the upstream holds it to that; the reflector
 can't tell a move that loses commits from one that doesn't, since it never has the commits.
 A push with one refused ref is refused whole. An empty `push` list, an entry for no refs, and

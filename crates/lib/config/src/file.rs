@@ -330,6 +330,11 @@ pub struct PushRule {
     /// Whether a push may delete one of them.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub delete: Option<bool>,
+
+    /// Whether no push may touch them, in place of the four above: `true` also takes them out
+    /// of what an entry after this one is for.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub readonly: Option<bool>,
 }
 
 /// What an access rule allowed, when a rule said it in one word.

@@ -9,7 +9,9 @@ fn rules() -> gr_policy::access::PushRules {
     );
     let rule = gr_policy::access::PushRule {
         refs,
-        changes: gr_policy::access::Changes::new(true, true, false).unwrap(),
+        pushes: gr_policy::access::Pushes::Allowed(
+            gr_policy::access::Changes::new(true, true, false).unwrap(),
+        ),
     };
     gr_policy::access::PushRules(vec![rule].try_into().unwrap())
 }

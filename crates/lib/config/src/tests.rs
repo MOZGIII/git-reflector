@@ -496,6 +496,7 @@ fn a_rule_says_whether_its_identities_fetch_and_what_they_push() {
           {{ refs = ["refs/heads/main"], create = false, delete = false }},
           {{ refs = ["refs/tags/*"], update = false, delete = false }},
           {{ refs = ["refs/heads/frozen/*"], write = false }},
+          {{ refs = ["refs/heads/release/*", "refs/heads/production"], readonly = true }},
           "refs/heads/*",
         ]
         "#
@@ -537,6 +538,9 @@ fn a_rule_says_whether_its_identities_fetch_and_what_they_push() {
     assert_eq!(all("refs/tags/v1"), [true, false, false]);
     assert_eq!(all("refs/heads/frozen/x"), [false, false, true]);
     assert_eq!(all("refs/heads/feature"), [true, true, true]);
+    // The read-only ones are under `refs/heads/*` too, and the entry before it keeps them.
+    assert_eq!(all("refs/heads/release/1.0"), [false, false, false]);
+    assert_eq!(all("refs/heads/production"), [false, false, false]);
     assert_eq!(all("refs/notes/x"), [false, false, false]);
 }
 
@@ -634,6 +638,8 @@ fn rejects_bad_configs() {
         "push = [\"refs/heads/*\"]",
         "push = [\"refs/heads/a/*\", { refs = [\"refs/tags/*\"], delete = false }]",
         "push = [{ refs = [\"refs/heads/*\"], write = false }]",
+        "push = [{ refs = [\"refs/heads/main\"], readonly = true }, \"refs/heads/*\"]",
+        "push = [{ refs = [\"refs/heads/main\"], readonly = false, delete = false }]",
         "push = [{ refs = [\"refs/heads/*\"], create = false, update = false }]",
     ] {
         assert!(try_parse(&rule(good)).is_ok(), "{good}");
@@ -682,6 +688,13 @@ fn rejects_bad_configs() {
         rule("push = [{ refs = [\"refs/heads/*\"], write = false, update = true }]"),
         rule("push = [{ refs = [\"refs/heads/*\"], write = false, delete = false }]"),
         rule("push = [{ refs = [\"refs/heads/*\"], force = true }]"),
+        // Read-only is said in place of what a push may do, and of something a push may do.
+        rule("push = [{ refs = [\"refs/heads/*\"], readonly = true, delete = false }]"),
+        rule("push = [{ refs = [\"refs/heads/*\"], readonly = true, write = true }]"),
+        rule("push = [{ refs = [\"refs/heads/*\"], readonly = true }]"),
+        rule(
+            "push = [{ refs = [\"refs/heads/*\"], create = false, update = false, delete = false }]",
+        ),
         rule("push = \"refs/heads/*\""),
         // The keys that said it before.
         rule("allow = \"ro\""),

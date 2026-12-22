@@ -383,6 +383,10 @@ pub enum AccessError {
     #[error("push is empty; leave it out to allow no push, or say `push = true` for any ref")]
     EmptyPush,
 
+    /// Every entry of `push` refuses its refs, so no push could change anything.
+    #[error("every entry of push is read-only; leave push out to allow no push")]
+    PushRefusesAll,
+
     /// An entry of `push` is invalid.
     #[error("push[{index}]: {error}")]
     Push {
@@ -409,10 +413,17 @@ pub enum PushError {
     #[error("`write` says both `create` and `update`: set it, or them")]
     WriteAndItsParts,
 
-    /// The entry lets a push do nothing to its refs.
+    /// `readonly` is on next to a key that says what a push may do.
     #[error(
-        "the entry allows nothing; leave the refs out of `push` to keep pushes from them, or \
-         put an entry for them after this one"
+        "`readonly = true` says a push may do nothing to these refs: leave out `create`, \
+         `update`, `write` and `delete`"
+    )]
+    ReadonlyAndChanges,
+
+    /// The entry lets a push do nothing to its refs, one thing at a time.
+    #[error(
+        "the entry allows nothing; say `readonly = true` to keep pushes from these refs, which \
+         also keeps them from an entry after this one"
     )]
     AllowsNothing,
 }
@@ -816,7 +827,14 @@ fn parse_access(
                     parse_push_entry(entry).map_err(|error| AccessError::Push { index, error })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let rules = rules.try_into().map_err(|_| AccessError::EmptyPush)?;
+            let rules: Vec1<gr_policy::access::PushRule> =
+                rules.try_into().map_err(|_| AccessError::EmptyPush)?;
+            let refuses = |rule: &gr_policy::access::PushRule| {
+                rule.pushes == gr_policy::access::Pushes::Refused
+            };
+            if rules.iter().all(refuses) {
+                return Err(AccessError::PushRefusesAll);
+            }
             Some(gr_policy::access::PushRules(rules))
         }
     };
@@ -851,6 +869,15 @@ fn parse_push_entry(entry: file::PushEntry) -> Result<gr_policy::access::PushRul
         }
         file::PushEntry::Rule(raw) => raw,
     };
+    let refs = matching(&raw.refs)?;
+    // Read-only is said in place of what a push may do, not beside it.
+    if raw.readonly == Some(true) {
+        let parts = [raw.create, raw.update, raw.write, raw.delete];
+        if parts.iter().any(Option::is_some) {
+            return Err(PushError::ReadonlyAndChanges);
+        }
+        return Ok(gr_policy::access::PushRule::refusing(refs));
+    }
     let (create, update) = match (raw.write, raw.create, raw.update) {
         (Some(write), None, None) => (write, write),
         (None, create, update) => (create.unwrap_or(true), update.unwrap_or(true)),
@@ -860,8 +887,8 @@ fn parse_push_entry(entry: file::PushEntry) -> Result<gr_policy::access::PushRul
     let changes =
         gr_policy::access::Changes::new(create, update, delete).ok_or(PushError::AllowsNothing)?;
     Ok(gr_policy::access::PushRule {
-        refs: matching(&raw.refs)?,
-        changes,
+        refs,
+        pushes: gr_policy::access::Pushes::Allowed(changes),
     })
 }
 

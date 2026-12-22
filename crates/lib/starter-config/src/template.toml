@@ -155,6 +155,7 @@ url = "git@gitlab.com:*"
 # push = [
 #   { refs = ["refs/heads/main"], create = false, delete = false },   # moved, and no more
 #   { refs = ["refs/tags/*"], write = false },                        # `write` is create and update
+#   { refs = ["refs/heads/agent/frozen"], readonly = true },          # not at all, though the next is for it too
 #   "refs/heads/agent/*",                                             # anything
 # ]
 #

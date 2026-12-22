@@ -74,8 +74,8 @@ pub struct PushRule {
     /// The refs it is for.
     pub refs: RefFilter,
 
-    /// What a push may do to one of them.
-    pub changes: Changes,
+    /// What a push may do to one of them, if anything.
+    pub pushes: Pushes,
 }
 
 impl PushRule {
@@ -83,7 +83,38 @@ impl PushRule {
     pub fn anything(refs: RefFilter) -> Self {
         Self {
             refs,
-            changes: Changes::ALL,
+            pushes: Pushes::Allowed(Changes::ALL),
+        }
+    }
+
+    /// A rule that lets no push touch `refs`: one that takes them out of what a rule after
+    /// it is for.
+    pub fn refusing(refs: RefFilter) -> Self {
+        Self {
+            refs,
+            pushes: Pushes::Refused,
+        }
+    }
+}
+
+/// What a push rule says of its refs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pushes {
+    /// A push may not touch them. Since the first rule that is for a ref decides, this keeps
+    /// them from a rule after it that would take them too: `refs/heads/main` from one for
+    /// `refs/heads/*`.
+    Refused,
+
+    /// A push may do these things to them.
+    Allowed(Changes),
+}
+
+impl Pushes {
+    /// Whether a push may make `change`.
+    pub fn allows(self, change: RefChange) -> bool {
+        match self {
+            Self::Refused => false,
+            Self::Allowed(changes) => changes.allows(change),
         }
     }
 }
@@ -194,8 +225,11 @@ impl PushRules {
     pub fn check(&self, refname: &crate::RefName, change: RefChange) -> Result<(), RefUpdateError> {
         let rule = self.0.iter().find(|rule| rule.refs.takes(refname));
         let rule = rule.ok_or_else(|| RefUpdateError::Ref(refname.clone()))?;
-        if rule.changes.allows(change) {
+        if rule.pushes.allows(change) {
             return Ok(());
+        }
+        if rule.pushes == Pushes::Refused {
+            return Err(RefUpdateError::Ref(refname.clone()));
         }
         Err(match change {
             RefChange::Create => RefUpdateError::Create(refname.clone()),
@@ -263,11 +297,15 @@ mod tests {
         let agent = crate::access::PushRule::anything(matching("refs/heads/agent/*"));
         let main = crate::access::PushRule {
             refs: matching("refs/heads/main"),
-            changes: crate::access::Changes::new(false, true, false).unwrap(),
+            pushes: crate::access::Pushes::Allowed(
+                crate::access::Changes::new(false, true, false).unwrap(),
+            ),
         };
         let rest = crate::access::PushRule {
             refs: matching("refs/heads/*"),
-            changes: crate::access::Changes::new(false, false, true).unwrap(),
+            pushes: crate::access::Pushes::Allowed(
+                crate::access::Changes::new(false, false, true).unwrap(),
+            ),
         };
         crate::access::PushRules(Vec1::from_head_and_tail(agent, [main, rest]))
     }
@@ -306,6 +344,32 @@ mod tests {
             check("refs/heads/old", crate::access::RefChange::Update),
             Err(crate::access::RefUpdateError::Update(r("refs/heads/old")))
         );
+    }
+
+    #[test]
+    fn a_rule_that_refuses_its_refs_keeps_them_from_a_rule_after_it() {
+        // Everything under `refs/heads`, except `main` and the releases.
+        let kept = crate::access::RefFilter::Matching(Vec1::from_head_and_tail(
+            "refs/heads/main".parse().unwrap(),
+            ["refs/heads/release/*".parse().unwrap()],
+        ));
+        let rules = crate::access::PushRules(Vec1::from_head_and_tail(
+            crate::access::PushRule::refusing(kept),
+            [crate::access::PushRule::anything(matching("refs/heads/*"))],
+        ));
+        for change in [
+            crate::access::RefChange::Create,
+            crate::access::RefChange::Update,
+            crate::access::RefChange::Delete,
+        ] {
+            assert!(rules.check(&r("refs/heads/feature"), change).is_ok());
+            for refused in ["refs/heads/main", "refs/heads/release/1.0"] {
+                assert_eq!(
+                    rules.check(&r(refused), change),
+                    Err(crate::access::RefUpdateError::Ref(r(refused)))
+                );
+            }
+        }
     }
 
     #[test]

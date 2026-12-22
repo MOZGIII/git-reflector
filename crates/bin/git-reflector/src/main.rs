@@ -911,10 +911,14 @@ fn check_policy(
                         let allowed: Vec<&str> = changes
                             .into_iter()
                             .filter_map(|(word, change)| {
-                                push_rule.changes.allows(change).then_some(word)
+                                push_rule.pushes.allows(change).then_some(word)
                             })
                             .collect();
-                        println!("  push: {refs}: {}", allowed.join(", "));
+                        let allowed = match push_rule.pushes {
+                            gr_policy::access::Pushes::Refused => "read-only".to_owned(),
+                            gr_policy::access::Pushes::Allowed(_) => allowed.join(", "),
+                        };
+                        println!("  push: {refs}: {allowed}");
                     }
                     if let Some(PushedRef { refname, .. }) = pushed {
                         let allowed = allowed_changes(push, refname).join(", ");

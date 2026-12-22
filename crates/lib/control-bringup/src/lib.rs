@@ -174,9 +174,9 @@ fn shown_push(push: gr_policy::access::Pushing<'_>) -> Vec<gr_control_state::Pus
                 globs.iter().map(|glob| glob.as_str().to_owned()).collect()
             }
         },
-        create: rule.changes.allows(gr_policy::access::RefChange::Create),
-        update: rule.changes.allows(gr_policy::access::RefChange::Update),
-        delete: rule.changes.allows(gr_policy::access::RefChange::Delete),
+        create: rule.pushes.allows(gr_policy::access::RefChange::Create),
+        update: rule.pushes.allows(gr_policy::access::RefChange::Update),
+        delete: rule.pushes.allows(gr_policy::access::RefChange::Delete),
     });
     shown.collect()
 }
@@ -283,6 +283,7 @@ mod tests {
               "refs/heads/agent/*",
               { refs = ["refs/heads/main"], create = false, delete = false },
               { refs = ["refs/tags/*"], write = false },
+              { refs = ["refs/heads/release/*"], readonly = true },
             ]
             confirm = true
             "#,
@@ -298,12 +299,17 @@ mod tests {
                 gr_policy::access::PushRule::anything(refs("refs/heads/agent/*")),
                 gr_policy::access::PushRule {
                     refs: refs("refs/heads/main"),
-                    changes: gr_policy::access::Changes::new(false, true, false).unwrap(),
+                    pushes: gr_policy::access::Pushes::Allowed(
+                        gr_policy::access::Changes::new(false, true, false).unwrap(),
+                    ),
                 },
                 gr_policy::access::PushRule {
                     refs: refs("refs/tags/*"),
-                    changes: gr_policy::access::Changes::new(false, false, true).unwrap(),
+                    pushes: gr_policy::access::Pushes::Allowed(
+                        gr_policy::access::Changes::new(false, false, true).unwrap(),
+                    ),
                 },
+                gr_policy::access::PushRule::refusing(refs("refs/heads/release/*")),
             ]
             .try_into()
             .unwrap(),
@@ -344,6 +350,8 @@ mod tests {
                 push("refs/heads/agent/*", true, true, true),
                 push("refs/heads/main", false, true, false),
                 push("refs/tags/*", false, false, true),
+                // A read-only entry is one that lets a push do none of the three.
+                push("refs/heads/release/*", false, false, false),
             ]
         );
         assert_eq!(settings.rewrites[0].path, "/gh/*");

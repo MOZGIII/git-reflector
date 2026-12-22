@@ -502,7 +502,10 @@ impl World {
             [[repositories]]
             identities = ["alice"]
             url = "{up}/myorg/backend"
-            push = [{{ refs = ["refs/heads/agent/*"], delete = false }}]
+            push = [
+              {{ refs = ["refs/heads/agent/frozen"], readonly = true }},
+              {{ refs = ["refs/heads/agent/*"], delete = false }},
+            ]
             upstream_credential = "host-agent"
 
             [[repositories]]

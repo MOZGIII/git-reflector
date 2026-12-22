@@ -30,6 +30,17 @@ fn check_policy_says_what_the_policy_decides() {
         "alice", backend, "write", "--ref", hers, "--change", "delete",
     ])
     .denied("deleting it", "deleting refs/heads/agent/x is not allowed");
+    let frozen = [
+        "alice",
+        backend,
+        "write",
+        "--ref",
+        "refs/heads/agent/frozen",
+    ];
+    check(&frozen).denied(
+        "a push to a read-only ref of hers",
+        "pushing to refs/heads/agent/frozen is not allowed",
+    );
     check(&["alice", backend, "write", "--ref", "refs/heads/main"])
         .denied("a push to main", "refs/heads/main");
     check(&["alice", "/up/myorg/docs", "write"]).denied("a push to the docs", "read-only access");
@@ -228,6 +239,11 @@ fn writes_go_by_the_rules_and_are_recorded() {
     );
     push(&["origin", "HEAD:main"]).denied("a push to main", "refs/heads/main is not allowed");
     push(&["origin", ":agent/x"]).denied("deleting a ref", "deleting refs/heads/agent/x");
+    // A ref that an entry keeps read-only, though the entry after it is for it too.
+    push(&["origin", "HEAD:agent/frozen"]).denied(
+        "a push to a read-only ref",
+        "refs/heads/agent/frozen is not allowed",
+    );
     push(&["origin", "HEAD:agent/y", "HEAD:main"]).denied(
         "a push with one refused ref",
         "refs/heads/main is not allowed",
