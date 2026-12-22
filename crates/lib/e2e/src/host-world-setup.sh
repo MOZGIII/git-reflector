@@ -19,6 +19,9 @@ case "\$SSH_ORIGINAL_COMMAND" in
   "git-upload-pack '$W/git/"*"'"|"git-receive-pack '$W/git/"*"'"|"git-upload-archive '$W/git/"*"'") allowed=yes ;;
   *) allowed=no ;;
 esac
+# The session is in the home this world gave it, where nothing of the user's is: not in the
+# user's own, whose shell startup files would have been read to get here.
+[ "\$HOME" = "$W/home-upstream" ] || allowed=no
 if [ "\$allowed" != yes ]; then
   echo "only git, for the repositories of this test, is served here" >&2
   exit 1
@@ -45,7 +48,9 @@ HOOK
 chmod 755 "$W/git/myorg/backend.git/hooks/pre-receive"
 
 # Nothing of the system's sshd is used or changed: this one has its own configuration, host
-# key and list of keys, all in $W, which is its user's alone.
+# key and list of keys, all in $W, which is its user's alone. A session it starts is the
+# user's, in the user's shell, and has a home of this world's: the shell reads its startup
+# files from there, where there are none, and not the user's own.
 cat > up_sshd <<END
 Port $PORT
 ListenAddress 127.0.0.1
@@ -64,9 +69,10 @@ AllowAgentForwarding no
 X11Forwarding no
 PermitTunnel no
 AcceptEnv GIT_PROTOCOL
+SetEnv HOME=$W/home-upstream
 LogLevel ERROR
 END
-mkdir -p reflector home-alice home-bob home-rogue
+mkdir -p reflector home-alice home-bob home-rogue home-upstream
 echo "[127.0.0.1]:$PORT $(cut -d' ' -f1,2 up_hostkey.pub)" > reflector/known_hosts
 ssh-keygen -lf host_key_in_agent.pub | cut -d' ' -f2
 ssh-keygen -lf other_agent_key.pub | cut -d' ' -f2
