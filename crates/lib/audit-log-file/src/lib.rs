@@ -67,7 +67,13 @@ impl OpenLog {
         // Who did what, from where: for the reflector's own user only.
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        // A file that is made here is made private before anything is in it; one that was
+        // there is as its maker left it.
+        let made = !path.exists();
         let file = options.open(path)?;
+        if made {
+            gr_atomic_file::keep_private(path)?;
+        }
         Ok(Self {
             path: path.to_owned(),
             file: std::io::BufWriter::new(file),
@@ -76,21 +82,10 @@ impl OpenLog {
 
     /// Whether the file at the path is still the one open here, and not a rotated-away one.
     fn is_current(&self) -> bool {
-        let Ok(at_path) = std::fs::metadata(&self.path) else {
-            return false;
-        };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt as _;
-            self.file
-                .get_ref()
-                .metadata()
-                .is_ok_and(|open| open.dev() == at_path.dev() && open.ino() == at_path.ino())
-        }
-        #[cfg(not(unix))]
-        {
-            at_path.is_file()
-        }
+        let open = self.file.get_ref().try_clone();
+        let open = open.and_then(same_file::Handle::from_file);
+        let at_path = same_file::Handle::from_path(&self.path);
+        matches!((open, at_path), (Ok(open), Ok(at_path)) if open == at_path)
     }
 }
 

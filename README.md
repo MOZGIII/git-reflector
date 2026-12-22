@@ -159,7 +159,7 @@ ML-DSA-87 with P-384.
 ### Reload
 
 The reflector loads its config again, with the key files and `known_hosts` it names, when one of
-those files changes or on SIGHUP. A file that is a symlink is followed, so a change behind it
+those files changes or, on Unix, on SIGHUP. A file that is a symlink is followed, so a change behind it
 counts too, as does a swap of a symlink on the way, as when Kubernetes updates a mounted
 ConfigMap. Keys, rewrites and rules change without a restart; `listen`, `host_keys` and `limits`
 take one. A config that fails to load leaves the one in use.
@@ -327,6 +327,25 @@ takes the sockets away again. The addresses are written at install, so a change 
 configuration needs another `install`. The control socket the service manager makes is its
 user's alone, like the one the reflector makes. The launchd side is built and type-checked, and
 hasn't run on a Mac.
+
+## On Windows
+
+The reflector is the same program on Windows, with these differences:
+
+- **Configuration:** in `%APPDATA%\git-reflector\`. Paths in it take `\` or `/`.
+- **Private files:** a host key the reflector generates, and the audit log it makes, are for
+  the user it runs as, the system and the administrators, whatever their directory would let
+  others do. `icacls` sets that, before anything is in the file.
+- **SSH agent:** the OpenSSH agent's pipe, or Pageant; there is no `SSH_AUTH_SOCK`.
+- **Control API:** on a named pipe for the user the reflector runs as; see above.
+- **Reload:** when the files change. There is no SIGHUP.
+- **Stopping:** Ctrl-C, Ctrl-Break, closing the console window, and the system shutting down
+  stop it gracefully, as the service manager does for the service.
+- **Service:** a service of the system, not of your user; see above.
+- **Socket activation:** there is none.
+
+None of this has run on a Windows machine: it is built and type-checked for Windows, and the
+parts that aren't Windows' own are what the tests on Linux run.
 
 ## On each client
 

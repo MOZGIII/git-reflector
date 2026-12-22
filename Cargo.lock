@@ -633,6 +633,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c3cf4824e2d5f025c7b531afcb2325364084a16806f6d47fbc1f5fbd9960590"
 
 [[package]]
+name = "dunce"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
 name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -969,6 +975,8 @@ dependencies = [
 name = "gr-atomic-file"
 version = "0.1.0"
 dependencies = [
+ "gr-windows-sid",
+ "same-file",
  "tracing",
 ]
 
@@ -992,7 +1000,9 @@ dependencies = [
 name = "gr-audit-log-file"
 version = "0.1.0"
 dependencies = [
+ "gr-atomic-file",
  "gr-audit-log",
+ "same-file",
  "tokio",
  "tracing",
 ]
@@ -1069,6 +1079,7 @@ name = "gr-config-loader"
 version = "0.1.0"
 dependencies = [
  "dirs",
+ "dunce",
  "gr-atomic-file",
  "gr-config",
  "gr-policy",
@@ -1088,6 +1099,7 @@ dependencies = [
 name = "gr-config-reload"
 version = "0.1.0"
 dependencies = [
+ "dunce",
  "gr-nonzero-duration",
  "notify",
  "strum",
@@ -1330,6 +1342,7 @@ name = "gr-service-bringup"
 version = "0.1.0"
 dependencies = [
  "dirs",
+ "dunce",
  "envfury",
  "gr-config-loader",
  "gr-nonzero-duration",

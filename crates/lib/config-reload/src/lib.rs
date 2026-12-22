@@ -173,7 +173,7 @@ impl WatchedFiles {
         let resolved = files
             .into_iter()
             .map(|path| {
-                let target = std::fs::canonicalize(&path).ok();
+                let target = dunce::canonicalize(&path).ok();
                 (path, target)
             })
             .collect();
@@ -215,7 +215,7 @@ impl WatchedFiles {
             | notify::EventKind::Modify(notify::event::ModifyKind::Name(_)) => self
                 .resolved
                 .iter()
-                .any(|(path, target)| std::fs::canonicalize(path).ok() != *target),
+                .any(|(path, target)| dunce::canonicalize(path).ok() != *target),
             _ => false,
         }
     }

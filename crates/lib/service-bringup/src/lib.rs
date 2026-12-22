@@ -423,10 +423,12 @@ fn definition(
     socket_activation: bool,
 ) -> Result<gr_service_definition::Definition, DefinitionError> {
     let config = gr_config_loader::load(config_path)?;
+    // Whole paths, with symlinks followed, in the form programs take: on Windows not the
+    // `\\?\` form, which takes no `/` and so breaks the paths a configuration names.
     let exe = std::env::current_exe()
-        .and_then(std::fs::canonicalize)
+        .and_then(dunce::canonicalize)
         .map_err(DefinitionError::CurrentExe)?;
-    let config_path = std::fs::canonicalize(config_path).map_err(|error| FileError {
+    let config_path = dunce::canonicalize(config_path).map_err(|error| FileError {
         path: config_path.to_owned(),
         error,
     })?;

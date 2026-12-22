@@ -8,8 +8,8 @@ pub enum Readers {
     /// Whoever the directory and the process's defaults let read it.
     Anyone,
 
-    /// The file's owner alone, where the platform can say so: on Unix. Elsewhere the directory
-    /// decides.
+    /// The file's owner alone. On Windows that is the user the process runs as, along with
+    /// the system and the administrators, who can read any file of a user's anyway.
     OwnerOnly,
 }
 
@@ -24,10 +24,15 @@ pub fn create_new(path: &std::path::Path, data: &[u8], readers: Readers) -> std:
     if readers == Readers::OwnerOnly {
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     }
-    #[cfg(not(unix))]
-    let _ = readers;
     let temp = temp_path(path);
     let written = options.open(&temp).and_then(|mut file| {
+        // Before anything is in it: a file there takes its readers from its directory.
+        #[cfg(windows)]
+        if readers == Readers::OwnerOnly {
+            keep_private(&temp)?;
+        }
+        #[cfg(not(any(unix, windows)))]
+        let _ = readers;
         file.write_all(data)?;
         file.sync_all()
     });
@@ -36,6 +41,45 @@ pub fn create_new(path: &std::path::Path, data: &[u8], readers: Readers) -> std:
     let _ = std::fs::remove_file(&temp);
     linked?;
     sync_dir(path)
+}
+
+/// The system account, as a security identifier.
+#[cfg(windows)]
+const SYSTEM_SID: &str = "S-1-5-18";
+
+/// The administrators' group, as a security identifier.
+#[cfg(windows)]
+const ADMINISTRATORS_SID: &str = "S-1-5-32-544";
+
+/// Makes the file at `path`, which is there, readable by its owner alone, whatever its
+/// directory would let others do. On Unix a file is made that way to begin with, by its mode,
+/// and this does nothing. On Windows the file's access list is replaced by one for the user
+/// the process runs as, the system and the administrators, with nothing taken from the
+/// directory: `icacls` does it, which every Windows has.
+pub fn keep_private(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let user = gr_windows_sid::current_user()?;
+        // A `*` marks a security identifier, where a name would be looked up.
+        let grants = [user.as_str(), SYSTEM_SID, ADMINISTRATORS_SID].map(|sid| format!("*{sid}:F"));
+        let ran = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/inheritance:r", "/grant:r"])
+            .args(grants)
+            .output()?;
+        if !ran.status.success() {
+            let said = String::from_utf8_lossy(&ran.stdout);
+            return Err(std::io::Error::other(format!(
+                "icacls couldn't make {} private ({}): {}",
+                path.display(),
+                ran.status,
+                said.trim()
+            )));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    Ok(())
 }
 
 /// A name next to `path` for a temporary file that no other process picks.
@@ -99,22 +143,9 @@ pub fn lock(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     loop {
         let file = std::fs::File::open(path)?;
         file.lock()?;
-        if same_file(&file.metadata()?, &std::fs::metadata(path)?) {
+        let locked = same_file::Handle::from_file(file.try_clone()?)?;
+        if locked == same_file::Handle::from_path(path)? {
             return Ok(file);
         }
-    }
-}
-
-/// Whether two files' metadata are of one file.
-fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        a.dev() == b.dev() && a.ino() == b.ino()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (a, b);
-        true
     }
 }

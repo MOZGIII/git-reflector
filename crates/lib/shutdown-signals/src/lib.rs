@@ -1,4 +1,4 @@
-//! Stop signals, Ctrl-C and SIGTERM, and a stop asked for by other means, turned into a
+//! Stop signals, such as Ctrl-C and SIGTERM, and a stop asked for by other means, turned into a
 //! graceful stop and then a forced one.
 
 /// Turns a request to stop into cancellations: the first stop signal, or `stop` cancelled by
@@ -35,8 +35,9 @@ pub async fn watch(
     abort.cancel();
 }
 
-/// Resolves on the next stop signal: Ctrl-C, or on Unix also SIGTERM, which service managers
-/// send.
+/// Resolves on the next stop signal: Ctrl-C everywhere; on Unix also SIGTERM, which service
+/// managers send; on Windows also Ctrl-Break, the console window closing, and the system
+/// shutting down.
 async fn stop_signal() -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -47,7 +48,19 @@ async fn stop_signal() -> std::io::Result<()> {
             _ = terminate.recv() => Ok(()),
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let mut ctrl_break = tokio::signal::windows::ctrl_break()?;
+        let mut close = tokio::signal::windows::ctrl_close()?;
+        let mut shutdown = tokio::signal::windows::ctrl_shutdown()?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result,
+            _ = ctrl_break.recv() => Ok(()),
+            _ = close.recv() => Ok(()),
+            _ = shutdown.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         tokio::signal::ctrl_c().await
     }

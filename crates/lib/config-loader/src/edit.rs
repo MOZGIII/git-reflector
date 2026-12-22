@@ -146,10 +146,12 @@ pub fn add_identity_key_to_file(
         error,
     };
     // The file a symlink leads to is the one edited, so the link stays a link.
-    let target = std::fs::canonicalize(config_path).map_err(io)?;
+    let target = dunce::canonicalize(config_path).map_err(io)?;
     // Held until the edit is in place, so two edits don't overwrite each other.
-    let _lock = gr_atomic_file::lock(&target).map_err(io)?;
-    let old = std::fs::read_to_string(&target).map_err(io)?;
+    let lock = gr_atomic_file::lock(&target).map_err(io)?;
+    // Read through the lock itself: on Windows a locked file can't be read any other way.
+    let mut old = String::new();
+    std::io::Read::read_to_string(&mut &lock, &mut old).map_err(io)?;
     let format = crate::Format::from_path(config_path).ok_or_else(|| {
         AddToFileError::Config(crate::TextError::UnknownFormat {
             path: config_path.to_owned(),
