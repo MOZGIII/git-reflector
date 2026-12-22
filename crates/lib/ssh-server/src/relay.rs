@@ -278,14 +278,14 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
         activity,
         confirmations,
     } = request;
+    // The command is read here, once: everything below goes by this reading of it, so no two
+    // of them can take the client's words two ways.
+    let parsed = command.parse::<crate::Command>();
     let mut records = Records {
         audit: &audit,
         metrics: metrics.as_ref(),
         // The service is the command's own claim, which is all a refused request has.
-        service: command
-            .parse::<crate::Command>()
-            .ok()
-            .map(|command| command.service),
+        service: parsed.as_ref().ok().map(|command| command.service),
         identity: identity.as_ref(),
         started: std::time::Instant::now(),
         server_abort: &shutdown.abort,
@@ -297,7 +297,7 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
         at: received_at,
         peer,
         identity: identity.clone(),
-        command: command.clone(),
+        command,
     };
     if shutdown.is_stopping() {
         let reason = STOPPING_REASON.to_owned();
@@ -314,6 +314,15 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
         crate::refuse(&client, reason).await;
         return;
     }
+    let command = match parsed {
+        Ok(command) => command,
+        Err(error) => {
+            let entry = received.denied(gr_audit_log::Reached::Command, error.to_string());
+            records.record(entry).await;
+            crate::refuse(&client, format!("access denied: {error}")).await;
+            return;
+        }
+    };
     let mut params = params;
     match decide(&params.policy, &identity, &command) {
         Ok((mut plan, mut asked, mut rule)) => {
@@ -461,10 +470,6 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
 /// Why a request is refused.
 #[derive(Debug, thiserror::Error)]
 enum RefusalError {
-    /// The command isn't one the reflector runs.
-    #[error(transparent)]
-    Command(#[from] crate::command::ParseError),
-
     /// The policy refuses the fetch.
     #[error(transparent)]
     Read(#[from] gr_policy::DecideReadError),
@@ -488,18 +493,9 @@ struct Refusal {
 fn decide(
     policy: &gr_policy::Policy<std::sync::Arc<crate::CredentialChain>>,
     identity: &gr_policy::IdentityName,
-    command: &str,
+    command: &crate::Command,
 ) -> Result<(Plan, gr_audit_log::Asked, gr_audit_log::AppliedRule), Box<Refusal>> {
     let refused = |reached, error| Box::new(Refusal { reached, error });
-    let command: crate::Command = match command.parse() {
-        Ok(command) => command,
-        Err(error) => {
-            return Err(refused(
-                gr_audit_log::Reached::Command,
-                RefusalError::Command(error),
-            ));
-        }
-    };
     let path = command.path.as_str();
     let asked =
         |repo: &gr_repo_url::Url| gr_audit_log::Asked::new(command.service, repo.exact_spelling());
