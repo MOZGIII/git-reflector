@@ -22,27 +22,11 @@ const PORT: u16 = 22622;
 /// Held by the test that has the agent, since there is one agent of the name.
 static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// What a program that ran to its end left.
-struct Ran {
-    /// Whether it exited with success.
-    success: bool,
-
-    /// Everything it wrote, its standard output first.
-    text: String,
-}
-
-/// Runs `program` with `args` to its end, with nothing on its input.
-fn run(program: impl AsRef<std::ffi::OsStr>, args: &[&str]) -> Ran {
-    let output = std::process::Command::new(program)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .expect("running a program");
-    let text = [output.stdout, output.stderr].concat();
-    Ran {
-        success: output.status.success(),
-        text: String::from_utf8_lossy(&text).into_owned(),
-    }
+/// Runs `program` with `args` on the Mac to its end, with nothing on its input, as every
+/// other end-to-end test runs its programs: within a time limit, and with nothing of the
+/// user's agent or settings in reach.
+fn run(program: &str, args: &[&str]) -> gr_e2e::Ran {
+    gr_e2e::Site::host("/tmp").program(program).args(args).run()
 }
 
 /// Whether something listens on the reflector's port.
@@ -120,7 +104,7 @@ fn mac() -> Option<Mac> {
         .flatten()
         .expect("the home directory of the user");
     let user = run("id", &["-u"]);
-    let target = format!("gui/{}/{NAME}", user.text.trim());
+    let target = format!("gui/{}/{NAME}", user.text().trim());
     let plist = home.join(format!("Library/LaunchAgents/{NAME}.plist"));
     let log = home.join(format!("Library/Logs/{NAME}.log"));
     assert!(
@@ -153,7 +137,7 @@ fn mac() -> Option<Mac> {
     assert!(
         init.success,
         "writing the starter config failed:\n{}",
-        init.text
+        init.text()
     );
     let config = std::fs::read_to_string(mac.config()).expect("the starter config");
     let listen = config
@@ -166,7 +150,7 @@ fn mac() -> Option<Mac> {
         .replace("# control_socket = true", &control_socket);
     std::fs::write(mac.config(), config).expect("writing the config");
     let valid = mac.gr(&["validate"]);
-    assert!(valid.success, "the config isn't valid:\n{}", valid.text);
+    assert!(valid.success, "the config isn't valid:\n{}", valid.text());
     Some(mac)
 }
 
@@ -182,9 +166,10 @@ impl Mac {
     }
 
     /// Runs the binary with the test's configuration and `args`.
-    fn gr(&self, args: &[&str]) -> Ran {
+    fn gr(&self, args: &[&str]) -> gr_e2e::Ran {
         let config = self.config().display().to_string();
-        run(&self.bin, &[&["--config", &config], args].concat())
+        let bin = self.bin.display().to_string();
+        run(&bin, &[&["--config", &config], args].concat())
     }
 
     /// What launchd says of the agent under `key`, such as `state` or `pid`, if it says it.
@@ -192,7 +177,7 @@ impl Mac {
         let printed = run("launchctl", &["print", &self.target]);
         let prefix = format!("{key} = ");
         printed
-            .text
+            .text()
             .lines()
             .find_map(|line| line.trim_start().strip_prefix(&prefix))
             .map(str::to_owned)
@@ -211,7 +196,7 @@ impl Mac {
     /// Whether the control API answers.
     fn control_answers(&self) -> bool {
         let state = self.gr(&["control", "state"]);
-        state.success && state.text.starts_with(r#"{"type":"snapshot","#)
+        state.success && state.text().starts_with(r#"{"type":"snapshot","#)
     }
 
     /// What the test's agent has logged: the file less what it held before the test.
@@ -228,7 +213,7 @@ impl Mac {
             "/usr/libexec/PlistBuddy",
             &["-c", &format!("Print {entry}"), &plist],
         );
-        printed.text.trim().to_owned()
+        printed.text().trim().to_owned()
     }
 
     /// Installs the agent, with `options`, and waits for the reflector to answer. Returns what
@@ -239,20 +224,20 @@ impl Mac {
         assert!(
             installed.success,
             "service install failed:\n{}",
-            installed.text
+            installed.text()
         );
         let lint = run("plutil", &["-lint", &self.plist.display().to_string()]);
         assert!(
             lint.success,
             "launchd finds fault with the agent:\n{}",
-            lint.text
+            lint.text()
         );
         assert!(
             gr_e2e::wait_for(answers),
             "the installed agent doesn't answer:\n{}",
             self.log()
         );
-        installed.text
+        installed.text()
     }
 
     /// Tells launchd to signal the reflector to stop, and waits for it to.
@@ -262,7 +247,7 @@ impl Mac {
         assert!(
             signalled.success,
             "signalling the reflector failed:\n{}",
-            signalled.text
+            signalled.text()
         );
         assert!(
             gr_e2e::wait_for(|| !self.running()),
@@ -312,9 +297,9 @@ fn install_runs_the_reflector_as_the_users_agent() {
 
     let status = mac.gr(&["service", "status"]);
     assert!(
-        status.success && status.text.contains("state = running"),
+        status.success && status.text().contains("state = running"),
         "service status doesn't show the running agent:\n{}",
-        status.text
+        status.text()
     );
     let log = mac.log();
     assert!(
@@ -343,7 +328,7 @@ fn the_agent_is_restarted_and_stops_cleanly() {
     assert!(
         killed.success,
         "killing the reflector failed:\n{}",
-        killed.text
+        killed.text()
     );
     // launchd holds a job that ended badly back for ten seconds before it starts it again.
     let restarted = || mac.agent("pid").is_some_and(|pid| pid != second) && answers();
@@ -387,13 +372,17 @@ fn uninstall_leaves_nothing_behind() {
     assert!(
         uninstalled.success,
         "service uninstall failed:\n{}",
-        uninstalled.text
+        uninstalled.text()
     );
     assert!(!mac.plist.exists(), "the agent's file is still there");
     assert!(!mac.installed(), "launchd still has the agent");
     assert!(!port_open(), "something still listens on the port");
     let again = mac.gr(&["service", "uninstall"]);
-    assert!(again.success, "a second uninstall failed:\n{}", again.text);
+    assert!(
+        again.success,
+        "a second uninstall failed:\n{}",
+        again.text()
+    );
 }
 
 #[test]
@@ -471,7 +460,7 @@ fn with_socket_activation_the_sockets_are_launchds() {
     assert!(
         uninstalled.success,
         "service uninstall failed:\n{}",
-        uninstalled.text
+        uninstalled.text()
     );
     assert!(!mac.installed(), "launchd still has the agent");
     assert!(!port_open(), "something still listens on the port");
