@@ -304,11 +304,11 @@ that function can produce, not a shared catch-all error type.
 
 **Why:** A check that the type system encodes is done once, where the value
 is built, and the compiler enforces it everywhere else. Code that receives
-the value doesn't re-validate it or handle cases that can't happen. A narrow
-error enum tells the caller exactly which failures to handle, and `match`
-stays exhaustive without wildcard arms for variants that never occur.
-`Option<std::num::NonZeroU16>` is the same size as `u16`, so leaving out the
-zero has no cost.
+the value doesn't re-validate it or handle cases that can't
+happen.[^parse-once] A narrow error enum tells the caller exactly which
+failures to handle, and `match` stays exhaustive without wildcard arms for
+variants that never occur. `Option<std::num::NonZeroU16>` is the same size as
+`u16`, so leaving out the zero has no cost.
 
 **Example:**
 
@@ -340,6 +340,11 @@ pub struct Connection {
 
 pub fn parse_port(s: &str) -> Result<u16, crate::Error>; // crate-wide error
 ```
+
+[^parse-once]: A consequence: raw input is parsed once, where it comes in, and
+    what follows takes the parsed type. A function that takes a `&str` and
+    parses it, when its caller could have passed the parsed value, re-validates,
+    and two parses of one input are two readings of it that can disagree.
 
 ## Derives
 
