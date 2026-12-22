@@ -574,7 +574,7 @@ fn rules_share_what_may_be_pushed_through_presets() {
             identities = ["alice"]
             urls = ["git@h.example:one", "git@h.example:two"]
             upstream_credential = "me"
-            push = {{ preset = "branches-only" }}
+            push.preset = "branches-only"
             [[repositories]]
             identities = ["alice"]
             url = "git@h.example:three"

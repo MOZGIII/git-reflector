@@ -167,13 +167,14 @@ branches-only = [
 identities = ["dev-box"]
 urls = ["git@github.com:myorg/backend", "git@github.com:myorg/frontend"]
 upstream_credential = "me"
-push = { preset = "branches-only" }
+push.preset = "branches-only"
 ```
 
-`push = { preset = "..." }` is the preset as it is. As an entry of a list,
-`push = ["refs/tags/*", { preset = "branches-only" }]`, the preset's entries go in that entry's
-place, so what comes before them in the list is looked at first. A preset is made of entries
-of its own and names no other. The starter configuration has `branches-only`.
+`push.preset = "..."` is the preset as it is, which is TOML's short way to write the table
+`push = { preset = "..." }`; YAML and JSONC write that table their own way. As an entry of a
+list, `push = ["refs/tags/*", { preset = "branches-only" }]`, the preset's entries go in that
+entry's place, so what comes before them in the list is looked at first. A preset is made of
+entries of its own and names no other. The starter configuration has `branches-only`.
 
 A repository URL is `user@host:path` or `ssh://user@host[:port]/path`; `git+ssh://` and
 `ssh+git://` are read as `ssh://`. In a pattern, `*` in the place of the user matches any

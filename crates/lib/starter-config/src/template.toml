@@ -135,7 +135,7 @@ url = "git@gitlab.com:*"
 # url = "git@github.com:myorg/backend.git"
 
 # Push presets: what may be pushed, under a name, for rules that would say the same. A rule
-# refers to one as `push = { preset = "branches-only" }`, or as an entry among its own,
+# refers to one as `push.preset = "branches-only"`, or as an entry among its own,
 # `push = [{ preset = "branches-only" }, "refs/tags/*"]`, where the preset's entries go in that
 # entry's place.
 [push_presets]
@@ -175,7 +175,7 @@ branches-only = [
 # identities = ["dev-box"]
 # urls = ["git@github.com:myorg/frontend", "git@github.com:myorg/docs"]
 # upstream_credential = "me"
-# push = { preset = "branches-only" }
+# push.preset = "branches-only"
 #
 # [[repositories]]                     # read-only
 # identities = ["dev-box"]
