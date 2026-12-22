@@ -233,6 +233,23 @@ pub struct UpstreamPaths {
     /// Whether the case of their paths counts; it doesn't if absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub case: Option<Case>,
+
+    /// Whether `x` and `x.git` are different repositories among them; they aren't if absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_suffix: Option<GitSuffix>,
+}
+
+/// Whether a `.git` suffix tells two repositories apart on an upstream.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum GitSuffix {
+    /// It does: `x` and `x.git` are different repositories.
+    Significant,
+
+    /// It doesn't: they are the same repository.
+    Ignored,
 }
 
 /// What kind of upstream repositories are on.

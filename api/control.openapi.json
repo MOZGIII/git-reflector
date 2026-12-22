@@ -463,6 +463,21 @@
           "error"
         ]
       },
+      "GitSuffix": {
+        "description": "Whether a `.git` suffix tells two repositories apart on an upstream.",
+        "oneOf": [
+          {
+            "description": "It does: `x` and `x.git` are different repositories.",
+            "type": "string",
+            "const": "significant"
+          },
+          {
+            "description": "It doesn't: they are the same repository.",
+            "type": "string",
+            "const": "ignored"
+          }
+        ]
+      },
       "Host": {
         "description": "What the reflector knows about an upstream host.",
         "type": "object",
@@ -1334,6 +1349,17 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Case"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "git_suffix": {
+            "description": "Whether `x` and `x.git` are different repositories among them; they aren't if absent.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GitSuffix"
               },
               {
                 "type": "null"

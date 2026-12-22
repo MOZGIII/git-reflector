@@ -304,7 +304,7 @@ fn an_upstream_is_a_forge_or_a_file_system_and_the_first_entry_that_covers_a_rep
         forge.leading_slash,
         gr_repo_url::pattern::LeadingSlash::Ignored
     );
-    // A `.git` suffix makes none on either.
+    // A `.git` suffix makes none on either, unless an entry says it does.
     for url in ["git@git.example:strict/x", "git@git.example:other/x"] {
         assert_eq!(
             options(url).unwrap().git_suffix,
@@ -393,6 +393,41 @@ fn a_rule_for_a_repository_holds_for_every_spelling_a_client_can_give_it() {
     }
     // Another repository goes by the rule after it.
     assert!(c.policy.decide_write(&alice, "/up/frontend").is_ok());
+}
+
+#[test]
+fn an_upstream_that_keeps_x_and_x_git_apart_can_be_said_to() {
+    // The same rules as above, on an upstream that is said to have both repositories.
+    let c = parse(&format!(
+        r#"
+        [identities]
+        alice = ["{CLIENT_KEY_1}"]
+        [upstream_credentials]
+        me = [{{ agent = "*" }}]
+        [[upstream_paths]]
+        url = "ssh://git@h.example/**"
+        mode = "filesystem"
+        git_suffix = "significant"
+        [[rewrites]]
+        path = "/up/*"
+        url = "ssh://git@h.example/srv/git/*"
+        [[repositories]]
+        identities = ["alice"]
+        url = "ssh://git@h.example/srv/git/backend.git"
+        allow = "ro"
+        upstream_credential = "me"
+        [[repositories]]
+        identities = ["alice"]
+        url = "ssh://git@h.example/srv/git/*"
+        allow = "rw"
+        upstream_credential = "me"
+        "#
+    ));
+    let alice = id("alice");
+    // `backend.git` goes by its own rule, and `backend`, another repository, by the next.
+    assert!(c.policy.decide_write(&alice, "/up/backend.git").is_err());
+    assert!(c.policy.decide_read(&alice, "/up/backend.git").is_ok());
+    assert!(c.policy.decide_write(&alice, "/up/backend").is_ok());
 }
 
 #[test]

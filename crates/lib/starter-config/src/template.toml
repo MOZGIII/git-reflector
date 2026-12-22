@@ -98,8 +98,12 @@ keys = [
 #                         how it spells a path, and a rule has to cover every spelling of its
 #                         repository. Say it only where such repositories need rules of their
 #                         own.
-# A `.git` suffix never makes a difference: `x` and `x.git` are one repository on a forge, and
-# git serves `x.git` when asked for an `x` that isn't there.
+#   git_suffix = "significant"
+#                         `x` and `x.git` are two repositories. Without it they are one, as
+#                         on a forge, and as git over a file system has it when only one of
+#                         them exists: asked for `x`, it serves `x.git`. Say it only for an
+#                         upstream that has both: anywhere else it lets a request for `x` past
+#                         the rule for `x.git`.
 [[upstream_paths]]
 url = "git@github.com:**"
 mode = "forge"

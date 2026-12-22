@@ -144,6 +144,10 @@ pub struct UpstreamPaths {
     /// Whether the case of their paths counts; it doesn't if absent.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub case: Option<Case>,
+
+    /// Whether `x` and `x.git` are different repositories among them; they aren't if absent.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub git_suffix: Option<GitSuffix>,
 }
 
 /// What kind of upstream repositories are on.

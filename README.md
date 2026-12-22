@@ -151,8 +151,13 @@ case = "sensitive"
   guess, since where case does count it only makes such repositories share their rules. Say
   it only where they need rules of their own.
 
-A `.git` suffix never makes a difference: `x` and `x.git` are one repository on a forge, and a
-git server over a file system serves `x.git` when asked for an `x` that isn't there.
+- `git_suffix = "significant"`: `x` and `x.git` are two repositories. Without it they are one,
+  as on a forge, and as a git server over a file system has it when only one of them exists:
+  asked for `x`, it serves `x.git`. Say it only for an upstream that has both, since anywhere
+  else it lets a request for `x` past the rule for `x.git`. Where the suffix counts, it is part
+  of the name, and wildcards match it as they match the rest: `org/*` covers `org/x` and
+  `org/x.git`, and `org/*.git` only the names with the suffix. A `**` takes names with the
+  suffix too, so a pattern with `.git` after it, such as `org/**.git`, is refused.
 
 An upstream that is itself a proxy, such as another reflector, may be a forge under one prefix
 and a file system under the next, which is why this is said by URL pattern and not by host.

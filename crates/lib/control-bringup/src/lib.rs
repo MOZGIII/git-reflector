@@ -179,6 +179,10 @@ fn shown_upstream_paths(paths: &gr_config::file::UpstreamPaths) -> gr_control_st
             gr_config::file::Case::Sensitive => gr_control_state::Case::Sensitive,
             gr_config::file::Case::Insensitive => gr_control_state::Case::Insensitive,
         }),
+        git_suffix: paths.git_suffix.map(|git_suffix| match git_suffix {
+            gr_config::file::GitSuffix::Significant => gr_control_state::GitSuffix::Significant,
+            gr_config::file::GitSuffix::Ignored => gr_control_state::GitSuffix::Ignored,
+        }),
     }
 }
 
@@ -239,6 +243,7 @@ mod tests {
             url = "git@git.example:**"
             mode = "filesystem"
             case = "sensitive"
+            git_suffix = "significant"
 
             [[upstream_paths]]
             url = "git@github.com:**"
@@ -277,7 +282,12 @@ mod tests {
         assert_eq!(paths.url, "git@git.example:**");
         assert_eq!(paths.mode, gr_control_state::UpstreamMode::Filesystem);
         assert_eq!(paths.case, Some(gr_control_state::Case::Sensitive));
+        assert_eq!(
+            paths.git_suffix,
+            Some(gr_control_state::GitSuffix::Significant)
+        );
         assert_eq!(settings.upstream_paths[1].case, None);
+        assert_eq!(settings.upstream_paths[1].git_suffix, None);
         let list = &settings.upstream_credentials["me"];
         assert_eq!(list[0].agent.as_deref(), Some("*"));
         assert_eq!(list[1].passphrase_env.as_deref(), Some("P"));

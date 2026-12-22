@@ -682,8 +682,12 @@ fn parse_upstream_paths(
             file::UpstreamMode::Filesystem => gr_repo_url::pattern::LeadingSlash::Significant,
         },
         // On a forge `x` and `x.git` are one repository, and a git server over a file system
-        // serves `x.git` when asked for an `x` that isn't there.
-        git_suffix: gr_repo_url::pattern::GitSuffix::Ignored,
+        // serves `x.git` when asked for an `x` that isn't there. An entry that says they are
+        // two is taken at its word: there are upstreams that keep both.
+        git_suffix: match raw.git_suffix {
+            Some(file::GitSuffix::Significant) => gr_repo_url::pattern::GitSuffix::Significant,
+            Some(file::GitSuffix::Ignored) | None => gr_repo_url::pattern::GitSuffix::Ignored,
+        },
     };
     Ok(gr_policy::UpstreamPaths {
         url: raw.url.parse()?,
