@@ -320,7 +320,9 @@ fn apply(
                     let control_socket = service.sockets.as_ref();
                     let control_socket =
                         control_socket.and_then(|sockets| sockets.control.as_ref());
-                    let control_dir = control_socket.and_then(|socket| socket.as_path().parent());
+                    let control_dir = control_socket
+                        .and_then(|socket| socket.as_host_path())
+                        .and_then(|socket| socket.parent());
                     if let Some(dir) = control_dir {
                         create_private_dir(dir).map_err(|error| FileError {
                             path: dir.to_owned(),
@@ -351,8 +353,9 @@ fn apply(
                     let _ = run_command(say, execute, "launchctl", &["bootout", &target]);
                     remove_service_file(&plist)?;
                     say(format!("removed {}", plist.display()));
-                    if let Some(socket) = control_socket
-                        && remove_left_socket(socket.as_path())
+                    if let Some(socket) = &control_socket
+                        && let Some(path) = socket.as_host_path()
+                        && remove_left_socket(path)
                     {
                         say(format!("removed {socket}"));
                     }

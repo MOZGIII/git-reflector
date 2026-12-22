@@ -37,7 +37,13 @@ impl ServiceManager {
 /// A path a service definition names: absolute, in text, and without control characters, which
 /// no service file can hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ServicePath(String);
+pub struct ServicePath {
+    /// The path's text.
+    text: String,
+
+    /// How it is spelled, which is how it was checked.
+    style: PathStyle,
+}
 
 /// How a platform spells paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +104,10 @@ impl ServicePath {
         if path.chars().any(char::is_control) {
             return Err(ServicePathError::ControlCharacter(path.to_owned()));
         }
-        Ok(Self(path.to_owned()))
+        Ok(Self {
+            text: path.to_owned(),
+            style,
+        })
     }
 
     /// The service path that `path`, a path of the platform this runs on, is.
@@ -111,18 +120,19 @@ impl ServicePath {
 
     /// The path's text.
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
     }
 
-    /// The path, as one of the platform this runs on.
-    pub fn as_path(&self) -> &std::path::Path {
-        std::path::Path::new(&self.0)
+    /// The path as one of the platform this runs on, if it is spelled as that platform spells
+    /// paths: a path for another platform names nothing here.
+    pub fn as_host_path(&self) -> Option<&std::path::Path> {
+        (self.style == PathStyle::HOST).then(|| std::path::Path::new(&self.text))
     }
 }
 
 impl std::fmt::Display for ServicePath {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
@@ -602,6 +612,17 @@ mod tests {
         for path in [r"C:\a b\c", "c:/a", r"\\host\share\a"] {
             assert_eq!(windows(path).as_str(), path);
         }
+        // A path is one of the platform this runs on only if it is spelled as that one.
+        let (here, elsewhere) = if cfg!(windows) {
+            (windows(r"C:\a"), unix("/a"))
+        } else {
+            (unix("/a"), windows(r"C:\a"))
+        };
+        assert_eq!(
+            here.as_host_path(),
+            Some(std::path::Path::new(here.as_str()))
+        );
+        assert_eq!(elsewhere.as_host_path(), None);
         for relative in ["", "a", "./a", "~/a", r"C:\a"] {
             assert_eq!(
                 super::ServicePath::new(relative, unix_style),
