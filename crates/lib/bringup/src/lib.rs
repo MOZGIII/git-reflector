@@ -304,7 +304,7 @@ pub enum StartError {
     #[error("serving on the socket handed down as {what}: {error}")]
     HandedDown {
         /// The socket's name.
-        what: &'static str,
+        what: gr_socket_activation::Name,
 
         /// What failed.
         error: std::io::Error,
@@ -360,7 +360,7 @@ pub async fn start(
             let recorder = std::sync::Arc::clone(&recorder);
             let started = tokio_listener(listener)
                 .and_then(|listener| gr_metrics_bringup::start_on(listener, recorder));
-            Some(started.map_err(|error| handed_down(gr_socket_activation::METRICS_NAME, error))?)
+            Some(started.map_err(|error| handed_down(gr_socket_activation::Name::Metrics, error))?)
         }
         (None, Some(listen)) => {
             Some(gr_metrics_bringup::start(listen, std::sync::Arc::clone(&recorder)).await?)
@@ -389,7 +389,7 @@ pub async fn start(
                 if let Some(listener) = metrics_listener {
                     listener.task.abort();
                 }
-                return Err(handed_down(gr_socket_activation::CONTROL_NAME, error));
+                return Err(handed_down(gr_socket_activation::Name::Control, error));
             }
         },
         (None, Some(socket)) => {
@@ -437,7 +437,7 @@ pub async fn start(
                     listener, params, limits, host_keys, reports, shutdown,
                 )
             });
-            started.map_err(|error| handed_down(gr_socket_activation::SSH_NAME, error))
+            started.map_err(|error| handed_down(gr_socket_activation::Name::Ssh, error))
         }
         None => {
             let started =

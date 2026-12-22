@@ -1373,6 +1373,7 @@ dependencies = [
  "envfury",
  "gr-launchd-sockets",
  "listenfd",
+ "strum",
  "thiserror",
 ]
 

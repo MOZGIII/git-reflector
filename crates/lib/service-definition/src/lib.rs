@@ -82,8 +82,8 @@ pub struct SystemdSocketUnit {
 pub fn systemd_socket_unit_names() -> [String; 3] {
     [
         format!("{NAME}.socket"),
-        format!("{NAME}-{}.socket", gr_socket_activation::METRICS_NAME),
-        format!("{NAME}-{}.socket", gr_socket_activation::CONTROL_NAME),
+        format!("{NAME}-{}.socket", gr_socket_activation::Name::Metrics),
+        format!("{NAME}-{}.socket", gr_socket_activation::Name::Control),
     ]
 }
 
@@ -154,7 +154,11 @@ impl Definition {
             return Vec::new();
         };
         let [ssh_unit, metrics_unit, control_unit] = systemd_socket_unit_names();
-        let unit = |name: String, what: &str, listen: String, fd_name: &str, extra: &str| {
+        let unit = |name: String,
+                    what: &str,
+                    listen: String,
+                    fd_name: gr_socket_activation::Name,
+                    extra: &str| {
             let text = indoc::formatdoc!(
                 "
                 [Unit]
@@ -176,7 +180,7 @@ impl Definition {
             ssh_unit,
             "its SSH server",
             sockets.ssh.to_string(),
-            gr_socket_activation::SSH_NAME,
+            gr_socket_activation::Name::Ssh,
             "",
         )];
         if let Some(metrics) = sockets.metrics {
@@ -184,7 +188,7 @@ impl Definition {
                 metrics_unit,
                 "its metrics",
                 metrics.to_string(),
-                gr_socket_activation::METRICS_NAME,
+                gr_socket_activation::Name::Metrics,
                 "",
             ));
         }
@@ -194,7 +198,7 @@ impl Definition {
                 control_unit,
                 "its control API",
                 control.display().to_string(),
-                gr_socket_activation::CONTROL_NAME,
+                gr_socket_activation::Name::Control,
                 "SocketMode=0600\nDirectoryMode=0700\nRemoveOnStop=yes\n",
             ));
         }
@@ -318,7 +322,7 @@ impl Definition {
             return String::new();
         };
         // One address of one family each, so that launchd makes one socket for a name.
-        let at_address = |name: &str, address: std::net::SocketAddr| {
+        let at_address = |name: gr_socket_activation::Name, address: std::net::SocketAddr| {
             let family = if address.is_ipv4() { "IPv4" } else { "IPv6" };
             indoc::formatdoc!(
                 "
@@ -336,9 +340,9 @@ impl Definition {
                 port = address.port(),
             )
         };
-        let mut entries = at_address(gr_socket_activation::SSH_NAME, sockets.ssh);
+        let mut entries = at_address(gr_socket_activation::Name::Ssh, sockets.ssh);
         if let Some(metrics) = sockets.metrics {
-            entries.push_str(&at_address(gr_socket_activation::METRICS_NAME, metrics));
+            entries.push_str(&at_address(gr_socket_activation::Name::Metrics, metrics));
         }
         if let Some(control) = &sockets.control {
             // The control API is its user's alone: mode 0600, which a property list has as a
@@ -353,7 +357,7 @@ impl Definition {
                             <integer>384</integer>
                         </dict>
                 ",
-                name = gr_socket_activation::CONTROL_NAME,
+                name = gr_socket_activation::Name::Control,
                 path = xml_escape(&control.display().to_string()),
             ));
         }

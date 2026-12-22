@@ -6,14 +6,21 @@
 //! systemd, and whatever else speaks its protocol, passes the sockets as open descriptors that
 //! environment variables announce. launchd keeps them until the job asks for them by name.
 
-/// The name of the socket the SSH server serves on.
-pub const SSH_NAME: &str = "ssh";
+/// What a socket handed down is for, which is the name it is handed down under.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::Display, strum::IntoStaticStr,
+)]
+#[strum(serialize_all = "lowercase")]
+pub enum Name {
+    /// The socket the SSH server serves on: `ssh`.
+    Ssh,
 
-/// The name of the socket the metrics are served on.
-pub const METRICS_NAME: &str = "metrics";
+    /// The socket the metrics are served on: `metrics`.
+    Metrics,
 
-/// The name of the socket the control API is served on.
-pub const CONTROL_NAME: &str = "control";
+    /// The socket the control API is served on: `control`.
+    Control,
+}
 
 /// The environment variable that names the sockets handed down, in their order, with colons
 /// between.
@@ -41,13 +48,16 @@ pub enum TakeError {
     /// A socket's name is none the reflector serves on.
     #[error(
         "the socket handed down as {0:?} is none the reflector knows: name each one \
-         {SSH_NAME}, {METRICS_NAME} or {CONTROL_NAME}"
+         {ssh}, {metrics} or {control}",
+        ssh = Name::Ssh,
+        metrics = Name::Metrics,
+        control = Name::Control
     )]
     UnknownName(String),
 
     /// Two sockets were handed down for the same thing.
     #[error("two sockets were handed down as {0}")]
-    Twice(&'static str),
+    Twice(Name),
 
     /// launchd has more than one socket under a name, where the reflector serves on one.
     #[cfg(target_os = "macos")]
@@ -57,7 +67,7 @@ pub enum TakeError {
     )]
     Several {
         /// The name.
-        name: &'static str,
+        name: Name,
 
         /// How many sockets there are.
         count: usize,
@@ -72,7 +82,7 @@ pub enum TakeError {
     #[error("the socket handed down as {name}: {error}")]
     Socket {
         /// The socket's name.
-        name: &'static str,
+        name: Name,
 
         /// What failed.
         error: std::io::Error,
@@ -105,8 +115,8 @@ pub fn take() -> Result<Sockets, TakeError> {
 #[cfg(target_os = "macos")]
 fn take_from_launchd(sockets: &mut Sockets) -> Result<(), TakeError> {
     /// The one socket launchd has as `name`, if it has any.
-    fn one(name: &'static str) -> Result<Option<std::os::fd::OwnedFd>, TakeError> {
-        let mut handed = gr_launchd_sockets::activate(name)?;
+    fn one(name: Name) -> Result<Option<std::os::fd::OwnedFd>, TakeError> {
+        let mut handed = gr_launchd_sockets::activate(name.into())?;
         let count = handed.len();
         match (handed.pop(), count) {
             (socket, 0 | 1) => Ok(socket),
@@ -114,13 +124,13 @@ fn take_from_launchd(sockets: &mut Sockets) -> Result<(), TakeError> {
         }
     }
     if sockets.ssh.is_none() {
-        sockets.ssh = one(SSH_NAME)?.map(std::net::TcpListener::from);
+        sockets.ssh = one(Name::Ssh)?.map(std::net::TcpListener::from);
     }
     if sockets.metrics.is_none() {
-        sockets.metrics = one(METRICS_NAME)?.map(std::net::TcpListener::from);
+        sockets.metrics = one(Name::Metrics)?.map(std::net::TcpListener::from);
     }
     if sockets.control.is_none() {
-        sockets.control = one(CONTROL_NAME)?.map(std::os::unix::net::UnixListener::from);
+        sockets.control = one(Name::Control)?.map(std::os::unix::net::UnixListener::from);
     }
     Ok(())
 }
@@ -137,35 +147,36 @@ fn take_announced() -> Result<Sockets, TakeError> {
     let mut handed = listenfd::ListenFd::from_env();
     let mut sockets = Sockets::default();
     for index in 0..handed.len() {
-        let name = match names.get(index).copied().unwrap_or_default() {
-            METRICS_NAME => METRICS_NAME,
-            CONTROL_NAME => CONTROL_NAME,
-            SSH_NAME => SSH_NAME,
+        let announced = names.get(index).copied().unwrap_or_default();
+        let name = match announced.parse() {
+            Ok(name) => name,
             // What hands a single socket down without a name of the reflector's gives it its
             // own, such as the socket unit's.
-            _ if handed.len() == 1 => SSH_NAME,
-            other => return Err(TakeError::UnknownName(other.to_owned())),
+            Err(_) if handed.len() == 1 => Name::Ssh,
+            Err(_) => return Err(TakeError::UnknownName(announced.to_owned())),
         };
         let failed = |error| TakeError::Socket { name, error };
         let taken_twice = || TakeError::Twice(name);
-        if name == CONTROL_NAME {
-            let socket = handed.take_unix_listener(index).map_err(failed)?;
-            if sockets.control.is_some() {
-                return Err(taken_twice());
+        match name {
+            Name::Control => {
+                let socket = handed.take_unix_listener(index).map_err(failed)?;
+                if sockets.control.is_some() {
+                    return Err(taken_twice());
+                }
+                sockets.control = socket;
             }
-            sockets.control = socket;
-            continue;
+            Name::Ssh | Name::Metrics => {
+                let socket = handed.take_tcp_listener(index).map_err(failed)?;
+                let place = match name {
+                    Name::Metrics => &mut sockets.metrics,
+                    Name::Ssh | Name::Control => &mut sockets.ssh,
+                };
+                if place.is_some() {
+                    return Err(taken_twice());
+                }
+                *place = socket;
+            }
         }
-        let socket = handed.take_tcp_listener(index).map_err(failed)?;
-        let place = if name == METRICS_NAME {
-            &mut sockets.metrics
-        } else {
-            &mut sockets.ssh
-        };
-        if place.is_some() {
-            return Err(taken_twice());
-        }
-        *place = socket;
     }
     Ok(sockets)
 }

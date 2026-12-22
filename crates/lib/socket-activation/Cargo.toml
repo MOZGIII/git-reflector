@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+strum = { workspace = true }
 thiserror = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
