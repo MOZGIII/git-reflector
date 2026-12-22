@@ -5,10 +5,6 @@
 //! `unsafe` for taking ownership of them lives, behind a function that is safe to call.
 
 #![cfg(target_os = "macos")]
-#![allow(
-    unsafe_code,
-    reason = "the crate exists to hold the unsafe taking of launchd's descriptors, behind a safe API"
-)]
 
 use std::os::fd::FromRawFd as _;
 
@@ -26,6 +22,10 @@ pub struct ActivateError {
 /// Takes the sockets launchd listens on for this process under `name`. There are none if
 /// launchd didn't start this process, or its job has no sockets of that name. A name's
 /// sockets are handed over once: asking again is an error.
+#[expect(
+    unsafe_code,
+    reason = "launchd hands descriptors over as bare numbers, and taking one over is unsafe"
+)]
 pub fn activate(name: &str) -> Result<Vec<std::os::fd::OwnedFd>, ActivateError> {
     let descriptors = match raunch::activate_socket(name) {
         Ok(descriptors) => descriptors,

@@ -5,10 +5,6 @@
 //! project's `unsafe` for them lives, behind functions that are safe to call.
 
 #![cfg(windows)]
-#![allow(
-    unsafe_code,
-    reason = "the crate exists to hold the unsafe calls into Windows, behind a safe API"
-)]
 
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _};
 
@@ -37,6 +33,10 @@ const TOKEN_USER_WORDS: usize = 16;
 const TOKEN_USER_BYTES: u32 = 128;
 
 /// The user this process runs as.
+#[expect(
+    unsafe_code,
+    reason = "Windows tells a process's user only through calls that take raw pointers"
+)]
 pub fn current_user() -> std::io::Result<Sid> {
     let mut token = std::ptr::null_mut();
     // SAFETY: the process handle is the pseudo handle of this process, which is always valid
@@ -85,6 +85,10 @@ pub fn current_user() -> std::io::Result<Sid> {
 
 /// The owner of the object `object` is a handle to, such as a named pipe. The handle has to
 /// allow reading the object's security, as one opened for reading does.
+#[expect(
+    unsafe_code,
+    reason = "Windows tells an object's owner only through calls that take raw pointers"
+)]
 pub fn owner(object: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result<Sid> {
     let mut owner = std::ptr::null_mut();
     let mut descriptor = std::ptr::null_mut();
@@ -123,6 +127,10 @@ pub fn owner(object: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Resul
 /// # Safety
 ///
 /// `sid` points to a valid security identifier, which stays alive for the call.
+#[expect(
+    unsafe_code,
+    reason = "Windows writes an identifier's text to memory it hands over as a raw pointer"
+)]
 unsafe fn text_of(sid: windows_sys::Win32::Security::PSID) -> std::io::Result<Sid> {
     let mut text: *mut u16 = std::ptr::null_mut();
     // SAFETY: `sid` is a valid identifier, by this function's contract; `text` is a place for
