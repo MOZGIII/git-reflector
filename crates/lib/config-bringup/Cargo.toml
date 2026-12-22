@@ -15,5 +15,12 @@ gr-starter-config = { workspace = true }
 
 thiserror = { workspace = true }
 
+[dev-dependencies]
+gr-repo-url = { workspace = true }
+gr-ssh-client-core = { workspace = true }
+
+indoc = { workspace = true }
+ssh-key = { workspace = true }
+
 [lints]
 workspace = true

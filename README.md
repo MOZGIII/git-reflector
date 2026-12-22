@@ -64,6 +64,14 @@ Windows. There the first of `config.json`, `config.toml`, `config.yaml`, `config
 `config.jsonc` is used, with a warning about any later ones. `-c FILE` or `GIT_REFLECTOR_CONFIG`
 names a file instead. `init` writes a TOML starter config.
 
+A configuration that is wrong is refused by every command that goes by one, as it is by the
+server, and what is wrong is said in one of two ways. A value that is wrong on its own, such
+as a URL pattern, a key, a ref glob or a limit, is said where it is in the file, by its line.
+What is wrong with an entry as a whole, or with what it names, is said by the entry: its key
+and its place in a list, as in `rewrites[1]: …`, `upstream_credentials.me[0]: …` and
+`repositories[2]: unknown identity "bob"`, counted from 0. `validate` checks all of it, with
+the files the configuration names.
+
 For example, in TOML:
 
 ```toml
@@ -466,7 +474,8 @@ run.
 1. Give it its own key pair, and add the public key to an identity:
    `git-reflector identities add dev-box dev-box.pub`. That keeps the rest of the configuration
    file, comments included, as it is; in a YAML configuration, it prints the lines to add. With
-   `-` in place of the file, the key is read from standard input.
+   `-` in place of the file, the key is read from standard input. A configuration the server
+   wouldn't take is put right first: nothing is added to one.
 2. Trust the reflector: `git-reflector host-key "[192.0.2.10]:2222" >> ~/.ssh/known_hosts` (run
    it on the reflector's host, then copy the lines over, one per host key).
 3. Point git at the reflector, in one of two ways:

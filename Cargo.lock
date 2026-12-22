@@ -1123,9 +1123,13 @@ dependencies = [
  "gr-config-loader",
  "gr-policy",
  "gr-policy-bringup",
+ "gr-repo-url",
  "gr-ssh-client-bringup",
+ "gr-ssh-client-core",
  "gr-ssh-server-bringup",
  "gr-starter-config",
+ "indoc",
+ "ssh-key",
  "thiserror",
 ]
 
@@ -1134,15 +1138,8 @@ name = "gr-config-build"
 version = "0.1.0"
 dependencies = [
  "gr-config",
- "gr-policy",
- "gr-policy-bringup",
- "gr-repo-url",
- "gr-ssh-client-bringup",
- "gr-ssh-client-core",
- "gr-ssh-server-bringup",
  "indoc",
  "mitsein",
- "ssh-key",
  "thiserror",
  "toml",
 ]

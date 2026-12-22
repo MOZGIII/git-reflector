@@ -12,6 +12,22 @@ pub struct Checked {
     pub policy: gr_policy::Policy<gr_config::credential::Name>,
 }
 
+/// What is wrong with what a configuration says, as the server would find it.
+#[derive(Debug, thiserror::Error)]
+pub enum CheckError {
+    /// A rule of it names what it doesn't have, or a rewrite or a preset of it is wrong.
+    #[error(transparent)]
+    Policy(Box<gr_policy_bringup::Error>),
+
+    /// A list of upstream credentials is wrong.
+    #[error(transparent)]
+    Credentials(Box<gr_ssh_client_bringup::CredentialsError>),
+
+    /// What it says of an upstream host is wrong.
+    #[error(transparent)]
+    Hosts(Box<gr_ssh_server_bringup::HostsError>),
+}
+
 /// Why a configuration isn't one to go by.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -19,62 +35,39 @@ pub enum LoadError {
     #[error(transparent)]
     Config(#[from] gr_config_loader::LoadError),
 
-    /// A rule of it names what it doesn't have.
+    /// What it says is wrong.
     #[error("{}: {error}", path.display())]
-    Policy {
+    Invalid {
         /// The configuration file.
         path: std::path::PathBuf,
 
         /// What is wrong.
-        error: Box<gr_policy_bringup::Error>,
-    },
-
-    /// A list of upstream credentials is wrong.
-    #[error("{}: {error}", path.display())]
-    Credentials {
-        /// The configuration file.
-        path: std::path::PathBuf,
-
-        /// What is wrong.
-        error: Box<gr_ssh_client_bringup::CredentialsError>,
-    },
-
-    /// What it says of an upstream host is wrong.
-    #[error("{}: {error}", path.display())]
-    Hosts {
-        /// The configuration file.
-        path: std::path::PathBuf,
-
-        /// What is wrong.
-        error: Box<gr_ssh_server_bringup::HostsError>,
+        error: CheckError,
     },
 }
 
-/// Reads the configuration at `config_path`, and looks up what its rules name: a command that
-/// goes by a configuration goes by one that the server would take.
+/// Makes of `loaded` what the server makes of it: the policy, which is kept, and the
+/// credential lists and the pinned host keys, which are thrown away. A configuration the
+/// server wouldn't take is not one to go by.
+pub fn check(loaded: gr_config_loader::Loaded) -> Result<Checked, CheckError> {
+    let config = &loaded.config;
+    let policy = gr_policy_bringup::policy(config, gr_policy_bringup::by_name(config))
+        .map_err(|error| CheckError::Policy(Box::new(error)))?;
+    gr_ssh_client_bringup::credential_lists(config, &loaded.bases)
+        .map_err(|error| CheckError::Credentials(Box::new(error)))?;
+    gr_ssh_server_bringup::pinned_host_keys(config)
+        .map_err(|error| CheckError::Hosts(Box::new(error)))?;
+    Ok(Checked { loaded, policy })
+}
+
+/// Reads the configuration at `config_path`, and checks it: a command that goes by a
+/// configuration goes by one that the server would take.
 pub fn load(config_path: &std::path::Path) -> Result<Checked, LoadError> {
     let loaded = gr_config_loader::load(config_path)?;
-    let config = &loaded.config;
-    let policy =
-        gr_policy_bringup::policy(config, gr_policy_bringup::by_name(config)).map_err(|error| {
-            LoadError::Policy {
-                path: config_path.to_owned(),
-                error: Box::new(error),
-            }
-        })?;
-    // What the server makes of the rest is made here too, and thrown away: a file it wouldn't
-    // take is not one to go by.
-    gr_ssh_client_bringup::credential_lists(&loaded.config, &loaded.bases).map_err(|error| {
-        LoadError::Credentials {
-            path: config_path.to_owned(),
-            error: Box::new(error),
-        }
-    })?;
-    gr_ssh_server_bringup::pinned_host_keys(&loaded.config).map_err(|error| LoadError::Hosts {
+    check(loaded).map_err(|error| LoadError::Invalid {
         path: config_path.to_owned(),
-        error: Box::new(error),
-    })?;
-    Ok(Checked { loaded, policy })
+        error,
+    })
 }
 
 /// The platform has no configuration directory to look in.
@@ -127,3 +120,6 @@ pub fn starter_config_path(
     let dir = gr_config_loader::default_dir().ok_or(NoDefaultDirError)?;
     Ok(gr_starter_config::path_in(&dir))
 }
+
+#[cfg(test)]
+mod tests;
