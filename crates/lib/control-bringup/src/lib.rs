@@ -57,6 +57,10 @@ fn state() -> (
 /// What a control API works with, besides the socket it is served on.
 #[derive(Debug)]
 pub struct Parts {
+    /// The settings the reflector starts with, which the state shows from its first
+    /// revision on: no client is served a state without them.
+    pub settings: gr_control_state::Settings,
+
     /// The metrics it serves.
     pub metrics: gr_metrics_http::Page,
 
@@ -82,10 +86,15 @@ pub async fn start(
 /// already and isn't the reflector's to remove.
 pub fn start_on(listener: gr_control_socket::Listener, version: &str, parts: Parts) -> Started {
     let Parts {
+        settings,
         metrics,
         prompt_timeout,
     } = parts;
     let (store, transfers) = state();
+    // Before anything is served. Settings fit any state, so this can't fail on a new one.
+    if let Err(error) = store.apply(gr_control_state::Change::SettingsChanged { settings }) {
+        tracing::error!("the settings didn't fit the state: {error}");
+    }
     let unknown_keys = std::sync::Arc::new(gr_control_unknown_keys::UnknownKeys::new(
         std::sync::Arc::clone(&store),
     ));
@@ -180,6 +189,35 @@ fn shown_credential(credential: &gr_config::file::Credential) -> gr_control_stat
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn the_state_has_the_settings_from_the_start() {
+        let dir = std::env::temp_dir().join(format!("gr-control-bringup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = gr_control_state::Settings {
+            config_file: "/etc/gr/config.toml".to_owned(),
+            identities: [("alice".to_owned(), vec!["ssh-ed25519 AAAA".to_owned()])].into(),
+            ..Default::default()
+        };
+        let parts = super::Parts {
+            settings: settings.clone(),
+            metrics: gr_metrics_http::Page {
+                content_type: "text/plain",
+                render: std::sync::Arc::new(String::new),
+            },
+            prompt_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap(),
+        };
+        let started = super::start(dir.join("control.sock"), "0.0.0-test", parts)
+            .await
+            .unwrap();
+        // What the first client to come is served, whenever it comes.
+        let snapshot = started.store.snapshot();
+        assert_eq!(snapshot.state.settings, settings);
+        assert_eq!(snapshot.revision, gr_control_state::Revision(1));
+        started.stop();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn the_view_is_what_the_file_says() {
         let file: gr_config::file::Config = toml::from_str(

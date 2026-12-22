@@ -379,6 +379,7 @@ pub async fn start(
     };
     let control_parts =
         |recorder: &std::sync::Arc<gr_metrics_prometheus::Recorder>| gr_control_bringup::Parts {
+            settings: gr_control_bringup::settings(&config_path, &file),
             metrics: gr_metrics_bringup::page(std::sync::Arc::clone(recorder)),
             prompt_timeout: config.limits.confirm_timeout,
         };
@@ -475,7 +476,6 @@ pub async fn start(
             unknown_keys: std::sync::Arc::clone(&control.unknown_keys),
         }),
     };
-    reload.show_settings(&file);
     let reload = gr_config_reload_bringup::start(reload);
     Ok(Started {
         addr: server.addr,
