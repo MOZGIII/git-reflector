@@ -466,10 +466,16 @@ reflector answers on its port, a second install restarts it, systemd restarts a 
 stops it cleanly, and an uninstall leaves nothing behind. With `--socket-activation`, the sockets
 are systemd's, each part answers on the one it was handed, a client that comes while the
 reflector is stopped starts it, and an install without the option goes back. Its container boots systemd, for which
-it gets `CAP_SYS_ADMIN` and no AppArmor profile. The launchd side, socket activation included, has unit tests only.
+it gets `CAP_SYS_ADMIN` and no AppArmor profile.
 
 All three run their tests in a throwaway Debian container. The scripts inside, `test/e2e.sh`,
 `test/pq-interop.sh` and `test/service.sh`, run as root and add a user, so they refuse to run anywhere else.
+
+`test/service-macos.sh [binary]` is the same test against a real launchd, and runs on a Mac, as
+the user who is logged in, with a binary built there. It installs that user's launch agent
+under the reflector's own name, so it refuses to run where one is installed already, keeps its
+configuration and its control socket in a directory of its own under `/tmp`, and takes away
+what it put in place when it ends.
 
 ## Scope and limits
 
