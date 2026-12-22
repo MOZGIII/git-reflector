@@ -2,7 +2,8 @@
 //! systemd user unit on Linux, of a launchd agent on macOS, and of a Task Scheduler task on
 //! Windows.
 
-/// The service's name: the systemd unit's, and the launchd agent's label.
+/// The service's name: the systemd unit's, the launchd agent's label, and the Task Scheduler
+/// task's.
 pub const NAME: &str = "git-reflector";
 
 /// The service manager of this platform.

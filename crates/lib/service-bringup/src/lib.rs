@@ -25,17 +25,13 @@ pub enum Action {
 /// Why the service couldn't be installed, removed or shown.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The platform has no service manager the reflector supports.
-    #[error("running as a service isn't supported on this platform")]
-    Unsupported,
+    /// Where the service goes on this machine couldn't be worked out.
+    #[error(transparent)]
+    Host(#[from] CurrentHostError),
 
     /// The service manager can't hand the reflector its sockets.
     #[error("socket activation isn't supported with this platform's service manager")]
     SocketActivationUnsupported,
-
-    /// The home or configuration directory the service goes in is unknown.
-    #[error("no home directory to put the service in")]
-    NoServiceDir,
 
     /// What the service is to run couldn't be worked out.
     #[error(transparent)]
@@ -48,6 +44,18 @@ pub enum Error {
     /// A service manager command couldn't run or failed.
     #[error(transparent)]
     Command(#[from] RunCommandError),
+}
+
+/// Why where the service goes on this machine couldn't be worked out.
+#[derive(Debug, thiserror::Error)]
+pub enum CurrentHostError {
+    /// The platform has no service manager the reflector supports.
+    #[error("running as a service isn't supported on this platform")]
+    Unsupported,
+
+    /// The home or configuration directory the service goes in is unknown.
+    #[error("no home directory to put the service in")]
+    NoServiceDir,
 
     /// The current user's security identifier couldn't be found.
     #[cfg(windows)]
@@ -161,22 +169,23 @@ enum Host {
 
 impl Host {
     /// This machine, for the current user.
-    fn current() -> Result<Self, Error> {
-        let manager = gr_service_definition::ServiceManager::current().ok_or(Error::Unsupported)?;
+    fn current() -> Result<Self, CurrentHostError> {
+        let manager = gr_service_definition::ServiceManager::current()
+            .ok_or(CurrentHostError::Unsupported)?;
         Ok(match manager {
             gr_service_definition::ServiceManager::Systemd => Self::Systemd {
                 units_dir: dirs::config_dir()
-                    .ok_or(Error::NoServiceDir)?
+                    .ok_or(CurrentHostError::NoServiceDir)?
                     .join("systemd/user"),
             },
             gr_service_definition::ServiceManager::Launchd => Self::Launchd {
-                home: dirs::home_dir().ok_or(Error::NoServiceDir)?,
+                home: dirs::home_dir().ok_or(CurrentHostError::NoServiceDir)?,
                 user_id: user_id()?,
             },
             gr_service_definition::ServiceManager::TaskScheduler => Self::TaskScheduler {
                 user: current_user_sid()?,
                 dir: dirs::data_local_dir()
-                    .ok_or(Error::NoServiceDir)?
+                    .ok_or(CurrentHostError::NoServiceDir)?
                     .join(gr_service_definition::NAME),
             },
         })
@@ -473,15 +482,15 @@ fn definition(
 
 /// The security identifier of the user this process runs as, in its string form.
 #[cfg(windows)]
-fn current_user_sid() -> Result<String, Error> {
-    let user = gr_windows_sid::current_user().map_err(Error::UserSid)?;
+fn current_user_sid() -> Result<String, CurrentHostError> {
+    let user = gr_windows_sid::current_user().map_err(CurrentHostError::UserSid)?;
     Ok(user.as_str().to_owned())
 }
 
 /// No security identifier: there are none on this platform, nor a Task Scheduler to want one.
 #[cfg(not(windows))]
-fn current_user_sid() -> Result<String, Error> {
-    Err(Error::Unsupported)
+fn current_user_sid() -> Result<String, CurrentHostError> {
+    Err(CurrentHostError::Unsupported)
 }
 
 /// `text` as Task Scheduler writes its own files: in UTF-16, low byte first, after the mark

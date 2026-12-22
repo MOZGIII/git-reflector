@@ -73,8 +73,8 @@ enum Subcommand {
     /// Lists the keys in the SSH agent, with the fingerprints credentials refer to them by.
     AgentKeys,
 
-    /// Manages the reflector as a service of this user's service manager: a systemd user unit
-    /// on Linux, a launchd agent on macOS.
+    /// Manages the reflector as a service of this user's: a systemd user unit on Linux, a
+    /// launchd agent on macOS, a Task Scheduler task on Windows.
     Service {
         /// What to do.
         #[command(subcommand)]
@@ -82,7 +82,8 @@ enum Subcommand {
     },
 
     /// Talks to a running reflector through its control API, on the `control_socket` of the
-    /// configuration. What comes back is printed as JSON.
+    /// configuration. What comes back is printed as JSON, but for the metrics, which come in
+    /// the Prometheus text format unless asked for as JSON.
     Control {
         /// What to do.
         #[command(subcommand)]

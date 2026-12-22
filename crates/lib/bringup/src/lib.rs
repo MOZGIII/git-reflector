@@ -1,6 +1,6 @@
 //! Bringup for the whole reflector: a configuration file loaded with what it names, then the
-//! audit log, the SSH server and the reloading of the configuration, in that order, and the
-//! stop signals that end it.
+//! metrics listener and the control API where there are any, the audit log, the SSH server and
+//! the reloading of the configuration, in that order, and the stop signals that end it.
 
 /// A configuration, and the server's parameters under it.
 #[derive(Debug)]
@@ -83,11 +83,17 @@ struct ConfigReload {
     /// Held while a reload runs, so reloads finish in the order they started.
     reloading: tokio::sync::Mutex<()>,
 
-    /// The reflector's state, which shows the settings, if the control API runs.
-    state: Option<std::sync::Arc<gr_control_store::Store>>,
+    /// What of the control API a reload changes, if the API runs.
+    control: Option<ControlState>,
+}
+
+/// What of the control API a reload changes.
+struct ControlState {
+    /// The reflector's state, which shows the settings.
+    store: std::sync::Arc<gr_control_store::Store>,
 
     /// The unknown keys kept, which lose a key once the settings have it.
-    unknown_keys: Option<std::sync::Arc<gr_control_unknown_keys::UnknownKeys>>,
+    unknown_keys: std::sync::Arc<gr_control_unknown_keys::UnknownKeys>,
 }
 
 /// Why the settings couldn't be loaded and put in use.
@@ -171,22 +177,21 @@ impl ConfigReload {
 
     /// Puts the settings that `file` has in the state, if there is one.
     fn show_settings(&self, file: &gr_config::file::Config) {
-        let Some(state) = &self.state else {
+        let Some(control) = &self.control else {
             return;
         };
-        if let Some(unknown_keys) = &self.unknown_keys {
-            // A key that belongs to an identity now is no longer one to decide about.
-            let known = file
-                .identities
-                .values()
-                .flatten()
-                .filter_map(|line| ssh_key::PublicKey::from_openssh(line.trim()).ok())
-                .map(|key| key.fingerprint(ssh_key::HashAlg::Sha256).to_string())
-                .collect();
-            unknown_keys.forget_known(&known);
-        }
+        // A key that belongs to an identity now is no longer one to decide about.
+        let known = file
+            .identities
+            .values()
+            .flatten()
+            .filter_map(|line| ssh_key::PublicKey::from_openssh(line.trim()).ok())
+            .map(|key| key.fingerprint(ssh_key::HashAlg::Sha256).to_string())
+            .collect();
+        control.unknown_keys.forget_known(&known);
         let settings = gr_control_bringup::settings(&self.config_path, file);
-        if let Err(error) = state.apply(gr_control_state::Change::SettingsChanged { settings }) {
+        let change = gr_control_state::Change::SettingsChanged { settings };
+        if let Err(error) = control.store.apply(change) {
             tracing::error!("the settings didn't fit the state: {error}");
         }
     }
@@ -215,11 +220,12 @@ pub struct Started {
     /// entry written.
     pub audit_log_writer: tokio::task::JoinHandle<()>,
 
-    /// The listener that serves the metrics, if the configuration asks for one. It goes on
-    /// until it is aborted.
+    /// The listener that serves the metrics, if the configuration asks for one or a socket
+    /// for it was handed down. It goes on until it is aborted.
     pub metrics_listener: Option<gr_metrics_bringup::Listener>,
 
-    /// The control API, if the configuration asks for it. It goes on until it is stopped.
+    /// The control API, if the configuration asks for it or a socket for it was handed down.
+    /// It goes on until it is stopped.
     pub control: Option<gr_control_bringup::Started>,
 }
 
@@ -306,8 +312,10 @@ pub enum StartError {
 }
 
 /// Starts a reflector from `loaded`, which was read from the configuration at `config_path`,
-/// an absolute path: the host keys, generated where they are missing, the audit log, the
-/// server on `listen`, and the reloading of the configuration. The server runs until
+/// an absolute path: the host keys, generated where they are missing, the metrics listener and
+/// the control API where there are any, the audit log, the server, and the reloading of the
+/// configuration. Each of the three serves on its socket in `sockets` if it has one there, and
+/// otherwise where the configuration says, the server on `listen`. The server runs until
 /// `shutdown` says to stop.
 pub async fn start(
     config_path: std::path::PathBuf,
@@ -462,12 +470,10 @@ pub async fn start(
         audit_path: audit_log.path,
         metrics: reload_metrics,
         reloading: tokio::sync::Mutex::default(),
-        state: control
-            .as_ref()
-            .map(|control| std::sync::Arc::clone(&control.store)),
-        unknown_keys: control
-            .as_ref()
-            .map(|control| std::sync::Arc::clone(&control.unknown_keys)),
+        control: control.as_ref().map(|control| ControlState {
+            store: std::sync::Arc::clone(&control.store),
+            unknown_keys: std::sync::Arc::clone(&control.unknown_keys),
+        }),
     };
     reload.show_settings(&file);
     let reload = gr_config_reload_bringup::start(reload);

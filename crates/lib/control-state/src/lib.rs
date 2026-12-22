@@ -188,8 +188,7 @@ pub struct UnknownKey {
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 pub struct Settings {
-    /// The configuration file they are read from. The reflector reads it again when it
-    /// changes, and never writes it.
+    /// The configuration file they are read from.
     #[serde(default)]
     pub config_file: String,
 

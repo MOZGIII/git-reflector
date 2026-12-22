@@ -142,7 +142,7 @@ async fn a_prompt_no_client_says_it_has_is_as_good_as_nobody_to_ask() {
         gr_ssh_server::confirmations::Answer::NobodyToAsk
     );
     // The request waited for a client's word, not for the minute an answer gets.
-    assert_eq!(started.elapsed(), super::SEEN_WITHIN);
+    assert_eq!(started.elapsed(), super::SEEN_WITHIN.get());
     let mut last = None;
     while let Ok(revised) = following.changes.try_recv() {
         last = Some(revised);

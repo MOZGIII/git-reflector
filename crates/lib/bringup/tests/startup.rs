@@ -18,11 +18,6 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
-/// Waits until the file at `path` holds `needle`, and returns its text.
-///
-/// # Panics
-///
-/// If it doesn't within the test kit's wait.
 /// The whole response to a `GET` of `path` at `addr`.
 async fn http_get(addr: std::net::SocketAddr, path: &str) -> String {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -79,6 +74,11 @@ async fn settings(socket: &std::path::Path) -> serde_json::Value {
     serde_json::from_str::<serde_json::Value>(&body).unwrap()["state"]["settings"].take()
 }
 
+/// Waits until the file at `path` holds `needle`, and returns its text.
+///
+/// # Panics
+///
+/// If it doesn't within the test kit's wait.
 async fn wait_for_text(path: &std::path::Path, needle: &str) -> String {
     let found = async {
         loop {
@@ -118,7 +118,7 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
                      allow = \"ro\"\nupstream_credential = \"up\"\nconfirm = true\n";
     let rules = gr_testkit::Scenario::config(&upstream, &alice_key, confirmed);
     let config = |audit_log: &str| {
-        // The control API has a socket on Unix only, so far.
+        // The test talks to the control API over a Unix socket, so it asks for one only there.
         let control = if cfg!(unix) {
             "control_socket = \"control.sock\"\n"
         } else {

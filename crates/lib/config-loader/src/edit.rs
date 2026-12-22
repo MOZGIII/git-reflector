@@ -1,28 +1,40 @@
-//! Adding a client's key to a configuration's text, keeping its comments and layout: what
-//! `git-reflector identities add` does. Nothing else edits a configuration file.
+//! Adding a client's public key to an identity in a configuration's text, keeping the text's
+//! comments and layout.
 
-/// Why a configuration's text couldn't be edited.
+/// Why a key couldn't be added to a configuration's text.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// YAML has no editor here that keeps comments.
     #[error("YAML configurations can't be edited without losing their comments")]
     Yaml,
 
-    /// The text can't be edited as it is.
+    /// The TOML text can't be edited as it is.
     #[error(transparent)]
-    Text(#[from] ApplyError),
+    Toml(#[from] TomlError),
+
+    /// The JSONC text can't be edited as it is.
+    #[error(transparent)]
+    Jsonc(#[from] JsoncError),
 }
 
-/// Why a configuration's text, in a format that can be edited, couldn't be.
+/// Why a key couldn't be added to a TOML configuration's text.
 #[derive(Debug, thiserror::Error)]
-pub enum ApplyError {
+pub enum TomlError {
     /// The text isn't valid TOML.
     #[error(transparent)]
-    Toml(Box<toml_edit::TomlError>),
+    Parse(Box<toml_edit::TomlError>),
 
+    /// The text is valid, but `identities` or the identity's entry isn't of the right type.
+    #[error("{0} isn't of the right type to add a key to")]
+    Shape(String),
+}
+
+/// Why a key couldn't be added to a JSONC configuration's text.
+#[derive(Debug, thiserror::Error)]
+pub enum JsoncError {
     /// The text isn't valid JSONC.
     #[error(transparent)]
-    Jsonc(Box<jsonc_parser::errors::ParseError>),
+    Parse(Box<jsonc_parser::errors::ParseError>),
 
     /// The text is valid, but `identities` or the identity's entry isn't of the right type.
     #[error("{0} isn't of the right type to add a key to")]
@@ -45,37 +57,37 @@ pub fn add_identity_key(
 }
 
 /// [`add_identity_key`] for TOML.
-fn add_toml(text: &str, identity: &str, key: &str) -> Result<String, ApplyError> {
+fn add_toml(text: &str, identity: &str, key: &str) -> Result<String, TomlError> {
     let mut document: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|error| ApplyError::Toml(Box::new(error)))?;
+        .map_err(|error| TomlError::Parse(Box::new(error)))?;
     let identities = document
         .entry("identities")
         .or_insert_with(toml_edit::table)
         .as_table_like_mut()
-        .ok_or_else(|| ApplyError::Shape("identities".to_owned()))?;
+        .ok_or_else(|| TomlError::Shape("identities".to_owned()))?;
     let keys = identities
         .entry(identity)
         .or_insert(toml_edit::value(toml_edit::Array::new()))
         .as_array_mut()
-        .ok_or_else(|| ApplyError::Shape(format!("identities.{identity}")))?;
+        .ok_or_else(|| TomlError::Shape(format!("identities.{identity}")))?;
     keys.push(key);
     Ok(document.to_string())
 }
 
 /// [`add_identity_key`] for JSONC.
-fn add_jsonc(text: &str, identity: &str, key: &str) -> Result<String, ApplyError> {
+fn add_jsonc(text: &str, identity: &str, key: &str) -> Result<String, JsoncError> {
     let root = jsonc_parser::cst::CstRootNode::parse(text, &crate::jsonc_options())
-        .map_err(|error| ApplyError::Jsonc(Box::new(error)))?;
+        .map_err(|error| JsoncError::Parse(Box::new(error)))?;
     let config = root
         .object_value_or_create()
-        .ok_or_else(|| ApplyError::Shape("the top level".to_owned()))?;
+        .ok_or_else(|| JsoncError::Shape("the top level".to_owned()))?;
     let identities = config
         .object_value_or_create("identities")
-        .ok_or_else(|| ApplyError::Shape("identities".to_owned()))?;
+        .ok_or_else(|| JsoncError::Shape("identities".to_owned()))?;
     let keys = identities
         .array_value_or_create(identity)
-        .ok_or_else(|| ApplyError::Shape(format!("identities.{identity}")))?;
+        .ok_or_else(|| JsoncError::Shape(format!("identities.{identity}")))?;
     keys.append(jsonc_parser::cst::CstInputValue::String(key.to_owned()));
     Ok(root.to_string())
 }

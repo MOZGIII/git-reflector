@@ -7,7 +7,8 @@ mod tests;
 /// How long a prompt waits for a client that answers prompts to say it has it. A client that
 /// is there takes this long at most; one that doesn't is taken for stalled, and the request
 /// is refused as with nobody to ask, without waiting out the time an answer gets.
-pub const SEEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+pub const SEEN_WITHIN: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_secs(5).unwrap();
 
 /// The prompts that wait for an answer, in a store's state.
 #[derive(Debug, Clone)]
@@ -145,6 +146,34 @@ impl Shared {
     }
 }
 
+/// What a prompt's wait came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Waited {
+    /// A client allowed the request.
+    Allowed,
+
+    /// A client denied the request.
+    Denied,
+
+    /// No answer came in time, or nobody was left to give one.
+    Unanswered,
+
+    /// No client said it has the prompt.
+    Unseen,
+}
+
+impl Waited {
+    /// What an answer comes to: `allow` if one came, and none if where it was to come from
+    /// went first.
+    fn of(allow: Option<bool>) -> Self {
+        match allow {
+            Some(true) => Self::Allowed,
+            Some(false) => Self::Denied,
+            None => Self::Unanswered,
+        }
+    }
+}
+
 /// A prompt that is open, which closes when this value goes.
 struct Open<'a> {
     /// What the prompt shares with the others.
@@ -218,48 +247,48 @@ impl gr_ssh_server::Confirmations for Prompts {
             let mut was_seen = was_seen;
             let timeout = std::pin::pin!(tokio::time::sleep(shared.timeout.get()));
             let mut timeout = timeout;
-            let unseen = std::pin::pin!(tokio::time::sleep(SEEN_WITHIN));
+            let unseen = std::pin::pin!(tokio::time::sleep(SEEN_WITHIN.get()));
             let mut unseen = unseen;
             // Where an answer gets no longer than a client gets to say it has the prompt,
             // the answer's time is the one that runs out.
-            let mut seen = shared.timeout.get() <= SEEN_WITHIN;
+            let mut seen = shared.timeout <= SEEN_WITHIN;
             // Whoever takes the prompt out of the waiting ones decides it. A time that runs
             // out and finds it gone has lost to an answer, which is on the way.
             let waited = loop {
                 tokio::select! {
-                    answer = &mut answered => break Some(answer.ok()),
+                    answer = &mut answered => break Waited::of(answer.ok()),
                     // With the clients gone and not a word, the answer above ends the wait.
                     _ = &mut was_seen, if !seen => seen = true,
                     () = &mut unseen, if !seen => {
                         if shared.waiting().remove(&id).is_some() {
-                            break None;
+                            break Waited::Unseen;
                         }
-                        break Some(answered.await.ok());
+                        break Waited::of(answered.await.ok());
                     }
                     () = &mut timeout => {
                         if shared.waiting().remove(&id).is_some() {
-                            break Some(None);
+                            break Waited::Unanswered;
                         }
-                        break Some(answered.await.ok());
+                        break Waited::of(answered.await.ok());
                     }
                 }
             };
             let (outcome, answer) = match waited {
-                Some(Some(true)) => (
+                Waited::Allowed => (
                     gr_control_state::PromptOutcome::Allowed,
                     gr_ssh_server::confirmations::Answer::Allowed,
                 ),
-                Some(Some(false)) => (
+                Waited::Denied => (
                     gr_control_state::PromptOutcome::Denied,
                     gr_ssh_server::confirmations::Answer::Denied,
                 ),
                 // No answer in time, or nobody left to give one.
-                Some(None) => (
+                Waited::Unanswered => (
                     gr_control_state::PromptOutcome::Unanswered,
                     gr_ssh_server::confirmations::Answer::Unanswered,
                 ),
                 // The clients that were to answer take nothing in: as good as none.
-                None => (
+                Waited::Unseen => (
                     gr_control_state::PromptOutcome::Unseen,
                     gr_ssh_server::confirmations::Answer::NobodyToAsk,
                 ),

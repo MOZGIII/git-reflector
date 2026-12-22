@@ -1105,7 +1105,7 @@
         "type": "object",
         "properties": {
           "config_file": {
-            "description": "The configuration file they are read from. The reflector reads it again when it\nchanges, and never writes it.",
+            "description": "The configuration file they are read from.",
             "type": "string",
             "default": ""
           },
