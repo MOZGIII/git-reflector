@@ -281,10 +281,9 @@ http://localhost/state` reads it with no client at all.
 
 ## Running as a service
 
-`git-reflector service install` runs the reflector as a service, with the configuration it
-found or the one `--config` names, and starts it; `service status` and `service uninstall` do
-what they say. Running `install` again updates the service. On Linux and macOS it is a service
-of your own user; on Windows it is a service of the system.
+`git-reflector service install` runs the reflector as a service of your own user, with the
+configuration it found or the one `--config` names, and starts it; `service status` and
+`service uninstall` do what they say. Running `install` again updates the service.
 
 - **Linux:** a systemd user unit, `~/.config/systemd/user/git-reflector.service`, logging to the
   journal (`journalctl --user -u git-reflector`). A user service doesn't get your login's
@@ -293,14 +292,15 @@ of your own user; on Windows it is a service of the system.
   at logout unless lingering is on (`loginctl enable-linger`).
 - **macOS:** a launchd agent, `~/Library/LaunchAgents/git-reflector.plist`, logging to
   `~/Library/Logs/git-reflector.log`.
-- **Windows:** a service named `git-reflector`, made with `sc` from a prompt that runs as an
-  administrator. It starts with the system, is started again if it ends badly, and stops
-  gracefully when the service manager says so, with transfers in progress given their time. It
-  logs to `git-reflector\git-reflector.log` in your local application data, by the `--log-file`
-  option, which any run of the reflector takes. The service runs as the system: key files work,
-  and keys in your SSH agent and `git-reflector control` from your own account don't reach it;
-  to run it as yourself, set its log-on account in `services.msc`. That side is built and
-  type-checked, and hasn't run on a Windows machine.
+- **Windows:** a Task Scheduler task named `git-reflector`, registered with `schtasks`, which
+  takes no administrator. It starts when you log on, runs as you, so it has your SSH agent and
+  your `git-reflector control` reaches it, and is started again a minute after it ends badly.
+  It logs to `git-reflector\git-reflector.log` in your local application data, by the
+  `--log-file` option, which any run of the reflector takes. The reflector runs under
+  `conhost --headless`, so that it has a console and no window. Logging off stops it
+  gracefully; `service uninstall`, and an `install` over a task that runs, end it at once, with
+  transfers in progress cut. That side is built for Windows, and hasn't run on a Windows
+  machine.
 
 ### Socket activation
 
@@ -339,9 +339,9 @@ The reflector is the same program on Windows, with these differences:
 - **SSH agent:** the OpenSSH agent's pipe, or Pageant; there is no `SSH_AUTH_SOCK`.
 - **Control API:** on a named pipe for the user the reflector runs as; see above.
 - **Reload:** when the files change. There is no SIGHUP.
-- **Stopping:** Ctrl-C, Ctrl-Break, closing the console window, and the system shutting down
-  stop it gracefully, as the service manager does for the service.
-- **Service:** a service of the system, not of your user; see above.
+- **Stopping:** Ctrl-C, Ctrl-Break, closing the console window, logging off, and the system
+  shutting down stop it gracefully.
+- **Service:** a Task Scheduler task that starts when you log on; see above.
 - **Socket activation:** there is none.
 
 None of this has run on a Windows machine. The whole of it, the tests included, is built and

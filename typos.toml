@@ -1,2 +1,6 @@
 # https://github.com/crate-ci/typos#false-positives
 [default.extend-identifiers]
+
+[default.extend-words]
+# `schtasks /FO`, the option for the format of what it prints.
+FO = "FO"

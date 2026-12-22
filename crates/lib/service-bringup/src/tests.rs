@@ -393,79 +393,88 @@ fn launchd_uninstall_and_status() {
     assert_eq!(applied.commands, ["launchctl print gui/501/git-reflector"]);
 }
 
+/// A Windows machine, for a user, with the task's files in `dir`.
+fn task_scheduler(dir: &std::path::Path) -> super::Host {
+    super::Host::TaskScheduler {
+        user: "S-1-5-21-1-2-3-1001".to_owned(),
+        dir: dir.to_owned(),
+    }
+}
+
 #[test]
-fn windows_install_creates_the_service_and_starts_it() {
-    let dir = TempDir::new("windows-install");
-    let logs_dir = dir.path().join("logs");
-    let host = super::Host::Windows {
-        logs_dir: logs_dir.clone(),
-    };
+fn task_scheduler_install_registers_the_task_and_runs_it() {
+    let temp = TempDir::new("task-install");
+    let dir = temp.path().join("git-reflector");
+    let host = task_scheduler(&dir);
     let install = super::Action::Install {
         socket_activation: false,
     };
-    let log = logs_dir.join("git-reflector.log");
-    let command_line = definition().windows_command_line(&log);
-    // There is no service yet, so the query fails.
-    let applied = apply(&host, install, &|command| {
-        command == "sc query git-reflector"
-    });
+    let task = dir.join("git-reflector.task.xml");
+    let log = dir.join("git-reflector.log");
+    // Nothing runs yet, so there is nothing to end, which is fine.
+    let applied = apply(&host, install, &|command| command.contains("/End"));
     applied.result.unwrap();
-    // The agent socket of this login is nothing to a service of the system.
+    // The agent is the user's own, which a task of the user reaches by itself.
     assert_eq!(applied.pass_agent, [false]);
     assert_eq!(
         applied.commands,
         [
-            "sc query git-reflector".to_owned(),
-            format!("sc create git-reflector binPath= {command_line} start= auto"),
-            "sc description git-reflector git-reflector: a git proxy for git over SSH".to_owned(),
-            "sc failure git-reflector reset= 86400 actions= restart/5000/restart/5000/restart/60000"
-                .to_owned(),
-            "sc failureflag git-reflector 1".to_owned(),
-            "sc start git-reflector".to_owned(),
+            "schtasks /End /TN git-reflector".to_owned(),
+            format!(
+                "schtasks /Create /TN git-reflector /XML {} /F",
+                task.display()
+            ),
+            "schtasks /Run /TN git-reflector".to_owned(),
         ]
     );
-    assert!(logs_dir.is_dir());
+    // The definition is written as Task Scheduler writes its own: UTF-16 after its mark.
+    let written = std::fs::read(&task).unwrap();
+    assert_eq!(written[..2], [0xFF, 0xFE]);
+    let (pairs, odd) = written[2..].as_chunks::<2>();
+    assert!(odd.is_empty());
+    let units: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
+    assert_eq!(
+        String::from_utf16(&units).unwrap(),
+        definition().task_scheduler_xml("S-1-5-21-1-2-3-1001", &log)
+    );
     let line = format!("logs: {}", log.display());
     assert!(applied.said.contains(&line), "{:?}", applied.said);
 
-    // A service that is there is stopped and changed, and not made anew.
-    let applied = apply(&host, install, &|_| false);
-    applied.result.unwrap();
-    assert_eq!(
-        applied.commands[..3],
-        [
-            "sc query git-reflector".to_owned(),
-            "net stop git-reflector".to_owned(),
-            format!("sc config git-reflector binPath= {command_line} start= auto"),
-        ]
-    );
-    assert_eq!(applied.commands.last().unwrap(), "sc start git-reflector");
-    // One that wasn't running is changed all the same.
-    let applied = apply(&host, install, &|command| command.starts_with("net stop"));
-    applied.result.unwrap();
     // A step that fails ends the install there.
-    let applied = apply(&host, install, &|command| command.starts_with("sc config"));
+    let applied = apply(&host, install, &|command| command.contains("/Create"));
     assert!(matches!(applied.result, Err(super::Error::Command(_))));
-    assert_eq!(applied.commands.len(), 3);
+    assert_eq!(applied.commands.len(), 2);
 }
 
 #[test]
-fn windows_uninstall_status_and_socket_activation() {
-    let dir = TempDir::new("windows-uninstall");
-    let host = super::Host::Windows {
-        logs_dir: dir.path().join("logs"),
+fn task_scheduler_uninstall_status_and_socket_activation() {
+    let temp = TempDir::new("task-uninstall");
+    let dir = temp.path().join("git-reflector");
+    let host = task_scheduler(&dir);
+    let install = super::Action::Install {
+        socket_activation: false,
     };
-    // A service that isn't running, or isn't there, is fine to remove.
+    apply(&host, install, &|_| false).result.unwrap();
+    let task = dir.join("git-reflector.task.xml");
+    assert!(task.is_file());
+    // A task that isn't running, or isn't there, is fine to remove.
     let applied = apply(&host, super::Action::Uninstall, &|_| true);
     applied.result.unwrap();
     assert_eq!(
         applied.commands,
-        ["net stop git-reflector", "sc delete git-reflector"]
+        [
+            "schtasks /End /TN git-reflector",
+            "schtasks /Delete /TN git-reflector /F"
+        ]
     );
+    assert!(!task.exists());
     let applied = apply(&host, super::Action::Status, &|_| true);
     applied.result.unwrap();
-    assert_eq!(applied.commands, ["sc query git-reflector"]);
-    // The service manager hands a service no sockets.
+    assert_eq!(
+        applied.commands,
+        ["schtasks /Query /TN git-reflector /V /FO LIST"]
+    );
+    // Task Scheduler hands a task no sockets.
     let install = super::Action::Install {
         socket_activation: true,
     };
@@ -475,5 +484,4 @@ fn windows_uninstall_status_and_socket_activation() {
         Err(super::Error::SocketActivationUnsupported)
     ));
     assert_eq!(applied.commands, [""; 0]);
-    assert!(!dir.path().join("logs").exists());
 }

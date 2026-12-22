@@ -15,5 +15,8 @@ envfury = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+gr-windows-sid = { workspace = true }
+
 [lints]
 workspace = true

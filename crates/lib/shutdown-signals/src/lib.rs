@@ -1,25 +1,15 @@
-//! Stop signals, such as Ctrl-C and SIGTERM, and a stop asked for by other means, turned into a
-//! graceful stop and then a forced one.
+//! Stop signals, such as Ctrl-C and SIGTERM, turned into a graceful stop and then a forced one.
 
-/// Turns a request to stop into cancellations: the first stop signal, or `stop` cancelled by
-/// whatever else asks the reflector to stop, cancels `drain`, and a stop signal after that, or
+/// Turns stop signals into cancellations: the first one cancels `drain`, and a second one, or
 /// `grace` later, cancels `abort`.
 pub async fn watch(
     drain: tokio_util::sync::CancellationToken,
     abort: tokio_util::sync::CancellationToken,
     grace: gr_nonzero_duration::NonZeroDuration,
-    stop: tokio_util::sync::CancellationToken,
 ) {
-    let signalled = async {
-        if let Err(error) = stop_signal().await {
-            tracing::warn!("listening for stop signals: {error}");
-            // Without signals, a stop can still be asked for by other means.
-            std::future::pending::<()>().await;
-        }
-    };
-    tokio::select! {
-        () = signalled => {}
-        () = stop.cancelled() => {}
+    if let Err(error) = stop_signal().await {
+        tracing::warn!("listening for stop signals: {error}");
+        return;
     }
     tracing::info!(
         "stopping gracefully; the stop is forced in {}s, or on another stop signal",
@@ -36,8 +26,8 @@ pub async fn watch(
 }
 
 /// Resolves on the next stop signal: Ctrl-C everywhere; on Unix also SIGTERM, which service
-/// managers send; on Windows also Ctrl-Break, the console window closing, and the system
-/// shutting down.
+/// managers send; on Windows also Ctrl-Break, the console window closing, the user logging
+/// off, and the system shutting down.
 async fn stop_signal() -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -52,11 +42,13 @@ async fn stop_signal() -> std::io::Result<()> {
     {
         let mut ctrl_break = tokio::signal::windows::ctrl_break()?;
         let mut close = tokio::signal::windows::ctrl_close()?;
+        let mut logoff = tokio::signal::windows::ctrl_logoff()?;
         let mut shutdown = tokio::signal::windows::ctrl_shutdown()?;
         tokio::select! {
             result = tokio::signal::ctrl_c() => result,
             _ = ctrl_break.recv() => Ok(()),
             _ = close.recv() => Ok(()),
+            _ = logoff.recv() => Ok(()),
             _ = shutdown.recv() => Ok(()),
         }
     }

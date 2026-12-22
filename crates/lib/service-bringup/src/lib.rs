@@ -1,6 +1,6 @@
-//! Bringup for the reflector as a service: installing it, removing it, and showing its status.
-//! On Linux and macOS it is a service of the user's own, through systemd and launchd; on
-//! Windows it is a service of the system, through the service control manager's `sc`.
+//! Bringup for the reflector as a service of the user's own: installing it, removing it, and
+//! showing its status, through systemd on Linux, launchd on macOS, and Task Scheduler on
+//! Windows.
 
 #[cfg(test)]
 mod tests;
@@ -48,6 +48,11 @@ pub enum Error {
     /// A service manager command couldn't run or failed.
     #[error(transparent)]
     Command(#[from] RunCommandError),
+
+    /// The current user's security identifier couldn't be found.
+    #[cfg(windows)]
+    #[error("finding the current user: {0}")]
+    UserSid(std::io::Error),
 
     /// The current user's ID couldn't be found.
     #[error(transparent)]
@@ -143,10 +148,14 @@ enum Host {
         user_id: u32,
     },
 
-    /// The Windows service control manager, with the directory the service logs in.
-    Windows {
-        /// The directory of the service's log file.
-        logs_dir: std::path::PathBuf,
+    /// The Windows Task Scheduler, with the user the task is for and the directory of the
+    /// task's files.
+    TaskScheduler {
+        /// The user, as a security identifier in its string form.
+        user: String,
+
+        /// The directory the task's definition and its log go in.
+        dir: std::path::PathBuf,
     },
 }
 
@@ -164,8 +173,9 @@ impl Host {
                 home: dirs::home_dir().ok_or(Error::NoServiceDir)?,
                 user_id: user_id()?,
             },
-            gr_service_definition::ServiceManager::Windows => Self::Windows {
-                logs_dir: dirs::data_local_dir()
+            gr_service_definition::ServiceManager::TaskScheduler => Self::TaskScheduler {
+                user: current_user_sid()?,
+                dir: dirs::data_local_dir()
                     .ok_or(Error::NoServiceDir)?
                     .join(gr_service_definition::NAME),
             },
@@ -230,7 +240,7 @@ fn apply(
                             run_command(say, execute, "systemctl", &["--user", "stop", &unit_name]);
                     }
                     remove_socket_units(units_dir, &installed_sockets, say, execute)?;
-                    write_service_file(units_dir, &unit, &service.systemd_unit())?;
+                    write_service_file(units_dir, &unit, service.systemd_unit())?;
                     for socket_unit in &socket_units {
                         let path = units_dir.join(&socket_unit.name);
                         write_service_file(units_dir, &path, &socket_unit.text)?;
@@ -307,7 +317,7 @@ fn apply(
                         home.join(format!("Library/Logs/{}.log", gr_service_definition::NAME));
                     // An agent loaded already has to go before the new one can come in.
                     let _ = run_command(say, execute, "launchctl", &["bootout", &target]);
-                    write_service_file(&dir, &plist, &service.launchd_plist(&log))?;
+                    write_service_file(&dir, &plist, service.launchd_plist(&log))?;
                     run_command(
                         say,
                         execute,
@@ -327,64 +337,43 @@ fn apply(
                 }
             }
         }
-        Host::Windows { logs_dir } => {
+        Host::TaskScheduler { user, dir } => {
             let name = gr_service_definition::NAME;
+            let task = dir.join(format!("{name}.task.xml"));
+            let task_arg = task.display().to_string();
             match action {
                 Action::Install { .. } => {
                     let service = definition(false)?;
                     if service.sockets.is_some() {
                         return Err(Error::SocketActivationUnsupported);
                     }
-                    let log = logs_dir.join(format!("{name}.log"));
-                    std::fs::create_dir_all(logs_dir).map_err(|error| FileError {
-                        path: logs_dir.clone(),
-                        error,
-                    })?;
-                    let command_line = service.windows_command_line(&log);
-                    // `sc` takes each setting as a name that ends in `=` and then its value.
-                    let settings = ["binPath=", &command_line, "start=", "auto"];
-                    // A service that is there is stopped and changed: one that was deleted
-                    // while it ran would hold its name until it is gone.
-                    if run_command(say, execute, "sc", &["query", name]).is_ok() {
-                        // `net stop` waits for the stop, which `sc stop` doesn't; a service
-                        // that isn't running is fine to change all the same.
-                        let _ = run_command(say, execute, "net", &["stop", name]);
-                        let mut args = vec!["config", name];
-                        args.extend(settings);
-                        run_command(say, execute, "sc", &args)?;
-                    } else {
-                        let mut args = vec!["create", name];
-                        args.extend(settings);
-                        run_command(say, execute, "sc", &args)?;
-                    }
-                    let description = "git-reflector: a git proxy for git over SSH";
-                    run_command(say, execute, "sc", &["description", name, description])?;
-                    // A reflector that ends badly is started again, whether it went without
-                    // a word or said it stopped with an error.
-                    let restarts = "restart/5000/restart/5000/restart/60000";
-                    let failure = ["failure", name, "reset=", "86400", "actions=", restarts];
-                    run_command(say, execute, "sc", &failure)?;
-                    run_command(say, execute, "sc", &["failureflag", name, "1"])?;
-                    run_command(say, execute, "sc", &["start", name])?;
-                    say(format!("installed the service {name}"));
+                    let log = dir.join(format!("{name}.log"));
+                    let xml = service.task_scheduler_xml(user, &log);
+                    write_service_file(dir, &task, utf16_with_mark(&xml))?;
+                    // A reflector that runs is ended before its task is replaced; one that
+                    // doesn't, or a task that isn't there yet, is fine all the same.
+                    let _ = run_command(say, execute, "schtasks", &["/End", "/TN", name]);
+                    let create = ["/Create", "/TN", name, "/XML", &task_arg, "/F"];
+                    run_command(say, execute, "schtasks", &create)?;
+                    run_command(say, execute, "schtasks", &["/Run", "/TN", name])?;
+                    say(format!(
+                        "installed the task {name}, from {}",
+                        task.display()
+                    ));
                     say(format!("logs: {}", log.display()));
-                    say(
-                        "the service runs as the system: key files work, and keys in your SSH \
-                         agent and `git-reflector control` from your account don't reach it. To \
-                         run it as yourself, set its log-on account in services.msc."
-                            .to_owned(),
-                    );
+                    say("the task starts when you log on, and ends when you log off".to_owned());
                 }
                 Action::Uninstall => {
-                    // A service that isn't running, or isn't there, is fine to remove.
-                    let _ = run_command(say, execute, "net", &["stop", name]);
-                    let _ = run_command(say, execute, "sc", &["delete", name]);
-                    say(format!("removed the service {name}"));
+                    // A task that isn't running, or isn't there, is fine to remove.
+                    let _ = run_command(say, execute, "schtasks", &["/End", "/TN", name]);
+                    let _ = run_command(say, execute, "schtasks", &["/Delete", "/TN", name, "/F"]);
+                    remove_service_file(&task)?;
+                    say(format!("removed the task {name}"));
                 }
                 Action::Status => {
-                    // `query` exits non-zero for a service that isn't there, which is still
-                    // an answer.
-                    let _ = run_command(say, execute, "sc", &["query", name]);
+                    // A task that isn't there is still an answer.
+                    let query = ["/Query", "/TN", name, "/V", "/FO", "LIST"];
+                    let _ = run_command(say, execute, "schtasks", &query);
                 }
             }
         }
@@ -482,17 +471,37 @@ fn definition(
     })
 }
 
-/// Writes `text` to the service file at `path`, in `dir`.
+/// The security identifier of the user this process runs as, in its string form.
+#[cfg(windows)]
+fn current_user_sid() -> Result<String, Error> {
+    let user = gr_windows_sid::current_user().map_err(Error::UserSid)?;
+    Ok(user.as_str().to_owned())
+}
+
+/// No security identifier: there are none on this platform, nor a Task Scheduler to want one.
+#[cfg(not(windows))]
+fn current_user_sid() -> Result<String, Error> {
+    Err(Error::Unsupported)
+}
+
+/// `text` as Task Scheduler writes its own files: in UTF-16, low byte first, after the mark
+/// that says so.
+fn utf16_with_mark(text: &str) -> Vec<u8> {
+    let units = std::iter::once(0xFEFF).chain(text.encode_utf16());
+    units.flat_map(u16::to_le_bytes).collect()
+}
+
+/// Writes `content` to the service file at `path`, in `dir`.
 fn write_service_file(
     dir: &std::path::Path,
     path: &std::path::Path,
-    text: &str,
+    content: impl AsRef<[u8]>,
 ) -> Result<(), FileError> {
     std::fs::create_dir_all(dir).map_err(|error| FileError {
         path: dir.to_owned(),
         error,
     })?;
-    std::fs::write(path, text).map_err(|error| FileError {
+    std::fs::write(path, content).map_err(|error| FileError {
         path: path.to_owned(),
         error,
     })

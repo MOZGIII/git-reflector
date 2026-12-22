@@ -1,6 +1,6 @@
-//! The reflector as a service, in the service manager's terms: the text of a systemd user unit
-//! on Linux and of a launchd agent on macOS, which run it as a service of the user's own, and
-//! the command line of a Windows service.
+//! The reflector as a service of the user's own, in the terms of what runs it: the text of a
+//! systemd user unit on Linux, of a launchd agent on macOS, and of a Task Scheduler task on
+//! Windows.
 
 /// The service's name: the systemd unit's, and the launchd agent's label.
 pub const NAME: &str = "git-reflector";
@@ -14,8 +14,8 @@ pub enum ServiceManager {
     /// launchd, running agents in the user's session.
     Launchd,
 
-    /// The Windows service control manager, running services of the system.
-    Windows,
+    /// The Windows Task Scheduler, running a task when the user logs on.
+    TaskScheduler,
 }
 
 impl ServiceManager {
@@ -26,7 +26,7 @@ impl ServiceManager {
         } else if cfg!(target_os = "macos") {
             Some(Self::Launchd)
         } else if cfg!(windows) {
-            Some(Self::Windows)
+            Some(Self::TaskScheduler)
         } else {
             None
         }
@@ -241,9 +241,13 @@ impl Definition {
 }
 
 impl Definition {
-    /// The command line of the Windows service, which logs to `log`: the binary and its
-    /// arguments, each quoted as Windows programs take theirs apart.
-    pub fn windows_command_line(&self, log: &std::path::Path) -> String {
+    /// The Task Scheduler task that runs the service for the user `user`, a security
+    /// identifier in its string form, logging to `log`. The task starts when the user logs
+    /// on, and is started again a minute after the reflector ends badly.
+    ///
+    /// The reflector is a console program, and a task in the user's session would show its
+    /// console as a window. `conhost --headless` gives it a console that has none.
+    pub fn task_scheduler_xml(&self, user: &str, log: &std::path::Path) -> String {
         let args = [
             self.exe.display().to_string(),
             "--config".to_owned(),
@@ -251,10 +255,55 @@ impl Definition {
             "--log-file".to_owned(),
             log.display().to_string(),
             "serve".to_owned(),
-            "--windows-service".to_owned(),
         ];
         let quoted: Vec<String> = args.iter().map(|arg| windows_quote(arg)).collect();
-        quoted.join(" ")
+        let arguments = xml_escape(&format!("--headless {}", quoted.join(" ")));
+        let user = xml_escape(user);
+        // The parts in the order Task Scheduler writes them itself.
+        indoc::formatdoc!(
+            r#"
+            <?xml version="1.0" encoding="UTF-16"?>
+            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <RegistrationInfo>
+                <Description>git-reflector: a git proxy for git over SSH</Description>
+              </RegistrationInfo>
+              <Triggers>
+                <LogonTrigger>
+                  <Enabled>true</Enabled>
+                  <UserId>{user}</UserId>
+                </LogonTrigger>
+              </Triggers>
+              <Principals>
+                <Principal id="Author">
+                  <UserId>{user}</UserId>
+                  <LogonType>InteractiveToken</LogonType>
+                  <RunLevel>LeastPrivilege</RunLevel>
+                </Principal>
+              </Principals>
+              <Settings>
+                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+                <AllowHardTerminate>true</AllowHardTerminate>
+                <StartWhenAvailable>true</StartWhenAvailable>
+                <AllowStartOnDemand>true</AllowStartOnDemand>
+                <Enabled>true</Enabled>
+                <Hidden>false</Hidden>
+                <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+                <RestartOnFailure>
+                  <Interval>PT1M</Interval>
+                  <Count>999</Count>
+                </RestartOnFailure>
+              </Settings>
+              <Actions Context="Author">
+                <Exec>
+                  <Command>conhost.exe</Command>
+                  <Arguments>{arguments}</Arguments>
+                </Exec>
+              </Actions>
+            </Task>
+            "#
+        )
     }
 
     /// The part of the launchd agent that has launchd listen for the service, if it is to:
@@ -576,7 +625,7 @@ mod tests {
     }
 
     #[test]
-    fn the_windows_command_line_quotes_what_needs_it() {
+    fn the_task_scheduler_task_quotes_what_needs_it() {
         for (arg, quoted) in [
             ("plain", "plain"),
             (r"C:\dir\file", r"C:\dir\file"),
@@ -595,11 +644,33 @@ mod tests {
             stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
             sockets: None,
         };
-        let log = std::path::Path::new(r"C:\Logs\git-reflector.log");
-        assert_eq!(
-            definition.windows_command_line(log),
-            r#""C:\Program Files\git-reflector\git-reflector.exe" --config "C:\Users\a b\AppData\Roaming\git-reflector\config.toml" --log-file C:\Logs\git-reflector.log serve --windows-service"#
+        let log = std::path::Path::new(r"C:\Logs\git reflector.log");
+        let task = definition.task_scheduler_xml("S-1-5-21-1-2-3-1001", log);
+        assert!(
+            task.starts_with("<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task "),
+            "{task}"
         );
+        // The user it starts for at logon is the user it runs as.
+        assert_eq!(
+            task.matches("<UserId>S-1-5-21-1-2-3-1001</UserId>").count(),
+            2
+        );
+        assert!(
+            task.contains("      <Command>conhost.exe</Command>\n"),
+            "{task}"
+        );
+        // The command line, quoted for Windows and then for XML.
+        let arguments = concat!(
+            "      <Arguments>--headless ",
+            r"&quot;C:\Program Files\git-reflector\git-reflector.exe&quot; --config ",
+            r"&quot;C:\Users\a b\AppData\Roaming\git-reflector\config.toml&quot; --log-file ",
+            r"&quot;C:\Logs\git reflector.log&quot; serve</Arguments>",
+        );
+        assert!(task.contains(arguments), "{task}");
+        // It runs for as long as it likes, and comes back if it ends badly.
+        assert!(task.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+        assert!(task.contains("<RestartOnFailure>\n      <Interval>PT1M</Interval>"));
+        assert!(task.ends_with("</Task>\n"));
     }
 
     #[test]

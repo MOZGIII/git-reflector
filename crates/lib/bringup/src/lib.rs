@@ -493,10 +493,9 @@ pub enum RunError {
     End(#[from] EndError),
 }
 
-/// Runs a reflector from [`start`] to its end. Stop signals stop it, and so does `stop` once
-/// it is cancelled, for a stop that is asked for by other means than a signal:
-/// [`gr_shutdown_signals::watch`] turns either into a graceful stop and a forced one, with
-/// `grace` between the two at most.
+/// Runs a reflector from [`start`] to its end. Stop signals stop it, as
+/// [`gr_shutdown_signals::watch`] turns them into a graceful stop and a forced one, with `grace`
+/// between the two at most.
 pub async fn run(
     config_path: std::path::PathBuf,
     loaded: Loaded,
@@ -504,14 +503,12 @@ pub async fn run(
     version: &str,
     sockets: gr_socket_activation::Sockets,
     grace: gr_nonzero_duration::NonZeroDuration,
-    stop: tokio_util::sync::CancellationToken,
 ) -> Result<(), RunError> {
     let shutdown = gr_ssh_server::ShutdownTokens::default();
     let signals = tokio::spawn(gr_shutdown_signals::watch(
         shutdown.drain.clone(),
         shutdown.abort.clone(),
         grace,
-        stop,
     ));
     let started = start(config_path, loaded, listen, version, sockets, shutdown).await;
     let ended = match started {
