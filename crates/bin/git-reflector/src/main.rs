@@ -887,13 +887,15 @@ fn check(
                                 .join(", "),
                         };
                         let changes = [
-                            ("create", push_rule.create),
-                            ("update", push_rule.update),
-                            ("delete", push_rule.delete),
+                            ("create", gr_policy::access::RefChange::Create),
+                            ("update", gr_policy::access::RefChange::Update),
+                            ("delete", gr_policy::access::RefChange::Delete),
                         ];
                         let allowed: Vec<&str> = changes
                             .into_iter()
-                            .filter_map(|(change, allowed)| allowed.then_some(change))
+                            .filter_map(|(word, change)| {
+                                push_rule.changes.allows(change).then_some(word)
+                            })
                             .collect();
                         println!("  push: {refs}: {}", allowed.join(", "));
                     }

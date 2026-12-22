@@ -194,7 +194,11 @@ impl ConfigReload {
             .map(|key| key.fingerprint(ssh_key::HashAlg::Sha256))
             .collect();
         control.unknown_keys.forget_known(&known);
-        let settings = gr_control_bringup::settings(self.config_path.as_path(), file);
+        let settings = gr_control_bringup::settings(
+            self.config_path.as_path(),
+            file,
+            &self.config.borrow().policy.access,
+        );
         control.store.set_settings(settings);
     }
 
@@ -370,7 +374,7 @@ pub async fn start(
         (None, None) => None,
     };
     let control_parts = || gr_control_bringup::Parts {
-        settings: gr_control_bringup::settings(config_path.as_path(), &file),
+        settings: gr_control_bringup::settings(config_path.as_path(), &file, &config.policy.access),
         metrics: gr_control_http::Metrics {
             content_type: gr_metrics_prometheus::CONTENT_TYPE,
             render: std::sync::Arc::new({

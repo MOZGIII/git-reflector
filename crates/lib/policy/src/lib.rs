@@ -363,10 +363,10 @@ mod tests {
                     url: "git@github.com:myorg/backend".parse().unwrap(),
                     allows: crate::access::Allows::FetchAndPush(crate::access::PushRules(
                         Vec1::from_one(crate::access::PushRule {
-                            delete: false,
-                            ..crate::access::PushRule::anything(crate::access::RefFilter::Matching(
-                                Vec1::from_one("refs/heads/agent/*".parse().unwrap()),
-                            ))
+                            refs: crate::access::RefFilter::Matching(Vec1::from_one(
+                                "refs/heads/agent/*".parse().unwrap(),
+                            )),
+                            changes: crate::access::Changes::new(true, true, false).unwrap(),
                         }),
                     )),
                     upstream_credential: "me",

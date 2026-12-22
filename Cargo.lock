@@ -1133,6 +1133,8 @@ dependencies = [
  "gr-control-transfers",
  "gr-control-unknown-keys",
  "gr-nonzero-duration",
+ "gr-policy",
+ "gr-ssh-client-core",
  "rand",
  "thiserror",
  "tokio",

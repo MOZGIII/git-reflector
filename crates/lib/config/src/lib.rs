@@ -857,14 +857,11 @@ fn parse_push_entry(entry: file::PushEntry) -> Result<gr_policy::access::PushRul
         (Some(_), _, _) => return Err(PushError::WriteAndItsParts),
     };
     let delete = raw.delete.unwrap_or(true);
-    if !(create || update || delete) {
-        return Err(PushError::AllowsNothing);
-    }
+    let changes =
+        gr_policy::access::Changes::new(create, update, delete).ok_or(PushError::AllowsNothing)?;
     Ok(gr_policy::access::PushRule {
         refs: matching(&raw.refs)?,
-        create,
-        update,
-        delete,
+        changes,
     })
 }
 

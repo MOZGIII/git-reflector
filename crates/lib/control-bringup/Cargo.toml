@@ -14,6 +14,7 @@ gr-control-store = { workspace = true }
 gr-control-transfers = { workspace = true }
 gr-control-unknown-keys = { workspace = true }
 gr-nonzero-duration = { workspace = true }
+gr-policy = { workspace = true }
 
 rand = { workspace = true }
 thiserror = { workspace = true }
@@ -21,6 +22,8 @@ tokio = { workspace = true, features = ["rt"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
+gr-ssh-client-core = { workspace = true }
+
 tokio = { workspace = true, features = ["macros", "rt"] }
 toml = { workspace = true }
 

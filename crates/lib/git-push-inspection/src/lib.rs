@@ -289,8 +289,8 @@ mod tests {
             ),
         };
         let rule = gr_policy::access::PushRule {
-            delete: allow_delete,
-            ..gr_policy::access::PushRule::anything(refs)
+            refs,
+            changes: gr_policy::access::Changes::new(true, true, allow_delete).unwrap(),
         };
         gr_policy::access::PushRules(vec![rule].try_into().unwrap())
     }
@@ -402,9 +402,7 @@ mod tests {
         let only = |create, update, delete| {
             let rule = gr_policy::access::PushRule {
                 refs: gr_policy::access::RefFilter::Any,
-                create,
-                update,
-                delete,
+                changes: gr_policy::access::Changes::new(create, update, delete).unwrap(),
             };
             gr_policy::access::PushRules(vec![rule].try_into().unwrap())
         };

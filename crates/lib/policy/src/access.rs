@@ -74,14 +74,8 @@ pub struct PushRule {
     /// The refs it is for.
     pub refs: RefFilter,
 
-    /// Whether a push may create one of them.
-    pub create: bool,
-
-    /// Whether a push may move one of them.
-    pub update: bool,
-
-    /// Whether a push may delete one of them.
-    pub delete: bool,
+    /// What a push may do to one of them.
+    pub changes: Changes,
 }
 
 impl PushRule {
@@ -89,9 +83,48 @@ impl PushRule {
     pub fn anything(refs: RefFilter) -> Self {
         Self {
             refs,
-            create: true,
-            update: true,
-            delete: true,
+            changes: Changes::ALL,
+        }
+    }
+}
+
+/// What a push may do to a ref: at least one of creating it, moving it and deleting it. A
+/// rule that lets a push do none of them can't be said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Changes {
+    /// Whether a push may create the ref.
+    create: bool,
+
+    /// Whether a push may move the ref.
+    update: bool,
+
+    /// Whether a push may delete the ref.
+    delete: bool,
+}
+
+impl Changes {
+    /// All three.
+    pub const ALL: Self = Self {
+        create: true,
+        update: true,
+        delete: true,
+    };
+
+    /// These of the three, if they are any.
+    pub fn new(create: bool, update: bool, delete: bool) -> Option<Self> {
+        (create || update || delete).then_some(Self {
+            create,
+            update,
+            delete,
+        })
+    }
+
+    /// Whether `change` is one of them.
+    pub fn allows(self, change: RefChange) -> bool {
+        match change {
+            RefChange::Create => self.create,
+            RefChange::Update => self.update,
+            RefChange::Delete => self.delete,
         }
     }
 }
@@ -161,16 +194,14 @@ impl PushRules {
     pub fn check(&self, refname: &crate::RefName, change: RefChange) -> Result<(), RefUpdateError> {
         let rule = self.0.iter().find(|rule| rule.refs.takes(refname));
         let rule = rule.ok_or_else(|| RefUpdateError::Ref(refname.clone()))?;
-        let (allowed, refused): (_, fn(crate::RefName) -> RefUpdateError) = match change {
-            RefChange::Create => (rule.create, RefUpdateError::Create),
-            RefChange::Update => (rule.update, RefUpdateError::Update),
-            RefChange::Delete => (rule.delete, RefUpdateError::Delete),
-        };
-        if allowed {
-            Ok(())
-        } else {
-            Err(refused(refname.clone()))
+        if rule.changes.allows(change) {
+            return Ok(());
         }
+        Err(match change {
+            RefChange::Create => RefUpdateError::Create(refname.clone()),
+            RefChange::Update => RefUpdateError::Update(refname.clone()),
+            RefChange::Delete => RefUpdateError::Delete(refname.clone()),
+        })
     }
 }
 
@@ -213,19 +244,30 @@ mod tests {
         crate::access::RefFilter::Matching(Vec1::from_one(glob.parse().unwrap()))
     }
 
+    #[test]
+    fn changes_are_at_least_one() {
+        assert_eq!(crate::access::Changes::new(false, false, false), None);
+        assert_eq!(
+            crate::access::Changes::new(true, true, true),
+            Some(crate::access::Changes::ALL)
+        );
+        let only_delete = crate::access::Changes::new(false, false, true).unwrap();
+        assert!(only_delete.allows(crate::access::RefChange::Delete));
+        assert!(!only_delete.allows(crate::access::RefChange::Create));
+        assert!(!only_delete.allows(crate::access::RefChange::Update));
+    }
+
     /// Rules that let a push do anything to agent branches, only move `main`, and only delete
     /// the other branches.
     fn rules() -> crate::access::PushRules {
         let agent = crate::access::PushRule::anything(matching("refs/heads/agent/*"));
         let main = crate::access::PushRule {
-            create: false,
-            delete: false,
-            ..crate::access::PushRule::anything(matching("refs/heads/main"))
+            refs: matching("refs/heads/main"),
+            changes: crate::access::Changes::new(false, true, false).unwrap(),
         };
         let rest = crate::access::PushRule {
-            create: false,
-            update: false,
-            ..crate::access::PushRule::anything(matching("refs/heads/*"))
+            refs: matching("refs/heads/*"),
+            changes: crate::access::Changes::new(false, false, true).unwrap(),
         };
         crate::access::PushRules(Vec1::from_head_and_tail(agent, [main, rest]))
     }

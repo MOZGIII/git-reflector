@@ -8,8 +8,8 @@ fn rules() -> gr_policy::access::PushRules {
             .unwrap(),
     );
     let rule = gr_policy::access::PushRule {
-        delete: false,
-        ..gr_policy::access::PushRule::anything(refs)
+        refs,
+        changes: gr_policy::access::Changes::new(true, true, false).unwrap(),
     };
     gr_policy::access::PushRules(vec![rule].try_into().unwrap())
 }

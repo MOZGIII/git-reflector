@@ -119,17 +119,22 @@ pub fn start_on(listener: gr_control_socket::Listener, version: &str, parts: Par
 }
 
 /// The settings that `file`, the configuration file at `config_path` as it is written, has.
+/// The access rules are shown as `access` has them, the rules the file's were checked into:
+/// the state shows the reading of them that is in use, and has no reading of its own.
 pub fn settings(
     config_path: &std::path::Path,
     file: &gr_config::file::Config,
+    access: &[gr_policy::access::Rule<std::sync::Arc<gr_config::credential::Chain>>],
 ) -> gr_control_state::Settings {
-    let rule = |rule: &gr_config::file::Repository| gr_control_state::RepositoryRule {
-        identities: rule.identities.clone(),
-        url: rule.url.clone(),
-        upstream_credential: rule.upstream_credential.clone(),
-        fetch: rule.fetch.unwrap_or(true),
-        push: shown_push(rule.push.as_ref()),
-        confirm: rule.confirm,
+    let rule = |rule: &gr_policy::access::Rule<std::sync::Arc<gr_config::credential::Chain>>| {
+        gr_control_state::RepositoryRule {
+            identities: rule.identities.iter().map(ToString::to_string).collect(),
+            url: rule.url.to_string(),
+            upstream_credential: rule.upstream_credential.name.to_string(),
+            fetch: rule.allows.fetch(),
+            push: shown_push(rule.allows.push()),
+            confirm: rule.confirm.then_some(true),
+        }
     };
     let rewrite = |rewrite: &gr_config::file::Rewrite| gr_control_state::Rewrite {
         path: rewrite.path.clone(),
@@ -140,7 +145,7 @@ pub fn settings(
     gr_control_state::Settings {
         config_file: config_path.display().to_string(),
         identities: file.identities.clone(),
-        repositories: file.repositories.iter().map(rule).collect(),
+        repositories: access.iter().map(rule).collect(),
         rewrites: file.rewrites.iter().map(rewrite).collect(),
         hosts: hosts
             .map(|(name, host)| (name.clone(), shown_host(host)))
@@ -156,28 +161,22 @@ pub fn settings(
     }
 }
 
-/// What a rule's `push` in a configuration file lets a push do, as the state shows it: every
-/// entry in full, with what it leaves out said.
-fn shown_push(push: Option<&gr_config::file::Push>) -> Vec<gr_control_state::PushRule> {
-    let anything = |refs: Vec<String>| gr_control_state::PushRule {
-        refs,
-        create: true,
-        update: true,
-        delete: true,
+/// What a rule lets a push do, as the state shows it: every entry in full.
+fn shown_push(push: gr_policy::access::Pushing<'_>) -> Vec<gr_control_state::PushRule> {
+    let rules = match push {
+        gr_policy::access::Pushing::NotAllowed => return Vec::new(),
+        gr_policy::access::Pushing::Allowed(rules) => rules,
     };
-    let entries = match push {
-        None | Some(gr_config::file::Push::Any(false)) => return Vec::new(),
-        Some(gr_config::file::Push::Any(true)) => return vec![anything(vec!["*".to_owned()])],
-        Some(gr_config::file::Push::Rules(entries)) => entries,
-    };
-    let shown = entries.iter().map(|entry| match entry {
-        gr_config::file::PushEntry::Refs(glob) => anything(vec![glob.clone()]),
-        gr_config::file::PushEntry::Rule(rule) => gr_control_state::PushRule {
-            refs: rule.refs.clone(),
-            create: rule.write.or(rule.create).unwrap_or(true),
-            update: rule.write.or(rule.update).unwrap_or(true),
-            delete: rule.delete.unwrap_or(true),
+    let shown = rules.0.iter().map(|rule| gr_control_state::PushRule {
+        refs: match &rule.refs {
+            gr_policy::access::RefFilter::Any => vec!["*".to_owned()],
+            gr_policy::access::RefFilter::Matching(globs) => {
+                globs.iter().map(|glob| glob.as_str().to_owned()).collect()
+            }
         },
+        create: rule.changes.allows(gr_policy::access::RefChange::Create),
+        update: rule.changes.allows(gr_policy::access::RefChange::Update),
+        delete: rule.changes.allows(gr_policy::access::RefChange::Delete),
     });
     shown.collect()
 }
@@ -289,12 +288,49 @@ mod tests {
             "#,
         )
         .unwrap();
-        let settings = super::settings(std::path::Path::new("/etc/gr/config.toml"), &file);
+        // The rules are shown as the checked ones have them, and the file's own aren't read.
+        let refs = |glob: &str| {
+            let globs = vec![glob.parse().unwrap()].try_into().unwrap();
+            gr_policy::access::RefFilter::Matching(globs)
+        };
+        let checked = gr_policy::access::PushRules(
+            vec![
+                gr_policy::access::PushRule::anything(refs("refs/heads/agent/*")),
+                gr_policy::access::PushRule {
+                    refs: refs("refs/heads/main"),
+                    changes: gr_policy::access::Changes::new(false, true, false).unwrap(),
+                },
+                gr_policy::access::PushRule {
+                    refs: refs("refs/tags/*"),
+                    changes: gr_policy::access::Changes::new(false, false, true).unwrap(),
+                },
+            ]
+            .try_into()
+            .unwrap(),
+        );
+        let access = [gr_policy::access::Rule {
+            identities: vec!["alice".parse().unwrap()].try_into().unwrap(),
+            url: "git@github.com:org/*".parse().unwrap(),
+            allows: gr_policy::access::Allows::Push(checked),
+            upstream_credential: std::sync::Arc::new(gr_config::credential::Chain {
+                name: "me".parse().unwrap(),
+                credentials: vec![gr_ssh_client_core::Credential::Agent(
+                    gr_ssh_client_core::AgentKeySelector::Any,
+                )]
+                .try_into()
+                .unwrap(),
+            }),
+            confirm: true,
+        }];
+        let settings = super::settings(std::path::Path::new("/etc/gr/config.toml"), &file, &access);
         assert_eq!(settings.config_file, "/etc/gr/config.toml");
         assert_eq!(settings.identities["alice"], ["ssh-ed25519 AAAA alice"]);
         let rule = &settings.repositories[0];
         assert!(!rule.fetch);
         assert_eq!(rule.confirm, Some(true));
+        assert_eq!(rule.identities, ["alice"]);
+        assert_eq!(rule.url, "git@github.com:org/*");
+        assert_eq!(rule.upstream_credential, "me");
         // Every entry is shown in full, with what it leaves out said.
         let push = |refs: &str, create, update, delete| gr_control_state::PushRule {
             refs: vec![refs.to_owned()],
