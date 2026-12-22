@@ -97,7 +97,7 @@ fn an_idle_connection_doesnt_hold_a_stop_up() {
         return;
     };
     let mut reflector = world.reflector();
-    let mut idle = world.ssh("alice", &reflector, &["-N"]).hold(&world);
+    let mut idle = world.ssh("alice", &reflector, &["-N"]).hold();
     pause(1000);
     reflector.signal("TERM");
     let prompt = std::time::Duration::from_secs(5);

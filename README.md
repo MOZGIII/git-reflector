@@ -450,36 +450,32 @@ Property tests check the matchers, parsers and push inspector over generated inp
 to both the inspector and a real `git receive-pack`: git must read no ref update the inspector
 didn't check.
 
-`GR_E2E=1 cargo test -p gr-e2e` runs the end-to-end tests, the whole path: stock `git` and `ssh`
-→ reflector → an OpenSSH upstream, logged in through a real `ssh-agent`. The tests run on the
-host and what they test runs in Docker: each test has a throwaway container of its own, with the
-upstream, the agent, the clients and the debug build of the binary in it, so any one runs by
-itself, as in `GR_E2E=1 cargo test -p gr-e2e signed_push`, and all of them run side by side.
-Without `GR_E2E=1`, or where there is no Docker, they say so and pass. The binary is the
-workspace's debug build, or the one `GIT_REFLECTOR_BIN` names, and has to be one that runs on
-Debian trixie. They cover clone, fetch, protocol v0 and v2,
-shallow clones, pushes, signed pushes, ref rules, deletions, key-file credentials, a wrong agent
-key, known_hosts and pinned host keys, case-sensitive paths, no shell, exec, forwarding or sftp,
-path and quote injection, live config reload, post-quantum-only key exchange, the limits, the
-metrics and the audit log.
+`GR_E2E=true cargo test` runs the end-to-end tests along with the rest. The tests run on the host
+and what they test runs in Docker: each test has a throwaway container of its own, so any one
+runs by itself, as in `GR_E2E=true cargo test signed_push`, and all of them run side by side.
+Without `GR_E2E=true`, or where there is no Docker, they say so and pass. They test the workspace's
+debug build of the binary, which they build first, or the one `GIT_REFLECTOR_BIN` names; it has
+to be one that runs on Debian. They are in `crates/lib/e2e/tests`:
 
-`test/pq-interop-in-docker.sh [binary]` checks post-quantum interop with OpenSSH 10.6 or later,
-both ways: ML-DSA host and login keys, upstream logins from a key file and from `ssh-agent`, and
-ML-KEM key exchange.
+- `access`, `lifecycle` and `operations` run the whole path: stock `git` and `ssh` → reflector →
+  an OpenSSH upstream, logged in through a real `ssh-agent`. They cover clone, fetch, protocol
+  v0 and v2, shallow clones, pushes, signed pushes, ref rules, deletions, key-file credentials,
+  a wrong agent key, known_hosts and pinned host keys, paths in another case, no shell, exec,
+  forwarding or sftp, path and quote injection, live config reload, post-quantum-only key
+  exchange, stopping, the limits, the metrics, the control API and the audit log.
+- `post_quantum` checks post-quantum interop with OpenSSH 10.6 or later, in Debian sid, both
+  ways: ML-DSA host and login keys, upstream logins from a key file and from `ssh-agent`, and
+  ML-KEM key exchange.
+- `service` runs `service install`, `status` and `uninstall` against a real systemd, as a user
+  with a user manager of their own: the unit is valid and enabled, the reflector answers on its
+  port, a second install restarts it, systemd restarts a killed one and stops it cleanly, and
+  an uninstall leaves nothing behind. With `--socket-activation`, the sockets are systemd's,
+  each part answers on the one it was handed, a client that comes while the reflector is
+  stopped starts it, and an install without the option goes back. Its containers boot systemd,
+  for which they get `CAP_SYS_ADMIN` and no AppArmor profile.
 
-`test/service-in-docker.sh [binary]` runs `service install`, `status` and `uninstall` against a
-real systemd, as a user with a user manager of their own: the unit is valid and enabled, the
-reflector answers on its port, a second install restarts it, systemd restarts a killed one and
-stops it cleanly, and an uninstall leaves nothing behind. With `--socket-activation`, the sockets
-are systemd's, each part answers on the one it was handed, a client that comes while the
-reflector is stopped starts it, and an install without the option goes back. Its container boots systemd, for which
-it gets `CAP_SYS_ADMIN` and no AppArmor profile.
-
-Both run their tests in a throwaway Debian container. The scripts inside, `test/pq-interop.sh`
-and `test/service.sh`, run as root and add a user, so they refuse to run anywhere else.
-
-`test/service-macos.sh [binary]` is the same test against a real launchd, and runs on a Mac, as
-the user who is logged in, with a binary built there. It installs that user's launch agent
+`test/service-macos.sh [binary]` is the service test against a real launchd, and runs on a Mac,
+as the user who is logged in, with a binary built there. It installs that user's launch agent
 under the reflector's own name, so it refuses to run where one is installed already, keeps its
 configuration and its control socket in a directory of its own under `/tmp`, and takes away
 what it put in place when it ends.

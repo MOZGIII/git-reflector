@@ -28,17 +28,22 @@ impl<'world> Reflector<'world> {
         let host_keys = world
             .bin_with(config, &["host-key", &format!("[127.0.0.1]:{port}")])
             .ok("printing the host keys");
-        world
+        let told = world
             .program("sh")
             .args(["-c", "cat >> \"$0\"", &world.at("client_known_hosts")])
             .run_with_input(&host_keys);
+        assert!(
+            told.success,
+            "telling the clients the host key failed:\n{}",
+            told.text()
+        );
         let log = world.at(&format!("reflector-{port}.log"));
         // Its log goes to a file in the world, where a test reads what it has said so far.
         let serve = "exec \"$0\" --config \"$1\" serve --listen \"$2\" > \"$3\" 2>&1";
         let process = world
             .program("sh")
             .args(["-c", serve, crate::BIN, config, &listen, &log])
-            .hold(world);
+            .hold();
         let reflector = Self {
             world,
             port,

@@ -1,4 +1,32 @@
-//! Programs the tests run in a world: to their end, or held open.
+//! Programs the tests run in a container: to their end, or held open.
+
+/// How long a program that is run to its end may take.
+pub const LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Numbers the programs this test program has left running, for the files that have their
+/// process ids.
+static HELD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// What a program writes to one of its outputs, kept as it comes.
+type Kept = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
+
+/// Keeps what comes on `stream`, read on a thread of its own, until the stream ends.
+fn keep(stream: Option<Box<dyn std::io::Read + Send>>) -> Kept {
+    let kept = Kept::default();
+    let Some(mut stream) = stream else {
+        return kept;
+    };
+    let into = std::sync::Arc::clone(&kept);
+    std::thread::spawn(move || {
+        let mut chunk = [0_u8; 4096];
+        while let Ok(read @ 1..) = std::io::Read::read(&mut stream, &mut chunk) {
+            into.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend_from_slice(&chunk[..read]);
+        }
+    });
+    kept
+}
 
 /// A program about to be run in a world, and what a test does with it.
 #[derive(Debug, Clone)]
@@ -30,15 +58,6 @@ impl Ran {
     /// Everything it wrote, its standard output first.
     pub fn text(&self) -> String {
         format!("{}{}", self.stdout, self.stderr)
-    }
-
-    /// What a program that ended left.
-    fn of(output: &std::process::Output) -> Self {
-        Self {
-            success: output.status.success(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        }
     }
 }
 
@@ -86,16 +105,15 @@ impl Run {
     }
 
     /// Runs it to its end, with nothing on its input.
+    #[track_caller]
     pub fn run(&self) -> Ran {
-        let output = self
-            .command()
-            .stdin(std::process::Stdio::null())
-            .output()
-            .expect("running docker exec");
-        Ran::of(&output)
+        self.run_with_input("")
     }
 
-    /// Runs it to its end with `input` on its input.
+    /// Runs it to its end with `input` on its input. A program that takes longer than
+    /// [`LIMIT`] is given up on, and the test with it: none of them is to take that long, and
+    /// one that hangs would hold its test, and its container, for good.
+    #[track_caller]
     pub fn run_with_input(&self, input: &str) -> Ran {
         let mut child = self
             .command()
@@ -108,8 +126,37 @@ impl Run {
             // A program that ends without reading its input is fine.
             let _ = std::io::Write::write_all(&mut stdin, input.as_bytes());
         }
-        let output = child.wait_with_output().expect("waiting for docker exec");
-        Ran::of(&output)
+        let stdout = keep(child.stdout.take().map(|out| Box::new(out) as _));
+        let stderr = keep(child.stderr.take().map(|err| Box::new(err) as _));
+        let mut status = None;
+        crate::wait_up_to(LIMIT, || {
+            status = child.try_wait().ok().flatten();
+            status.is_some()
+        });
+        let Some(status) = status else {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "{:?} didn't end within {LIMIT:?}:\n{}{}",
+                self.args,
+                Held::text(&stdout),
+                Held::text(&stderr)
+            );
+        };
+        // What it wrote last is read a moment after it has ended.
+        let read = || (Held::text(&stdout), Held::text(&stderr));
+        let mut written = read();
+        crate::wait_up_to(std::time::Duration::from_secs(1), || {
+            let again = read();
+            let settled = again == written;
+            written = again;
+            settled
+        });
+        Ran {
+            success: status.success(),
+            stdout: written.0,
+            stderr: written.1,
+        }
     }
 
     /// Runs it to its end, which is to be a success at `what` it is for. Returns what it wrote
@@ -135,12 +182,12 @@ impl Run {
         text
     }
 
-    /// Starts it in `world` and leaves it running, with its input open and what it writes
-    /// kept.
-    pub fn hold(&self, world: &crate::World) -> Held {
-        // The program's process id in the world is kept in a file, for signals to reach it:
-        // a signal to `docker exec` on the host doesn't.
-        let pid_file = world.at(&format!("held-{}.pid", world.next()));
+    /// Starts it and leaves it running, with its input open and what it writes kept.
+    pub fn hold(&self) -> Held {
+        // The program's process id in the container is kept in a file, for signals to reach
+        // it: a signal to `docker exec` on the host doesn't.
+        let number = HELD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pid_file = format!("/tmp/held-{}-{number}.pid", std::process::id());
         let mut wrapped = self.clone();
         wrapped.args = ["sh", "-c", "echo $$ > \"$0\"; exec \"$@\"", &pid_file]
             .into_iter()
@@ -154,22 +201,6 @@ impl Run {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .expect("running docker exec");
-        let keep = |stream: Option<Box<dyn std::io::Read + Send>>| {
-            let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-            let Some(mut stream) = stream else {
-                return kept;
-            };
-            let into = std::sync::Arc::clone(&kept);
-            std::thread::spawn(move || {
-                let mut chunk = [0_u8; 4096];
-                while let Ok(read @ 1..) = std::io::Read::read(&mut stream, &mut chunk) {
-                    into.lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .extend_from_slice(&chunk[..read]);
-                }
-            });
-            kept
-        };
         let stdout = keep(child.stdout.take().map(|out| Box::new(out) as _));
         let stderr = keep(child.stderr.take().map(|err| Box::new(err) as _));
         Held {
@@ -247,7 +278,11 @@ impl Held {
 
     /// Sends it the signal `name`, such as `TERM`. One that has ended already gets none.
     pub fn signal(&self, name: &str) {
-        let script = format!("kill -{name} \"$(cat \"$0\")\" 2>/dev/null");
+        // The file with its process id is written as it starts, which may be a moment away.
+        let script = format!(
+            "for _ in $(seq 100); do [ -s \"$0\" ] && break; sleep 0.05; done; \
+             kill -{name} \"$(cat \"$0\")\" 2>/dev/null"
+        );
         let _ = self
             .signals
             .clone()

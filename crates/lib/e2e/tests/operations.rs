@@ -7,11 +7,22 @@ const METRICS_PORT: u16 = 9464;
 /// listener and the control API on, tight limits, and a rule that has what bob asks of the
 /// backend confirmed through the control API.
 fn config(world: &gr_e2e::World) -> String {
-    format!(
-        "metrics_listen = \"127.0.0.1:{METRICS_PORT}\"\ncontrol_socket = \"control.sock\"\n\
-         {base}\n[limits]\nconnections = 2\nconnections_per_identity = 1\n\
-         login_timeout_seconds = 2\n\n[[repositories]]\nidentities = [\"bob\"]\n\
-         url = \"{up}/myorg/backend\"\nupstream_credential = \"fallback\"\nconfirm = true\n",
+    indoc::formatdoc!(
+        r#"
+        metrics_listen = "127.0.0.1:{METRICS_PORT}"
+        control_socket = "control.sock"
+        {base}
+        [limits]
+        connections = 2
+        connections_per_identity = 1
+        login_timeout_seconds = 2
+
+        [[repositories]]
+        identities = ["bob"]
+        url = "{up}/myorg/backend"
+        upstream_credential = "fallback"
+        confirm = true
+        "#,
         base = world.config(),
         up = gr_e2e::UPSTREAM,
     )
@@ -25,10 +36,12 @@ fn start(world: &gr_e2e::World) -> gr_e2e::Reflector<'_> {
 
 /// The response to a GET of `path` from the metrics listener, headers and all.
 fn metrics_get(world: &gr_e2e::World, path: &str) -> String {
-    let script = format!(
-        "exec 3<>/dev/tcp/127.0.0.1/{METRICS_PORT}; \
-         printf 'GET %s HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n' '{path}' >&3; \
-         cat <&3"
+    let script = indoc::formatdoc!(
+        r"
+        exec 3<>/dev/tcp/127.0.0.1/{METRICS_PORT}
+        printf 'GET %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' '{path}' >&3
+        cat <&3
+        "
     );
     let ran = world
         .program("timeout")
@@ -70,14 +83,21 @@ fn connections_and_logins_are_limited() {
     // A client that connects and never sends an SSH banner is hung up on.
     let silent = format!("exec 3<>/dev/tcp/127.0.0.1/{port}; cat <&3 >/dev/null");
     let started = std::time::Instant::now();
-    world
+    let hung_up_on = world
         .program("timeout")
         .args(["10", "bash", "-c", &silent])
         .run();
+    let waited = started.elapsed();
+    // It connected, was kept for the time a login gets, which is two seconds here, and no
+    // longer than that.
     assert!(
-        started.elapsed() <= std::time::Duration::from_secs(5),
-        "a silent client kept its connection for {:?}",
-        started.elapsed()
+        hung_up_on.success,
+        "the silent client: {}",
+        hung_up_on.text()
+    );
+    assert!(
+        (std::time::Duration::from_secs(1)..=std::time::Duration::from_secs(5)).contains(&waited),
+        "a silent client kept its connection for {waited:?}"
     );
 
     let mut alices = world.hold_fetch("alice", &reflector, "/up/myorg/backend.git");
@@ -203,7 +223,7 @@ fn the_state_has_transfers_which_can_be_terminated() {
     assert!(state.starts_with(r#"{"type":"snapshot","#), "{state}");
     assert!(state.contains(r#""transfers":{}"#), "{state}");
 
-    let mut follower = control(&["follow"]).hold(&world);
+    let mut follower = control(&["follow"]).hold();
     let held = world.hold_fetch("alice", &reflector, "/up/myorg/backend.git");
     let state = control(&["state"]).ok("the state with a fetch in progress");
     let transfer = first_name(&state, "transfers").expect("a transfer in the state");
@@ -353,7 +373,7 @@ fn the_published_api_description_is_the_one_served() {
     assert!(
         served == published,
         "api/control.openapi.json is not what the reflector serves; run \
-         `GR_UPDATE_OPENAPI=1 cargo test -p git-reflector` to write it anew"
+         `GR_UPDATE_OPENAPI=true cargo test -p git-reflector` to write it anew"
     );
 }
 
@@ -369,14 +389,14 @@ fn requests_to_be_confirmed_wait_for_an_answer() {
         "a request to be confirmed with nobody to ask",
         "nobody is there to ask",
     );
-    let answering = control(&["follow", "--prompts"]).hold(&world);
+    let answering = control(&["follow", "--prompts"]).hold();
     assert!(
         gr_e2e::wait_for(|| answering.stdout().contains(r#""type":"snapshot""#)),
         "the client that answers didn't get its snapshot"
     );
     // Runs bob's fetch and answers its prompt with `answer`. Returns what the fetch wrote.
     let confirmed_fetch = |answer: &str| {
-        let mut asking = fetch().hold(&world);
+        let mut asking = fetch().hold();
         let mut prompt = None;
         gr_e2e::wait_for(|| {
             prompt = first_name(&control(&["state"]).run().stdout, "prompts");
