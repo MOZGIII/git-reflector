@@ -410,6 +410,12 @@ STATE=$(control state 2>&1 || true)
 if grep -q "\"unknown_keys\":{\"1\":{\"key\":\"$(cut -d' ' -f1,2 "$W/stranger.pub")\"" <<<"$STATE" && grep -q '"last_user":"git"' <<<"$STATE"; then
   ok "the key it offered is in the state"
 else bad "the unknown key isn't in the state"; echo "       $STATE"; fi
+# The description in the repository, for clients that aren't built from this code, is the one
+# this binary serves, whatever order the two have their keys in.
+PUBLISHED=$(dirname "$0")/../api/control.openapi.json
+if diff <(control openapi | jq -S .) <(jq -S . "$PUBLISHED") > "$W/openapi.diff" 2>&1; then
+  ok "the published API description is the one the reflector serves"
+else bad "the published API description differs from what the reflector serves"; head -20 "$W/openapi.diff" | sed 's/^/       /'; fi
 if control metrics 2>/dev/null | grep -q '^git_reflector_requests_total{service="git-upload-pack",decision="allow",identity="alice"} [1-9]'; then
   ok "the metrics are on the control socket too"
 else bad "the metrics over the control API"; fi

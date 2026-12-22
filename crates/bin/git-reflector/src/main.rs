@@ -193,6 +193,9 @@ enum ControlCommand {
     /// Prints the reflector's metrics as they are now, in the Prometheus text format.
     Metrics,
 
+    /// Prints the description of the control API that the reflector serves, as OpenAPI JSON.
+    Openapi,
+
     /// Stops keeping a key that belongs to no identity.
     ForgetKey {
         /// The unknown key's name, as the state has it.
@@ -691,6 +694,11 @@ fn control(
                     .lock()
                     .write_all(page.as_bytes())
                     .map_err(ControlCommandError::Output)?;
+            }
+            ControlCommand::Openapi => {
+                let description = client.openapi().await?;
+                let mut out = std::io::stdout().lock();
+                writeln!(out, "{description}").map_err(ControlCommandError::Output)?;
             }
             ControlCommand::ForgetKey { id } => client.forget_unknown_key(id).await?,
             ControlCommand::Answer { id, answer } => {

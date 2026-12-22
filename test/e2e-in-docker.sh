@@ -7,6 +7,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$(realpath "${1:-$HERE/target/debug/git-reflector}")
 exec docker run --rm \
   -v "$HERE/test:/test:ro" \
+  -v "$HERE/api:/api:ro" \
   -v "$BIN:/usr/local/bin/git-reflector:ro" \
   debian:trixie bash -c '
     set -e
@@ -14,6 +15,6 @@ exec docker run --rm \
       > /run/git-reflector-test-sandbox
     apt-get update -qq >/dev/null
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-      git openssh-server openssh-client openssh-sftp-server ca-certificates >/dev/null
+      git openssh-server openssh-client openssh-sftp-server ca-certificates jq >/dev/null
     /test/e2e.sh /usr/local/bin/git-reflector
   '

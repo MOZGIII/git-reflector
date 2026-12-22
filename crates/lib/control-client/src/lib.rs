@@ -188,6 +188,21 @@ impl Client {
         Ok(String::from_utf8_lossy(&body).into_owned())
     }
 
+    /// The description of the API as the reflector serves it, as OpenAPI JSON.
+    pub async fn openapi(&self) -> Result<String, Error> {
+        let response = self
+            .request(
+                hyper::Method::GET,
+                target(gr_control_http_types::OPENAPI_PATH),
+            )
+            .await?;
+        let response = Self::success(response).await?;
+        let body = http_body_util::BodyExt::collect(response.into_body())
+            .await?
+            .to_bytes();
+        Ok(String::from_utf8_lossy(&body).into_owned())
+    }
+
     /// The reflector's state, and then every change to it. With `answers_prompts`, requests
     /// that are to be confirmed wait for an answer for as long as the stream is open.
     pub async fn follow_state(&self, answers_prompts: bool) -> Result<StateStream, Error> {
