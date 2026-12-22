@@ -944,12 +944,14 @@ name = "git-reflector"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "envfury",
  "gr-absolute-path",
  "gr-bringup",
  "gr-client-git-config",
  "gr-config-bringup",
  "gr-config-loader",
  "gr-control-client",
+ "gr-control-http",
  "gr-control-http-types",
  "gr-control-state",
  "gr-nonzero-duration",
@@ -1163,7 +1165,6 @@ version = "0.1.0"
 dependencies = [
  "aide",
  "axum",
- "envfury",
  "futures",
  "gr-control-http-types",
  "gr-control-prompts",

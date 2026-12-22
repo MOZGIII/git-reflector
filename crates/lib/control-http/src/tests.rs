@@ -504,25 +504,3 @@ async fn the_connections_end_with_the_server() {
         .await
         .expect("the answerer outlived the server");
 }
-
-/// The description as the repository publishes it, for clients that aren't built from this
-/// code. Running the tests with `GR_UPDATE_OPENAPI=1` writes it anew.
-#[test]
-fn the_published_description_is_the_one_served() {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../api/control.openapi.json");
-    let description = super::openapi(env!("CARGO_PKG_VERSION"));
-    let mut text = serde_json::to_string_pretty(&description).unwrap();
-    text.push('\n');
-    if matches!(envfury::maybe::<String>("GR_UPDATE_OPENAPI"), Ok(Some(_))) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, &text).unwrap();
-    }
-    let published = std::fs::read_to_string(&path).unwrap_or_default();
-    assert!(
-        published == text,
-        "{} is not what the code describes; run the tests with GR_UPDATE_OPENAPI=1 to write it \
-         anew, and look at what changed",
-        path.display()
-    );
-}

@@ -1,6 +1,12 @@
 //! A git proxy for git over SSH: gives identities (other hosts, containers, CI jobs, …)
 //! policy-controlled access to upstream repositories, using credentials only the host holds.
 
+#[cfg(test)]
+mod tests;
+
+/// The version the binary says it is, on the command line and in what it serves.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// The command line: the options every subcommand takes, and the subcommand.
 #[derive(Debug, clap::Parser)]
 #[command(
@@ -608,7 +614,7 @@ fn serve(
         config_path,
         loaded,
         listen,
-        env!("CARGO_PKG_VERSION"),
+        VERSION,
         sockets,
         SHUTDOWN_GRACE,
     ))?;
