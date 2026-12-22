@@ -496,7 +496,7 @@ fn decide(
     command: &crate::Command,
 ) -> Result<(Plan, gr_audit_log::Asked, gr_audit_log::AppliedRule), Box<Refusal>> {
     let refused = |reached, error| Box::new(Refusal { reached, error });
-    let path = command.path.as_str();
+    let path = &command.path;
     let asked =
         |repo: &gr_repo_url::Url| gr_audit_log::Asked::new(command.service, repo.exact_spelling());
     // How far a request the policy refuses had got: to a repository, if its path named one.

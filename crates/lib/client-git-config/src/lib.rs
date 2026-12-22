@@ -123,7 +123,11 @@ pub fn instead_of_rules<Credential>(
                     Some(path) => format!("{path}/{probe}"),
                     None => probe.to_string(),
                 };
-                if policy.resolve(&request).ok() != Some(url.join(&probe, false)) {
+                let reached = request
+                    .parse()
+                    .ok()
+                    .and_then(|request| policy.resolve(&request).ok());
+                if reached != Some(url.join(&probe, false)) {
                     left_out.push(LeftOutRewrite::Shadowed {
                         url: url.clone(),
                         reflector,
@@ -155,9 +159,11 @@ pub fn instead_of_rules<Credential>(
                 // git applies the rule to every URL that starts with this one, so the longer
                 // names it catches have to reach their own repositories, or nowhere.
                 let elsewhere = ["-probe", "/probe"].iter().any(|longer| {
-                    policy
-                        .resolve(&format!("{path}{longer}"))
-                        .is_ok_and(|reached| reached.to_string() != format!("{url}{longer}"))
+                    format!("{path}{longer}")
+                        .parse()
+                        .ok()
+                        .and_then(|request| policy.resolve(&request).ok())
+                        .is_some_and(|reached| reached.to_string() != format!("{url}{longer}"))
                 });
                 if elsewhere {
                     left_out.push(LeftOutRewrite::CatchesOthers {

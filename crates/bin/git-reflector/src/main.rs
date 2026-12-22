@@ -53,7 +53,7 @@ enum Subcommand {
         identity: gr_policy::IdentityName,
 
         /// The request path, such as /github/myorg/backend.git.
-        path: String,
+        path: gr_policy::RequestPath,
 
         /// Whether it fetches or pushes.
         operation: Operation,
@@ -781,7 +781,7 @@ fn allowed_changes(
 fn check(
     config_path: &std::path::Path,
     identity: &gr_policy::IdentityName,
-    path: &str,
+    path: &gr_policy::RequestPath,
     operation: Operation,
     refname: Option<&gr_policy::RefName>,
 ) -> Result<std::process::ExitCode, CheckCommandError> {

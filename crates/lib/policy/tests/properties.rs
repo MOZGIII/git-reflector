@@ -32,12 +32,12 @@ proptest::proptest! {
         };
         let rest = segments.join("/");
         let request = format!("{}up/{rest}", if leading_slash { "/" } else { "" });
-        let url = policy.resolve(&request).unwrap();
+        let url = policy.resolve(&request.parse().unwrap()).unwrap();
         proptest::prop_assert_eq!(url.to_string(), format!("git@h.example:/srv/{rest}"));
         // A path that leaves the prefix never resolves.
         let escaping = format!("up/{rest}/../x");
         let home = format!("~/up/{rest}");
-        proptest::prop_assert!(policy.resolve(&escaping).is_err());
-        proptest::prop_assert!(policy.resolve(&home).is_err());
+        proptest::prop_assert!(escaping.parse::<gr_policy::RequestPath>().is_err());
+        proptest::prop_assert!(home.parse::<gr_policy::RequestPath>().is_err());
     }
 }

@@ -26,16 +26,6 @@ pub enum Rewrite {
 /// Why a request path names no repository.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ResolveError {
-    /// The request path is malformed.
-    #[error("invalid repository path {path:?}: {source}")]
-    Path {
-        /// The request path.
-        path: String,
-
-        /// What is wrong with it.
-        source: gr_repo_url::url::ParsePathError,
-    },
-
     /// No rewrite takes the request path.
     #[error("{0:?} is not a known repository path")]
     NoRewrite(String),
@@ -46,23 +36,11 @@ pub enum ResolveError {
 }
 
 /// Maps `request` through the first of `rewrites` that takes it.
-///
-/// A request path may start with `/`, and may end with `/` or `.git`, as git remotes spell them.
-/// One that starts with `~/` is refused: the reflector's paths have no home directory, so it
-/// can only be a home-relative upstream URL that an `insteadOf` rule caught, and taking it as
-/// the same path from the root would name another repository.
 pub(crate) fn resolve(
     rewrites: &[Rewrite],
-    request: &str,
+    request: &crate::RequestPath,
 ) -> Result<gr_repo_url::Url, ResolveError> {
-    let trimmed = request.strip_prefix('/').unwrap_or(request);
-    let (path, git_suffix) =
-        gr_repo_url::url::Path::parse_with_git_suffix(trimmed).map_err(|source| {
-            ResolveError::Path {
-                path: request.to_owned(),
-                source,
-            }
-        })?;
+    let (path, git_suffix) = (request.path(), request.git_suffix());
     let segments: Vec<&str> = path.segments().collect();
     rewrites
         .iter()
@@ -70,7 +48,7 @@ pub(crate) fn resolve(
             Rewrite::Exact {
                 path: rewrite_path,
                 url,
-            } => (*rewrite_path == path).then(|| url.clone()),
+            } => (rewrite_path == path).then(|| url.clone()),
             Rewrite::Prefix {
                 path: rewrite_path,
                 url,
@@ -86,7 +64,7 @@ pub(crate) fn resolve(
                 Some(url.join(&rest, git_suffix))
             }
         })
-        .ok_or_else(|| ResolveError::NoRewrite(request.to_owned()))
+        .ok_or_else(|| ResolveError::NoRewrite(request.as_str().to_owned()))
 }
 
 #[cfg(test)]
@@ -111,7 +89,7 @@ mod tests {
 
     /// Resolves `request`, which the test expects to resolve.
     fn resolve(request: &str) -> gr_repo_url::Url {
-        super::resolve(&rewrites(), request).unwrap()
+        super::resolve(&rewrites(), &request.parse().unwrap()).unwrap()
     }
 
     #[test]
@@ -123,10 +101,11 @@ mod tests {
             resolve("github/myorg/backend").upstream_path(),
             "myorg/backend"
         );
-        assert!(matches!(
-            super::resolve(&rewrites(), "~/github/myorg/backend"),
-            Err(crate::rewrite::ResolveError::Path { .. })
-        ));
+        assert!(
+            "~/github/myorg/backend"
+                .parse::<crate::RequestPath>()
+                .is_err()
+        );
 
         let u = resolve("/lab/team/sub/p.git");
         assert_eq!(u.address.port.get(), 2222);
@@ -146,7 +125,7 @@ mod tests {
             path: None,
             url: "git@git.example:/srv/git/*".parse().unwrap(),
         }];
-        let u = super::resolve(&all, "/a/b.git").unwrap();
+        let u = super::resolve(&all, &"/a/b.git".parse().unwrap()).unwrap();
         assert_eq!(u.upstream_path(), "/srv/git/a/b.git");
     }
 
@@ -163,7 +142,12 @@ mod tests {
             "/backend/x",
             "",
         ] {
-            assert!(super::resolve(&rewrites(), request).is_err(), "{request}");
+            // Some are no request paths at all, and the rest are ones no rewrite takes.
+            let resolved = request
+                .parse()
+                .ok()
+                .and_then(|request| super::resolve(&rewrites(), &request).ok());
+            assert_eq!(resolved, None, "{request}");
         }
     }
 }

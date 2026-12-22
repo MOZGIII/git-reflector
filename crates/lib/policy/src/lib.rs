@@ -4,11 +4,13 @@ pub mod access;
 pub mod identity_name;
 pub mod ref_glob;
 pub mod ref_name;
+pub mod request_path;
 pub mod rewrite;
 
 pub use self::identity_name::IdentityName;
 pub use self::ref_glob::RefGlob;
 pub use self::ref_name::RefName;
+pub use self::request_path::RequestPath;
 pub use self::rewrite::Rewrite;
 
 /// How an upstream treats the paths of some of its repositories.
@@ -156,7 +158,7 @@ impl<Credential> Policy<Credential> {
     pub fn decide_read(
         &self,
         identity: &IdentityName,
-        request: &str,
+        request: &RequestPath,
     ) -> Result<(gr_repo_url::Url, access::ReadGrant<'_, Credential>), DecideReadError> {
         let repo = self.resolve(request)?;
         let grant = self.authorize_read(identity, &repo)?;
@@ -168,7 +170,7 @@ impl<Credential> Policy<Credential> {
     pub fn decide_write(
         &self,
         identity: &IdentityName,
-        request: &str,
+        request: &RequestPath,
     ) -> Result<(gr_repo_url::Url, access::WriteGrant<'_, Credential>), DecideWriteError> {
         let repo = self.resolve(request)?;
         let grant = self.authorize_write(identity, &repo)?;
@@ -223,7 +225,10 @@ impl<Credential> Policy<Credential> {
     }
 
     /// Maps a path a client asked for to the upstream repository it names.
-    pub fn resolve(&self, request: &str) -> Result<gr_repo_url::Url, rewrite::ResolveError> {
+    pub fn resolve(
+        &self,
+        request: &RequestPath,
+    ) -> Result<gr_repo_url::Url, rewrite::ResolveError> {
         let repo = crate::rewrite::resolve(&self.rewrites, request)?;
         // A repository on an upstream of no known kind is none the rules can be held to.
         if self.match_options(&repo).is_none() {
@@ -392,23 +397,34 @@ mod tests {
     fn a_decision_resolves_the_path_and_finds_the_rule() {
         let p = policy();
         let (repo, grant) = p
-            .decide_write(&id("alice"), "/github/myorg/backend.git")
+            .decide_write(&id("alice"), &"/github/myorg/backend.git".parse().unwrap())
             .unwrap();
-        assert_eq!(repo, p.resolve("/github/myorg/backend.git").unwrap());
+        assert_eq!(
+            repo,
+            p.resolve(&"/github/myorg/backend.git".parse().unwrap())
+                .unwrap()
+        );
         assert_eq!(grant.index, 0);
-        let (_, grant) = p.decide_read(&id("bob"), "/github/myorg/backend").unwrap();
+        let (_, grant) = p
+            .decide_read(&id("bob"), &"/github/myorg/backend".parse().unwrap())
+            .unwrap();
         assert_eq!(grant.rule.upstream_credential, "deploy");
 
         // A refusal says whether the path named a repository.
-        let nowhere = p.decide_read(&id("alice"), "/nowhere/x").unwrap_err();
+        let nowhere = p
+            .decide_read(&id("alice"), &"/nowhere/x".parse().unwrap())
+            .unwrap_err();
         assert_eq!(nowhere.repo(), None);
         assert!(matches!(nowhere, crate::DecideReadError::Resolve(_)));
         let read_only = p
-            .decide_write(&id("bob"), "/github/myorg/backend")
+            .decide_write(&id("bob"), &"/github/myorg/backend".parse().unwrap())
             .unwrap_err();
         assert_eq!(
             read_only.repo(),
-            Some(&p.resolve("/github/myorg/backend").unwrap())
+            Some(
+                &p.resolve(&"/github/myorg/backend".parse().unwrap())
+                    .unwrap()
+            )
         );
         assert!(matches!(read_only, crate::DecideWriteError::Authorize(_)));
     }
@@ -416,8 +432,10 @@ mod tests {
     #[test]
     fn first_matching_rule_decides() {
         let p = policy();
-        let backend = p.resolve("/github/myorg/backend.git").unwrap();
-        let docs = p.resolve("/github/myorg/docs").unwrap();
+        let backend = p
+            .resolve(&"/github/myorg/backend.git".parse().unwrap())
+            .unwrap();
+        let docs = p.resolve(&"/github/myorg/docs".parse().unwrap()).unwrap();
 
         let grant = p.authorize_write(&id("alice"), &backend).unwrap();
         assert_eq!((grant.index, grant.rule.upstream_credential), (0, "me"));
@@ -439,7 +457,9 @@ mod tests {
         let p = policy();
         // Spelled differently, the backend still hits the rule written for it, not the broader
         // read-only one.
-        let backend = p.resolve("/github/MyOrg/Backend").unwrap();
+        let backend = p
+            .resolve(&"/github/MyOrg/Backend".parse().unwrap())
+            .unwrap();
         assert_eq!(p.authorize_write(&id("alice"), &backend).unwrap().index, 0);
         let absolute = url("ssh://git@github.com/myorg/backend");
         assert_eq!(p.authorize_write(&id("alice"), &absolute).unwrap().index, 0);
@@ -450,7 +470,9 @@ mod tests {
             url: "git@github.com:**".parse().unwrap(),
             options: strict_options(),
         }];
-        let backend = strict.resolve("/github/MyOrg/backend").unwrap();
+        let backend = strict
+            .resolve(&"/github/MyOrg/backend".parse().unwrap())
+            .unwrap();
         assert!(strict.authorize_read(&id("alice"), &backend).is_err());
     }
 }

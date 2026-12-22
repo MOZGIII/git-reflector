@@ -170,7 +170,10 @@ fn full_config() {
     );
     assert_eq!(pinned("git@github.com:x"), None);
 
-    let backend = c.policy.resolve("/github/MyOrg/backend").unwrap();
+    let backend = c
+        .policy
+        .resolve(&"/github/MyOrg/backend".parse().unwrap())
+        .unwrap();
     let grant = c.policy.authorize_write(&id("alice"), &backend).unwrap();
     assert_eq!(grant.rule.upstream_credential.name.as_str(), "me");
     assert!(
@@ -183,11 +186,17 @@ fn full_config() {
             .is_err()
     );
     assert_eq!(
-        c.policy.resolve("/backend").unwrap().upstream_path(),
+        c.policy
+            .resolve(&"/backend".parse().unwrap())
+            .unwrap()
+            .upstream_path(),
         "myorg/backend.git"
     );
     assert_eq!(
-        c.policy.resolve("/team/x").unwrap().upstream_path(),
+        c.policy
+            .resolve(&"/team/x".parse().unwrap())
+            .unwrap()
+            .upstream_path(),
         "/srv/team/x"
     );
 
@@ -385,11 +394,25 @@ fn a_rule_for_a_repository_holds_for_every_spelling_a_client_can_give_it() {
         "/up/Backend",
         "/up/BACKEND.GIT",
     ] {
-        assert!(c.policy.decide_read(&alice, request).is_ok(), "{request}");
-        assert!(c.policy.decide_write(&alice, request).is_err(), "{request}");
+        assert!(
+            c.policy
+                .decide_read(&alice, &request.parse().unwrap())
+                .is_ok(),
+            "{request}"
+        );
+        assert!(
+            c.policy
+                .decide_write(&alice, &request.parse().unwrap())
+                .is_err(),
+            "{request}"
+        );
     }
     // Another repository goes by the rule after it.
-    assert!(c.policy.decide_write(&alice, "/up/frontend").is_ok());
+    assert!(
+        c.policy
+            .decide_write(&alice, &"/up/frontend".parse().unwrap())
+            .is_ok()
+    );
 }
 
 #[test]
@@ -421,9 +444,21 @@ fn an_upstream_that_keeps_x_and_x_git_apart_can_be_said_to() {
     ));
     let alice = id("alice");
     // `backend.git` goes by its own rule, and `backend`, another repository, by the next.
-    assert!(c.policy.decide_write(&alice, "/up/backend.git").is_err());
-    assert!(c.policy.decide_read(&alice, "/up/backend.git").is_ok());
-    assert!(c.policy.decide_write(&alice, "/up/backend").is_ok());
+    assert!(
+        c.policy
+            .decide_write(&alice, &"/up/backend.git".parse().unwrap())
+            .is_err()
+    );
+    assert!(
+        c.policy
+            .decide_read(&alice, &"/up/backend.git".parse().unwrap())
+            .is_ok()
+    );
+    assert!(
+        c.policy
+            .decide_write(&alice, &"/up/backend".parse().unwrap())
+            .is_ok()
+    );
 }
 
 #[test]
@@ -466,14 +501,31 @@ fn a_rule_says_whether_its_identities_fetch_and_what_they_push() {
         "#
     ));
     let alice = id("alice");
-    let error = c.policy.decide_read(&alice, "/h/artifacts").unwrap_err();
+    let error = c
+        .policy
+        .decide_read(&alice, &"/h/artifacts".parse().unwrap())
+        .unwrap_err();
     assert!(error.to_string().contains("write-only access"), "{error}");
-    assert!(c.policy.decide_write(&alice, "/h/artifacts").is_ok());
-    assert!(c.policy.decide_read(&alice, "/h/docs").is_ok());
-    let error = c.policy.decide_write(&alice, "/h/docs").unwrap_err();
+    assert!(
+        c.policy
+            .decide_write(&alice, &"/h/artifacts".parse().unwrap())
+            .is_ok()
+    );
+    assert!(
+        c.policy
+            .decide_read(&alice, &"/h/docs".parse().unwrap())
+            .is_ok()
+    );
+    let error = c
+        .policy
+        .decide_write(&alice, &"/h/docs".parse().unwrap())
+        .unwrap_err();
     assert!(error.to_string().contains("read-only access"), "{error}");
 
-    let (_, grant) = c.policy.decide_write(&alice, "/h/code").unwrap();
+    let (_, grant) = c
+        .policy
+        .decide_write(&alice, &"/h/code".parse().unwrap())
+        .unwrap();
     let may = |name: &str, change| grant.push.check(&name.parse().unwrap(), change).is_ok();
     let (create, update, delete) = (
         gr_policy::access::RefChange::Create,

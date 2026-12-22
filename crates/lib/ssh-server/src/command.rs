@@ -35,26 +35,7 @@ pub struct Command {
     pub service: GitService,
 
     /// The repository path, unquoted.
-    pub path: RequestPath,
-}
-
-/// A repository path as a client asks for it: not empty, and without quotes, backslashes,
-/// spaces or control characters.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RequestPath(String1);
-
-impl RequestPath {
-    /// The path `s` spells, if it is one a client may ask for.
-    fn parse(s: &str) -> Option<Self> {
-        let valid = !s.contains(|c: char| c.is_control() || matches!(c, '\'' | '"' | '\\' | ' '));
-        let path = String1::try_from(s).ok()?;
-        valid.then_some(Self(path))
-    }
-
-    /// The path as the client sent it, less the quotes around it.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+    pub path: gr_policy::RequestPath,
 }
 
 /// A `GIT_PROTOCOL` value a client may pass on: from 1 to 64 characters, of letters, digits and
@@ -101,6 +82,10 @@ pub enum ParseError {
     /// The path has characters no repository path has, such as quotes or spaces.
     #[error("invalid repository path")]
     Path,
+
+    /// The path is none a repository can be asked for by.
+    #[error(transparent)]
+    RequestPath(#[from] gr_policy::request_path::ParseError),
 }
 
 impl std::str::FromStr for Command {
@@ -122,8 +107,13 @@ impl std::str::FromStr for Command {
             .strip_prefix('\'')
             .and_then(|a| a.strip_suffix('\''))
             .unwrap_or(arg);
-        let path = RequestPath::parse(path).ok_or(ParseError::Path)?;
-        Ok(Self { service, path })
+        if path.contains(|c: char| c.is_control() || matches!(c, '\'' | '"' | '\\' | ' ')) {
+            return Err(ParseError::Path);
+        }
+        Ok(Self {
+            service,
+            path: path.parse()?,
+        })
     }
 }
 
@@ -140,7 +130,7 @@ mod tests {
             parse("git-upload-pack '/github/a/b.git'"),
             Ok(super::Command {
                 service: super::GitService::UploadPack,
-                path: super::RequestPath("/github/a/b.git".try_into().unwrap()),
+                path: "/github/a/b.git".parse().unwrap(),
             })
         );
         let push = parse("git receive-pack 'x/y'").unwrap();
@@ -167,9 +157,20 @@ mod tests {
             "git-upload-pack 'a\"b'",
             "git-upload-pack 'a\\b'",
             "git-upload-pack 'a\nb'",
-            "git-upload-pack ''",
         ] {
             assert_eq!(parse(path), Err(super::ParseError::Path), "{path}");
+        }
+        // What is no repository path is refused here too, and never reaches the policy.
+        for path in [
+            "git-upload-pack ''",
+            "git-upload-pack '~/a'",
+            "git-upload-pack '/a/../b'",
+            "git-upload-pack '//a'",
+        ] {
+            assert!(
+                matches!(parse(path), Err(super::ParseError::RequestPath(_))),
+                "{path}"
+            );
         }
     }
 
