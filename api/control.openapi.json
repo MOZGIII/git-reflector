@@ -467,28 +467,6 @@
         "description": "What the reflector knows about an upstream host.",
         "type": "object",
         "properties": {
-          "case": {
-            "description": "Whether repository paths match regardless of case there; they don't if absent.",
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Case"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "git_suffix": {
-            "description": "Whether `x` and `x.git` are the same repository there; they aren't if absent.",
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Significance"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "keys": {
             "description": "The host's SSH host keys, in OpenSSH form. A host without keys is checked against the\n`known_hosts` file.",
             "type": "array",
@@ -496,17 +474,6 @@
             "items": {
               "type": "string"
             }
-          },
-          "leading_slash": {
-            "description": "Whether `host:path` and `host:/path` are the same repository there; they aren't if\nabsent.",
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Significance"
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         }
       },
@@ -1106,6 +1073,14 @@
               }
             },
             "default": {}
+          },
+          "upstream_paths": {
+            "description": "How upstreams treat repository paths, in order: the first entry whose `url` covers a\nrepository says how its path is matched.",
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/UpstreamPaths"
+            }
           }
         },
         "required": [
@@ -1188,7 +1163,8 @@
               "identities": {},
               "repositories": [],
               "rewrites": [],
-              "upstream_credentials": {}
+              "upstream_credentials": {},
+              "upstream_paths": []
             }
           },
           "transfers": {
@@ -1347,6 +1323,52 @@
         },
         "required": [
           "id"
+        ]
+      },
+      "UpstreamPaths": {
+        "description": "How an upstream treats the paths of some repositories. What an entry leaves out makes no\ndifference among them, as nothing does for a repository under no entry.",
+        "type": "object",
+        "properties": {
+          "case": {
+            "description": "Whether the case of their paths counts.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Case"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "git_suffix": {
+            "description": "Whether `x` and `x.git` are different repositories among them.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Significance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "leading_slash": {
+            "description": "Whether `host:path` and `host:/path` are different repositories among them.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Significance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "description": "A pattern over the URLs of the repositories the entry is for.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
         ]
       }
     }

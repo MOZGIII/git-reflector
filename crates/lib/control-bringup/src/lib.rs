@@ -149,6 +149,11 @@ pub fn settings(
         hosts: hosts
             .map(|(name, host)| (name.clone(), shown_host(host)))
             .collect(),
+        upstream_paths: file
+            .upstream_paths
+            .iter()
+            .map(shown_upstream_paths)
+            .collect(),
         upstream_credentials: lists
             .map(|(name, list)| (name.clone(), list.iter().map(shown_credential).collect()))
             .collect(),
@@ -158,21 +163,31 @@ pub fn settings(
 /// `host`, a configuration file's entry, as the state shows one.
 fn shown_host(host: &gr_config::file::Host) -> gr_control_state::Host {
     gr_control_state::Host {
-        case: host.case.map(|case| match case {
+        keys: host.keys.clone(),
+    }
+}
+
+/// `paths`, a configuration file's entry, as the state shows one.
+fn shown_upstream_paths(paths: &gr_config::file::UpstreamPaths) -> gr_control_state::UpstreamPaths {
+    let significance = |significant: bool| {
+        if significant {
+            gr_control_state::Significance::Significant
+        } else {
+            gr_control_state::Significance::Ignored
+        }
+    };
+    gr_control_state::UpstreamPaths {
+        url: paths.url.clone(),
+        case: paths.case.map(|case| match case {
             gr_config::file::Case::Sensitive => gr_control_state::Case::Sensitive,
             gr_config::file::Case::Insensitive => gr_control_state::Case::Insensitive,
         }),
-        leading_slash: host.leading_slash.map(|leading_slash| match leading_slash {
-            gr_config::file::LeadingSlash::Significant => {
-                gr_control_state::Significance::Significant
-            }
-            gr_config::file::LeadingSlash::Ignored => gr_control_state::Significance::Ignored,
+        leading_slash: paths.leading_slash.map(|leading_slash| {
+            significance(leading_slash == gr_config::file::LeadingSlash::Significant)
         }),
-        git_suffix: host.git_suffix.map(|git_suffix| match git_suffix {
-            gr_config::file::GitSuffix::Significant => gr_control_state::Significance::Significant,
-            gr_config::file::GitSuffix::Ignored => gr_control_state::Significance::Ignored,
-        }),
-        keys: host.keys.clone(),
+        git_suffix: paths
+            .git_suffix
+            .map(|git_suffix| significance(git_suffix == gr_config::file::GitSuffix::Significant)),
     }
 }
 
@@ -227,8 +242,12 @@ mod tests {
             me = [{ agent = "*" }, { key_file = "k", passphrase_env = "P" }]
 
             [hosts."git.example"]
-            case = "insensitive"
-            git_suffix = "ignored"
+            keys = ["ssh-ed25519 AAAA host"]
+
+            [[upstream_paths]]
+            url = "git@git.example:**"
+            case = "sensitive"
+            git_suffix = "significant"
 
             [[rewrites]]
             path = "/gh/*"
@@ -255,12 +274,17 @@ mod tests {
         );
         assert_eq!((rule.allow_delete, rule.confirm), (None, Some(true)));
         assert_eq!(settings.rewrites[0].path, "/gh/*");
-        let host = &settings.hosts["git.example"];
-        assert_eq!(host.case, Some(gr_control_state::Case::Insensitive));
-        assert_eq!(host.leading_slash, None);
         assert_eq!(
-            host.git_suffix,
-            Some(gr_control_state::Significance::Ignored)
+            settings.hosts["git.example"].keys,
+            ["ssh-ed25519 AAAA host"]
+        );
+        let paths = &settings.upstream_paths[0];
+        assert_eq!(paths.url, "git@git.example:**");
+        assert_eq!(paths.case, Some(gr_control_state::Case::Sensitive));
+        assert_eq!(paths.leading_slash, None);
+        assert_eq!(
+            paths.git_suffix,
+            Some(gr_control_state::Significance::Significant)
         );
         let list = &settings.upstream_credentials["me"];
         assert_eq!(list[0].agent.as_deref(), Some("*"));

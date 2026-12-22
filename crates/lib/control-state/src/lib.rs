@@ -208,10 +208,37 @@ pub struct Settings {
     #[serde(default)]
     pub hosts: std::collections::BTreeMap<String, Host>,
 
+    /// How upstreams treat repository paths, in order: the first entry whose `url` covers a
+    /// repository says how its path is matched.
+    #[serde(default)]
+    pub upstream_paths: Vec<UpstreamPaths>,
+
     /// The lists of upstream credentials, by name, each in the order its credentials are
     /// tried. They name keys, and hold none.
     #[serde(default)]
     pub upstream_credentials: std::collections::BTreeMap<String, Vec<Credential>>,
+}
+
+/// How an upstream treats the paths of some repositories. What an entry leaves out makes no
+/// difference among them, as nothing does for a repository under no entry.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct UpstreamPaths {
+    /// A pattern over the URLs of the repositories the entry is for.
+    pub url: String,
+
+    /// Whether the case of their paths counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub case: Option<Case>,
+
+    /// Whether `host:path` and `host:/path` are different repositories among them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leading_slash: Option<Significance>,
+
+    /// Whether `x` and `x.git` are different repositories among them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_suffix: Option<Significance>,
 }
 
 /// What the reflector knows about an upstream host.
@@ -219,19 +246,6 @@ pub struct Settings {
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 pub struct Host {
-    /// Whether repository paths match regardless of case there; they don't if absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub case: Option<Case>,
-
-    /// Whether `host:path` and `host:/path` are the same repository there; they aren't if
-    /// absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub leading_slash: Option<Significance>,
-
-    /// Whether `x` and `x.git` are the same repository there; they aren't if absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub git_suffix: Option<Significance>,
-
     /// The host's SSH host keys, in OpenSSH form. A host without keys is checked against the
     /// `known_hosts` file.
     #[serde(default)]

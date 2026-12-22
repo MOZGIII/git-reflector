@@ -116,28 +116,55 @@ The first `[[repositories]]` rule that matches decides. In repository patterns, 
 within one path segment, and a final `**` matches any depth (for GitLab subgroups). `push_refs`
 globs match across `/`; an empty list or an empty glob is an error, since no push could pass it.
 
-Paths match exactly, case and leading `/` included, unless the host's entry under `[hosts]` says
-otherwise. Set `case = "insensitive"` for every host that ignores case: with exact matching, a
-client that spells a path in another case slips past the rules written for that path and may hit
-a broader one.
+A repository URL is `user@host:path` or `ssh://user@host[:port]/path`; `git+ssh://` and
+`ssh+git://` are read as `ssh://`.
+
+### How upstreams treat paths
+
+A client chooses how it spells a repository's path, and the upstream decides which repository
+a spelling opens. The reflector's rules sit between the two, so a rule has to cover every
+spelling that opens its repository: one it misses goes by a later, broader rule.
+
+So where nothing else is said, the case of a path and a `.git` suffix make no difference to
+which rule matches. That is how the forges are, and it is the safe guess about any other
+upstream. A plain git server, asked for `x`, serves `x.git` if there is no `x`.
+
+`[[upstream_paths]]` says otherwise for the repositories its `url` pattern covers; the first
+entry that covers a repository holds for it:
+
+```toml
+[[upstream_paths]]
+url = "git@git.example:**"
+case = "sensitive"              # `Org/Repo` and `org/repo` are different repositories
+git_suffix = "significant"      # `x` and `x.git` are different repositories
+leading_slash = "significant"   # the default: `host:path` and `host:/path` differ
+```
+
+Say `case = "sensitive"` or `git_suffix = "significant"` only where two such spellings are two
+repositories that need rules of their own; anywhere else, each lets a request past the rule
+written for the other spelling. Where the suffix counts, it is part of the name, and wildcards
+match it as they match the rest: `org/*` covers `org/x` and `org/x.git`, and `org/*.git` only
+the names with the suffix. A `**` takes names with the suffix too, so a pattern with `.git`
+after it, such as `org/**.git`, is refused.
+
+A leading `/` is different, because a client doesn't choose it: the rewrite that maps its
+request does. By default it counts, as on a plain git server, where `host:path` is under the
+login directory and `host:/path` (also `ssh://host/path`) is not. The forges take either, so
+the starter config has `leading_slash = "ignored"` for github.com, gitlab.com and
+bitbucket.org.
+
+An upstream that is itself a proxy, such as another reflector, may treat paths differently
+from one prefix to the next, which is why this is said by URL pattern and not by host.
 
 ### Upstream hosts
 
-Nothing about any host is built in: each entry under `[hosts]` pins the host's SSH keys and says
-how it treats paths. The starter config has entries for github.com, gitlab.com and bitbucket.org.
-A host with `keys` must present one of them, and `known_hosts` doesn't count for it. A host
-without keys is checked against the `known_hosts` file, if one is configured, and refused
-otherwise.
-
-On a plain git server `x` and `x.git` can be two repositories, so by default a rule for one
-doesn't reach the other; `git_suffix = "ignored"` makes them one, as on the forges. Where the
-suffix counts, it is part of the name, and wildcards match it as they match the rest: `org/*`
-covers `org/x` and `org/x.git`, and `org/*.git` only the names with the suffix. A `**` takes
-names with the suffix too, so a pattern with `.git` after it, such as `org/**.git`, is refused.
+Nothing about any host is built in: each entry under `[hosts]` pins the host's SSH keys. The
+starter config has entries for github.com, gitlab.com and bitbucket.org. A host with `keys`
+must present one of them, and `known_hosts` doesn't count for it. A host without keys is
+checked against the `known_hosts` file, if one is configured, and refused otherwise.
 
 A `[hosts]` key is a host, or a host and port: `[hosts."git.example:2222"]` applies to that port
-only, and wins over `[hosts."git.example"]` there; options it leaves out come from the host's
-own entry.
+only, and wins over `[hosts."git.example"]` there.
 
 ### Host keys
 

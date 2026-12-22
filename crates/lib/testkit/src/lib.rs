@@ -82,7 +82,6 @@ impl Scenario {
             [upstream_credentials]
             up = [{{ key_file = "upstream_key" }}]
             [hosts."127.0.0.1:{port}"]
-            git_suffix = "ignored"
             keys = ["{host_key}"]
             [[rewrites]]
             path = "/up/*"

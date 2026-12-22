@@ -17,8 +17,8 @@ alice = ["{KEY}"]
 [upstream_credentials]
 me = [{{ agent = "*" }}, {{ key_file = "deploy" }}]
 
-[hosts."github.com"]
-case = "insensitive"
+[[upstream_paths]]
+url = "git@github.com:**"
 leading_slash = "ignored"
 
 [[rewrites]]
@@ -44,7 +44,7 @@ fn json_text() -> String {
   "audit_log": "audit.jsonl",
   "identities": {{ "alice": ["{KEY}"] }},
   "upstream_credentials": {{ "me": [{{ "agent": "*" }}, {{ "key_file": "deploy" }}] }},
-  "hosts": {{ "github.com": {{ "case": "insensitive", "leading_slash": "ignored" }} }},
+  "upstream_paths": [{{ "url": "git@github.com:**", "leading_slash": "ignored" }}],
   "rewrites": [{{ "path": "/github/*", "url": "git@github.com:*" }}],
   "repositories": [
     {{
@@ -72,7 +72,7 @@ fn jsonc_text() -> String {
     // The agent first, then a key file.
     "me": [{{ "agent": "*" }}, {{ "key_file": "deploy" }},],
   }},
-  "hosts": {{ "github.com": {{ "case": "insensitive", "leading_slash": "ignored", }}, }},
+  "upstream_paths": [{{ "url": "git@github.com:**", "leading_slash": "ignored", }},],
   "rewrites": [{{ "path": "/github/*", "url": "git@github.com:*" }},],
   "repositories": [
     {{
@@ -101,9 +101,8 @@ upstream_credentials:
   me:
     - agent: "*"
     - key_file: deploy
-hosts:
-  github.com:
-    case: insensitive
+upstream_paths:
+  - url: "git@github.com:**"
     leading_slash: ignored
 rewrites:
   - path: /github/*
@@ -180,7 +179,7 @@ fn an_explicit_null_is_refused() {
 
 #[test]
 fn jsonc_refuses_a_key_twice() {
-    let text = r#"{ "hosts": { "github.com": { "case": "insensitive" }, "github.com": {} } }"#;
+    let text = r#"{ "hosts": { "github.com": { "keys": [] }, "github.com": {} } }"#;
     match super::Format::Jsonc.parse(text) {
         Err(super::ParseError::JsoncDuplicateKey(key)) => assert_eq!(key, "hosts.github.com"),
         other => panic!("{other:?}"),

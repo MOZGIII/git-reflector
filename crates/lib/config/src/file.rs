@@ -53,6 +53,11 @@ pub struct Config {
     #[serde(default)]
     pub hosts: std::collections::BTreeMap<String, Host>,
 
+    /// How upstreams treat repository paths, in order: the first entry whose `url` covers a
+    /// repository says how its path is matched.
+    #[serde(default)]
+    pub upstream_paths: Vec<UpstreamPaths>,
+
     /// Rewrites from request paths to upstream URLs, in order.
     #[serde(default)]
     pub rewrites: Vec<Rewrite>,
@@ -125,19 +130,41 @@ pub struct Credential {
     pub passphrase_env: Option<String>,
 }
 
+/// An entry of `upstream_paths`: how an upstream treats the paths of some repositories. What
+/// it leaves out is as for a repository under no entry: it makes no difference.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpstreamPaths {
+    /// A pattern over the URLs of the repositories the entry is for.
+    pub url: String,
+
+    /// Whether the case of their paths counts.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub case: Option<Case>,
+
+    /// Whether `host:path` and `host:/path` are different repositories among them.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub leading_slash: Option<LeadingSlash>,
+
+    /// Whether `x` and `x.git` are different repositories among them.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub git_suffix: Option<GitSuffix>,
+}
+
 /// What the reflector knows about one upstream host.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Host {
-    /// Whether the host treats repository paths case-insensitively.
+    /// Where `case` was, before how paths are treated got a list of its own. Read so that a
+    /// file that still has it can be told where it goes now.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub case: Option<Case>,
 
-    /// Whether `host:path` and `host:/path` are different repositories there.
+    /// Where `leading_slash` was, read for the same reason.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub leading_slash: Option<LeadingSlash>,
 
-    /// Whether `x` and `x.git` are different repositories there.
+    /// Where `git_suffix` was, read for the same reason.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub git_suffix: Option<GitSuffix>,
 

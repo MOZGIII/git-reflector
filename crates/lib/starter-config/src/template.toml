@@ -62,30 +62,11 @@ audit_log = "audit.jsonl"
 # An agent key, and a key file for when the agent doesn't have it:
 # me-or-file = [{ agent = "SHA256:..." }, { key_file = "~/.ssh/id_ed25519" }]
 
-# What the reflector knows about upstream hosts, by host name or address. A key can also name one
-# port, as in [hosts."git.example:2222"]; an entry for the exact port wins over the host's own.
-#   case = "insensitive"  repository paths match regardless of case (default "sensitive").
-#                         Set it for hosts that ignore case: otherwise a client that spells a
-#                         path differently slips past the rules written for it.
-#   leading_slash = "ignored"
-#                         `host:path` and `host:/path` (also `ssh://host/path`) are the same
-#                         repository. The default, "significant", fits a plain git server,
-#                         where the first is relative to the login directory and the second
-#                         is absolute.
-#   git_suffix = "ignored"
-#                         `x` and `x.git` are the same repository. The default, "significant",
-#                         fits a plain git server, where both can exist, so a rule for `x`
-#                         doesn't reach `x.git`. A wildcard matches the suffix as part of
-#                         the name: `org/*` covers both, `org/*.git` only the suffixed.
-#   keys                  pinned SSH host keys; a host without keys is checked against
-#                         `known_hosts`.
-# A `host:port` entry takes the options it leaves out from the host's own entry.
-# The keys below are the ones the forges publish.
+# The SSH host keys of upstream hosts, by host name or address. A key can also name one port, as
+# in [hosts."git.example:2222"]. A host with `keys` must present one of them; a host without is
+# checked against `known_hosts`. The keys below are the ones the forges publish.
 
 [hosts."github.com"]
-case = "insensitive"
-leading_slash = "ignored"
-git_suffix = "ignored"
 keys = [
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
   "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=",
@@ -93,9 +74,6 @@ keys = [
 ]
 
 [hosts."gitlab.com"]
-case = "insensitive"
-leading_slash = "ignored"
-git_suffix = "ignored"
 keys = [
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf",
   "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBFSMqzJeV9rUzU4kWitGjeR4PWSa29SPqJ1fVkhtj3Hw9xjLVXVYrU9QlYWrOLXBpQ6KWjbjTDTdDkoohFzgbEY=",
@@ -103,14 +81,32 @@ keys = [
 ]
 
 [hosts."bitbucket.org"]
-case = "insensitive"
-leading_slash = "ignored"
-git_suffix = "ignored"
 keys = [
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO",
   "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBPIQmuzMBuKdWeF4+a2sjSSpBK0iqitSQ+5BM9KhpexuGt20JpTVM7u5BDZngncgrqDMbWdxMWWOGtZ9UgbqgZE=",
   "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDQeJzhupRu0u0cdegZIa8e86EG2qOCsIsD1Xw0xSeiPDlCr7kq97NLmMbpKTX6Esc30NuoqEEHCuc7yWtwp8dI76EEEB1VqY9QJq6vk+aySyboD5QF61I/1WeTwu+deCbgKMGbUijeXhtfbxSxm6JwGrXrhBdofTsbKRUsrN1WoNgUa8uqN1Vx6WAJw1JHPhglEGGHea6QICwJOAr/6mrui/oB7pkaWKHj3z7d1IC4KWLtY47elvjbaTlkN04Kc/5LFEirorGYVbt15kAUlqGM65pk6ZBxtaO3+30LVlORZkxOh+LKL/BvbZ/iRNhItLqNyieoQj/uh/7Iv4uyH/cV/0b4WDSd3DptigWq84lJubb9t/DnZlrJazxyDCulTmKdOR7vs9gMTo+uoIrPSb8ScTtvw65+odKAlBj59dhnVp9zd7QUojOpXlL62Aw56U4oO+FALuevvMjiWeavKhJqlR7i5n9srYcrNV7ttmDw7kf/97P5zauIhxcjX+xHv4M=",
 ]
+
+# How an upstream treats repository paths; the first entry whose `url` covers a repository holds
+# for it. Without an entry:
+#   - the case of a path and a `.git` suffix make no difference. A client chooses both, so a
+#     rule has to cover every spelling of its repository, and this is the safe guess: that is
+#     how the forges are, and a plain git server serves `x.git` when asked for an `x` that
+#     isn't there. Say `case = "sensitive"` or `git_suffix = "significant"` only where two such
+#     spellings are two repositories that need rules of their own.
+#   - a leading `/` counts: `host:path` is under the login directory and `host:/path` (also
+#     `ssh://host/path`) is not, as on a plain git server. The forges take either.
+[[upstream_paths]]
+url = "git@github.com:**"
+leading_slash = "ignored"
+
+[[upstream_paths]]
+url = "git@gitlab.com:**"
+leading_slash = "ignored"
+
+[[upstream_paths]]
+url = "git@bitbucket.org:**"
+leading_slash = "ignored"
 
 # Clients use remotes like  ssh://git@<reflector>:2222/github/myorg/backend.git
 [[rewrites]]

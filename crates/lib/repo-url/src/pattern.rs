@@ -18,11 +18,18 @@ pub struct Pattern {
     pub path: PathPattern,
 }
 
-/// How an upstream host treats repository paths, which decides what a pattern matches there.
+/// How an upstream treats repository paths, which decides what a pattern matches there.
 ///
-/// The default fits a plain git server over SSH. A forge that treats paths case-insensitively
-/// needs [`glob::Case::Insensitive`](crate::glob::Case::Insensitive): with case-sensitive
-/// matching, a client that spells a path in another case slips past the rules written for it.
+/// A client spells a repository's path, so for what a client can vary, its case and a `.git`
+/// suffix, the default is the loose one: they make no difference. That is how the forges
+/// are, and it is the safe guess about any other upstream: where two spellings do name two
+/// repositories, a loose match only makes them share their rules, and where they name one,
+/// a strict match would let one spelling past the rules written for the other. The strict
+/// ones are claims about an upstream that is known to tell the spellings apart.
+///
+/// Whether a path starts at the login directory or at the root is not the client's to say:
+/// the rewrite that maps its request says it. So there the default is the strict one, which
+/// is what a plain git server does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MatchOptions {
     /// Whether paths match regardless of case.
@@ -39,14 +46,15 @@ pub struct MatchOptions {
 /// different repositories.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GitSuffix {
-    /// The suffix is part of the name, so a rule for `x` doesn't reach `x.git`, as on a plain
-    /// git server, where both can exist. A wildcard matches it as it matches the rest of the
-    /// name.
-    #[default]
+    /// The suffix is part of the name, so a rule for `x` doesn't reach `x.git`: for an
+    /// upstream where both exist and are different repositories. A wildcard matches the
+    /// suffix as it matches the rest of the name. A plain git server is no such upstream by
+    /// itself: asked for `x`, it serves `x.git` if there is no `x`.
     Significant,
 
     /// The suffix makes no difference, as on the forges: `org/repo` and `org/repo.git` are the
     /// same repository.
+    #[default]
     Ignored,
 }
 
@@ -246,20 +254,27 @@ mod tests {
         s.parse().unwrap()
     }
 
-    /// Matches `url` against `pattern` with the default options.
+    /// The options of an upstream that tells every spelling apart.
+    const STRICT: crate::pattern::MatchOptions = crate::pattern::MatchOptions {
+        case: crate::glob::Case::Sensitive,
+        leading_slash: crate::pattern::LeadingSlash::Significant,
+        git_suffix: crate::pattern::GitSuffix::Significant,
+    };
+
+    /// Matches `url` against `pattern` where every spelling is told apart.
     fn strict(pattern: &crate::Pattern, url: &crate::Url) -> bool {
-        pattern.matches(url, crate::pattern::MatchOptions::default())
+        pattern.matches(url, STRICT)
     }
 
     #[test]
     fn single_segment_globs() {
         let p = pattern("git@github.com:myorg/*");
         assert!(strict(&p, &url("git@github.com:myorg/backend")));
-        // By default `x.git` is a name of its own, which the wildcard takes like any other.
+        // Where the suffix counts, `x.git` is a name of its own, which the wildcard takes like any other.
         assert!(strict(&p, &url("git@github.com:myorg/backend.git")));
         let forge = crate::pattern::MatchOptions {
             git_suffix: crate::pattern::GitSuffix::Ignored,
-            ..Default::default()
+            ..STRICT
         };
         assert!(p.matches(&url("git@github.com:myorg/backend.git"), forge));
         assert!(!strict(&p, &url("git@github.com:myorg/a/b")));
@@ -288,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn case_and_root_matter_by_default() {
+    fn case_and_root_matter_where_they_are_said_to() {
         let p = pattern("git@git.example:Team/Repo");
         assert!(strict(&p, &url("git@git.example:Team/Repo")));
         assert!(!strict(&p, &url("git@git.example:team/repo")));
@@ -304,14 +319,14 @@ mod tests {
 
         let any_case = crate::pattern::MatchOptions {
             case: crate::glob::Case::Insensitive,
-            ..Default::default()
+            ..STRICT
         };
         assert!(p.matches(&other_case, any_case));
         assert!(!p.matches(&absolute, any_case));
 
         let any_root = crate::pattern::MatchOptions {
             leading_slash: crate::pattern::LeadingSlash::Ignored,
-            ..Default::default()
+            ..STRICT
         };
         assert!(p.matches(&absolute, any_root));
         assert!(!p.matches(&other_case, any_root));
@@ -323,7 +338,7 @@ mod tests {
         let suffixed = pattern("ssh://up@h.example/srv/scratch.git");
         let bare = url("ssh://up@h.example/srv/scratch");
         let dot_git = url("ssh://up@h.example/srv/scratch.git");
-        let strict = crate::pattern::MatchOptions::default();
+        let strict = STRICT;
         assert!(plain.matches(&bare, strict));
         assert!(
             !plain.matches(&dot_git, strict),
@@ -333,7 +348,7 @@ mod tests {
         assert!(!suffixed.matches(&bare, strict));
         let forge = crate::pattern::MatchOptions {
             git_suffix: crate::pattern::GitSuffix::Ignored,
-            ..Default::default()
+            ..STRICT
         };
         assert!(plain.matches(&dot_git, forge));
         assert!(suffixed.matches(&bare, forge));

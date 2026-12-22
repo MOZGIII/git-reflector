@@ -723,7 +723,7 @@ fn validate(
         "ok: {} identities, {} upstream credentials, {} hosts, {} rewrites, {} repository rules",
         config.identities.len(),
         config.credentials.len(),
-        config.policy.hosts.len(),
+        config.upstream_host_keys.len(),
         config.policy.rewrites.len(),
         config.policy.access.len(),
     );

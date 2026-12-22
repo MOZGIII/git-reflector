@@ -115,7 +115,10 @@ pub enum PathRoot {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {
     /// The text has neither URL form: the `@`, the `:` or the `/` before the path is missing.
-    #[error("expected user@host:path or ssh://user@host[:port]/path")]
+    #[error(
+        "expected user@host:path or ssh://user@host[:port]/path (git+ssh:// and ssh+git:// \
+         are read as ssh://)"
+    )]
     Syntax,
 
     /// The user name has characters a user name can't have.
@@ -204,7 +207,11 @@ impl Address {
 /// Splits a URL in either git remote form into its address and the rest, with the `/` or `~/`
 /// that gave the root taken off.
 pub(crate) fn split(s: &str) -> Result<(Address, &str), ParseError> {
-    let (user, host, port, root, path) = if let Some(rest) = s.strip_prefix("ssh://") {
+    // git takes `git+ssh://` and `ssh+git://` for `ssh://`, as older spellings of it.
+    let ssh_url = ["ssh://", "git+ssh://", "ssh+git://"]
+        .iter()
+        .find_map(|scheme| s.strip_prefix(scheme));
+    let (user, host, port, root, path) = if let Some(rest) = ssh_url {
         let (authority, path) = rest.split_once('/').ok_or(ParseError::Syntax)?;
         let (user, host_port) = authority.split_once('@').ok_or(ParseError::Syntax)?;
         let (host, port) = split_host(host_port);
@@ -281,6 +288,25 @@ mod tests {
     /// The address of the URL `s`, which the test expects to be valid.
     fn address(s: &str) -> crate::Address {
         s.parse::<crate::Url>().unwrap().address
+    }
+
+    #[test]
+    fn the_older_spellings_of_the_ssh_scheme_are_the_same_address() {
+        let plain = address("ssh://git@h.example:2222/srv/x");
+        for scheme in ["git+ssh", "ssh+git"] {
+            assert_eq!(
+                address(&format!("{scheme}://git@h.example:2222/srv/x")),
+                plain
+            );
+        }
+        // Another scheme is none the reflector takes.
+        for other in [
+            "https://h.example/x",
+            "git://h.example/x",
+            "git+https://h.example/x",
+        ] {
+            assert!(other.parse::<crate::Url>().is_err(), "{other}");
+        }
     }
 
     #[test]

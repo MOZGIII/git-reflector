@@ -11,16 +11,25 @@ pub use self::ref_glob::RefGlob;
 pub use self::ref_name::RefName;
 pub use self::rewrite::Rewrite;
 
+/// How an upstream treats the paths of some of its repositories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpstreamPaths {
+    /// The repositories it is said of.
+    pub url: gr_repo_url::Pattern,
+
+    /// How their paths are matched.
+    pub options: gr_repo_url::pattern::MatchOptions,
+}
+
 /// The whole policy, generic over what an access rule names as its upstream credential.
 #[derive(Debug, Clone)]
 pub struct Policy<Credential> {
     /// The identity each client key belongs to.
     pub identities: std::collections::HashMap<ssh_key::public::KeyData, IdentityName>,
 
-    /// How each upstream host, or port of one, treats repository paths. Hosts not listed get
-    /// the defaults.
-    pub hosts:
-        std::collections::HashMap<gr_repo_url::HostSelector, gr_repo_url::pattern::MatchOptions>,
+    /// How upstreams treat repository paths, in order: the first whose URLs a repository is
+    /// among says how its path is matched. A repository among none gets the defaults.
+    pub upstream_paths: Vec<UpstreamPaths>,
 
     /// The rewrites, in order: the first that fits a request path maps it.
     pub rewrites: Vec<Rewrite>,
@@ -145,7 +154,7 @@ impl<Credential> Policy<Credential> {
     ) -> Policy<Mapped> {
         Policy {
             identities: self.identities.clone(),
-            hosts: self.hosts.clone(),
+            upstream_paths: self.upstream_paths.clone(),
             rewrites: self.rewrites.clone(),
             access: self
                 .access
@@ -166,13 +175,19 @@ impl<Credential> Policy<Credential> {
         self.identities.get(key)
     }
 
-    /// How the host at `address` treats repository paths.
-    pub fn match_options(
-        &self,
-        address: &gr_repo_url::Address,
-    ) -> gr_repo_url::pattern::MatchOptions {
-        gr_repo_url::HostSelector::lookup(&self.hosts, address)
-            .copied()
+    /// How the upstream of `repo` treats its path.
+    pub fn match_options(&self, repo: &gr_repo_url::Url) -> gr_repo_url::pattern::MatchOptions {
+        // Which entry a repository is under is itself decided the loosest way, so that no
+        // spelling of it gets past the entry that says how its spellings count.
+        let loose = gr_repo_url::pattern::MatchOptions {
+            case: gr_repo_url::glob::Case::Insensitive,
+            leading_slash: gr_repo_url::pattern::LeadingSlash::Ignored,
+            git_suffix: gr_repo_url::pattern::GitSuffix::Ignored,
+        };
+        let mut entries = self.upstream_paths.iter();
+        entries
+            .find(|paths| paths.url.matches(repo, loose))
+            .map(|paths| paths.options)
             .unwrap_or_default()
     }
 
@@ -187,7 +202,7 @@ impl<Credential> Policy<Credential> {
         identity: &IdentityName,
         repo: &gr_repo_url::Url,
     ) -> Result<(usize, &access::Rule<Credential>), NoRuleError> {
-        let options = self.match_options(&repo.address);
+        let options = self.match_options(repo);
         self.access
             .iter()
             .enumerate()
@@ -255,20 +270,34 @@ mod tests {
         s.parse().unwrap()
     }
 
+    /// The options of an upstream where case, a leading slash and a `.git` suffix all count.
+    fn strict_options() -> gr_repo_url::pattern::MatchOptions {
+        gr_repo_url::pattern::MatchOptions {
+            case: gr_repo_url::glob::Case::Sensitive,
+            leading_slash: gr_repo_url::pattern::LeadingSlash::Significant,
+            git_suffix: gr_repo_url::pattern::GitSuffix::Significant,
+        }
+    }
+
     /// A policy in which `alice` may push agent branches to one repository and read the rest of
     /// its organisation, and `bob` may only read. Credentials are names.
     fn policy() -> crate::Policy<&'static str> {
         crate::Policy {
             identities: [(key(K1), id("alice")), (key(K2), id("bob"))].into(),
-            hosts: [(
-                "github.com".parse().unwrap(),
-                gr_repo_url::pattern::MatchOptions {
-                    case: gr_repo_url::glob::Case::Insensitive,
-                    leading_slash: gr_repo_url::pattern::LeadingSlash::Ignored,
-                    git_suffix: gr_repo_url::pattern::GitSuffix::Ignored,
+            // Everywhere but on GitHub, each of the three counts.
+            upstream_paths: vec![
+                crate::UpstreamPaths {
+                    url: "git@github.com:**".parse().unwrap(),
+                    options: gr_repo_url::pattern::MatchOptions {
+                        leading_slash: gr_repo_url::pattern::LeadingSlash::Ignored,
+                        ..Default::default()
+                    },
                 },
-            )]
-            .into(),
+                crate::UpstreamPaths {
+                    url: "git@git.example:**".parse().unwrap(),
+                    options: strict_options(),
+                },
+            ],
             rewrites: vec![
                 crate::Rewrite::Prefix {
                     path: Some("github".parse().unwrap()),
@@ -369,8 +398,12 @@ mod tests {
         let absolute = url("ssh://git@github.com/myorg/backend");
         assert_eq!(p.authorize_write(&id("alice"), &absolute).unwrap().index, 0);
 
+        // Where the upstream is said to tell the spellings apart, they are told apart.
         let mut strict = policy();
-        strict.hosts.clear();
+        strict.upstream_paths = vec![crate::UpstreamPaths {
+            url: "git@github.com:**".parse().unwrap(),
+            options: strict_options(),
+        }];
         let backend = strict.resolve("/github/MyOrg/backend").unwrap();
         assert!(strict.authorize_read(&id("alice"), &backend).is_err());
     }

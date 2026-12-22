@@ -224,6 +224,16 @@ pub enum CheckError {
         selector: gr_repo_url::HostSelector,
     },
 
+    /// An entry of `upstream_paths` is invalid.
+    #[error("upstream_paths[{index}]: url: {error}")]
+    UpstreamPaths {
+        /// The entry's place in the list, counted from 0.
+        index: usize,
+
+        /// What is wrong with its URL pattern.
+        error: gr_repo_url::pattern::ParseError,
+    },
+
     /// A rewrite is invalid.
     #[error("rewrites[{index}]: {error}")]
     Rewrite {
@@ -279,6 +289,16 @@ pub enum HostError {
     /// A host key isn't an OpenSSH public key.
     #[error("invalid host key: {0}")]
     Key(ssh_key::Error),
+
+    /// The entry says how the host treats paths, which is no longer said per host.
+    #[error(
+        "`{key}` is no longer set under [hosts]: move it to an [[upstream_paths]] entry whose \
+         `url` covers the repositories it holds for, such as `url = \"git@HOST:**\"`"
+    )]
+    Moved {
+        /// The key.
+        key: &'static str,
+    },
 }
 
 /// What is wrong with a rewrite.
@@ -454,24 +474,14 @@ impl Config {
             credentials.insert(name, chain);
         }
 
-        let mut hosts = std::collections::HashMap::new();
+        let mut hosts = std::collections::HashSet::new();
         let mut upstream_host_keys = std::collections::HashMap::new();
-        // A `host:port` entry takes the options it leaves out from the entry for the whole host.
-        let whole_hosts: std::collections::HashMap<gr_repo_url::HostSelector, file::Host> = raw
-            .hosts
-            .iter()
-            .filter_map(|(name, raw)| {
-                let selector = name.parse::<gr_repo_url::HostSelector>().ok()?;
-                selector.port.is_none().then(|| (selector, raw.clone()))
-            })
-            .collect();
         for (name, raw) in raw.hosts {
-            let (host, options, keys) =
-                parse_host(&name, raw, &whole_hosts).map_err(|error| CheckError::Host {
-                    host: name.clone(),
-                    error,
-                })?;
-            if hosts.insert(host.clone(), options).is_some() {
+            let (host, keys) = parse_host(&name, &raw).map_err(|error| CheckError::Host {
+                host: name.clone(),
+                error,
+            })?;
+            if !hosts.insert(host.clone()) {
                 return Err(CheckError::DuplicateHost {
                     host: name,
                     selector: host,
@@ -481,6 +491,16 @@ impl Config {
                 upstream_host_keys.insert(host, keys);
             }
         }
+
+        let upstream_paths = raw
+            .upstream_paths
+            .into_iter()
+            .enumerate()
+            .map(|(index, raw)| {
+                parse_upstream_paths(&raw)
+                    .map_err(|error| CheckError::UpstreamPaths { index, error })
+            })
+            .collect::<Result<_, _>>()?;
 
         let rewrites = raw
             .rewrites
@@ -555,7 +575,7 @@ impl Config {
             upstream_host_keys,
             policy: gr_policy::Policy {
                 identities: keys,
-                hosts,
+                upstream_paths,
                 rewrites,
                 access,
             },
@@ -590,46 +610,22 @@ impl Config {
     }
 }
 
-/// Checks the entry for the host `name`.
+/// Checks a host entry: the host, or host and port, it is for, and the host's keys.
 fn parse_host(
     name: &str,
-    raw: file::Host,
-    whole_hosts: &std::collections::HashMap<gr_repo_url::HostSelector, file::Host>,
-) -> Result<
-    (
-        gr_repo_url::HostSelector,
-        gr_repo_url::pattern::MatchOptions,
-        Vec<ssh_key::public::KeyData>,
-    ),
-    HostError,
-> {
+    raw: &file::Host,
+) -> Result<(gr_repo_url::HostSelector, Vec<ssh_key::public::KeyData>), HostError> {
     let host: gr_repo_url::HostSelector = name.parse()?;
-    let whole_host = gr_repo_url::HostSelector {
-        port: None,
-        ..host.clone()
-    };
-    let inherited = whole_hosts.get(&whole_host).filter(|_| host.port.is_some());
-    let case = raw.case.or_else(|| inherited.and_then(|whole| whole.case));
-    let leading_slash = raw
-        .leading_slash
-        .or_else(|| inherited.and_then(|whole| whole.leading_slash));
-    let git_suffix = raw
-        .git_suffix
-        .or_else(|| inherited.and_then(|whole| whole.git_suffix));
-    let options = gr_repo_url::pattern::MatchOptions {
-        case: match case.unwrap_or_default() {
-            file::Case::Sensitive => gr_repo_url::glob::Case::Sensitive,
-            file::Case::Insensitive => gr_repo_url::glob::Case::Insensitive,
-        },
-        leading_slash: match leading_slash.unwrap_or_default() {
-            file::LeadingSlash::Significant => gr_repo_url::pattern::LeadingSlash::Significant,
-            file::LeadingSlash::Ignored => gr_repo_url::pattern::LeadingSlash::Ignored,
-        },
-        git_suffix: match git_suffix.unwrap_or_default() {
-            file::GitSuffix::Significant => gr_repo_url::pattern::GitSuffix::Significant,
-            file::GitSuffix::Ignored => gr_repo_url::pattern::GitSuffix::Ignored,
-        },
-    };
+    // How paths are treated was said here once, per host. A file that still says it here is
+    // told where it goes, and isn't read as if it had said nothing.
+    let moved = [
+        ("case", raw.case.is_some()),
+        ("leading_slash", raw.leading_slash.is_some()),
+        ("git_suffix", raw.git_suffix.is_some()),
+    ];
+    if let Some((key, _)) = moved.into_iter().find(|(_, set)| *set) {
+        return Err(HostError::Moved { key });
+    }
     let keys = raw
         .keys
         .iter()
@@ -639,7 +635,37 @@ fn parse_host(
                 .map_err(HostError::Key)
         })
         .collect::<Result<_, _>>()?;
-    Ok((host, options, keys))
+    Ok((host, keys))
+}
+
+/// Checks an entry of `upstream_paths`.
+fn parse_upstream_paths(
+    raw: &file::UpstreamPaths,
+) -> Result<gr_policy::UpstreamPaths, gr_repo_url::pattern::ParseError> {
+    // What an entry leaves out is as for a repository under no entry.
+    let loose = gr_repo_url::pattern::MatchOptions::default();
+    let options = gr_repo_url::pattern::MatchOptions {
+        case: raw.case.map_or(loose.case, |case| match case {
+            file::Case::Sensitive => gr_repo_url::glob::Case::Sensitive,
+            file::Case::Insensitive => gr_repo_url::glob::Case::Insensitive,
+        }),
+        leading_slash: raw
+            .leading_slash
+            .map_or(loose.leading_slash, |leading_slash| match leading_slash {
+                file::LeadingSlash::Significant => gr_repo_url::pattern::LeadingSlash::Significant,
+                file::LeadingSlash::Ignored => gr_repo_url::pattern::LeadingSlash::Ignored,
+            }),
+        git_suffix: raw
+            .git_suffix
+            .map_or(loose.git_suffix, |git_suffix| match git_suffix {
+                file::GitSuffix::Significant => gr_repo_url::pattern::GitSuffix::Significant,
+                file::GitSuffix::Ignored => gr_repo_url::pattern::GitSuffix::Ignored,
+            }),
+    };
+    Ok(gr_policy::UpstreamPaths {
+        url: raw.url.parse()?,
+        options,
+    })
 }
 
 /// Checks a rewrite.

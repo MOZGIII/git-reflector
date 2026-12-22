@@ -107,13 +107,14 @@ pub fn instead_of_rules<Credential>(
     for rewrite in &policy.rewrites {
         match rewrite {
             gr_policy::Rewrite::Prefix { path, url } => {
-                let options = policy.match_options(&url.address);
                 let reflector = match path {
                     Some(path) => format!("{base}{path}/"),
                     None => base.to_owned(),
                 };
                 // A repository under the prefix has to come back through this rewrite.
                 let probe: gr_repo_url::url::Path = "probe".parse().expect("a valid segment");
+                // How the upstream treats the paths under the prefix, by one of them.
+                let options = policy.match_options(&url.join(&probe, false));
                 let request = match path {
                     Some(path) => format!("{path}/{probe}"),
                     None => probe.to_string(),
@@ -134,7 +135,7 @@ pub fn instead_of_rules<Credential>(
                 }
             }
             gr_policy::Rewrite::Exact { path, url } => {
-                let options = policy.match_options(&url.address);
+                let options = policy.match_options(url);
                 // git matches rules by prefix, so where a prefix rewrite covers the URL, a rule
                 // for the exact one would add nothing.
                 let covered = policy.rewrites.iter().any(|other| {
@@ -188,19 +189,17 @@ fn spellings(
 
 #[cfg(test)]
 mod tests {
-    /// A policy with these rewrites, and GitHub's root-insensitive host options.
+    /// A policy with these rewrites, in which a leading slash counts everywhere but on GitHub.
     fn policy(rewrites: &[(&str, &str)]) -> gr_policy::Policy<()> {
         gr_policy::Policy {
             identities: std::collections::HashMap::new(),
-            hosts: [(
-                "github.com".parse().unwrap(),
-                gr_repo_url::pattern::MatchOptions {
-                    case: gr_repo_url::glob::Case::Insensitive,
+            upstream_paths: vec![gr_policy::UpstreamPaths {
+                url: "git@github.com:**".parse().unwrap(),
+                options: gr_repo_url::pattern::MatchOptions {
                     leading_slash: gr_repo_url::pattern::LeadingSlash::Ignored,
-                    git_suffix: gr_repo_url::pattern::GitSuffix::Ignored,
+                    ..Default::default()
                 },
-            )]
-            .into(),
+            }],
             rewrites: rewrites
                 .iter()
                 .map(|(path, url)| {

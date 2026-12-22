@@ -5,10 +5,12 @@
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Case {
     /// `A` and `a` are different.
-    #[default]
     Sensitive,
 
-    /// `A` and `a` are the same; only ASCII letters fold.
+    /// `A` and `a` are the same; only ASCII letters fold. The default: where case does count,
+    /// this only makes two names that differ by it share their rules, and where it doesn't,
+    /// the other would let one spelling past the rules for another.
+    #[default]
     Insensitive,
 }
 

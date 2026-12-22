@@ -12,7 +12,8 @@ fn the_template_is_a_configuration_without_warnings() {
     let config = gr_config::Config::check(file, bases).unwrap();
     assert_eq!(config.warnings(), []);
     assert_eq!(config.upstream_host_keys.len(), 3);
-    assert_eq!(config.policy.hosts.len(), 3);
+    // The forges take a path with a leading slash or without.
+    assert_eq!(config.policy.upstream_paths.len(), 3);
     assert_eq!(config.policy.rewrites.len(), 2);
 }
 

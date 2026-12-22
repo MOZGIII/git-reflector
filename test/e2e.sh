@@ -89,7 +89,6 @@ bob = ["$(cat "$W/bob.pub")"]
 # The test upstream is a plain git server with only backend.git, which git also opens for
 # backend, so the two name one repository there.
 [hosts."127.0.0.1"]
-git_suffix = "ignored"
 
 [upstream_credentials]
 host-agent  = [{ agent = "$FP" }]
@@ -169,7 +168,10 @@ expect_ok   "alice fetches through a single-repo rewrite"        client alice ls
 expect_ok   "alice shallow clone"                                client alice clone -q --depth 1 $GW/up/myorg/backend "$W/c1s"
 expect_deny "alice cannot read a repo without access"   "no access rule allows alice"  client alice ls-remote $GW/up/otherorg/secret
 expect_deny "bob cannot read alice's repo"              "no access rule allows bob"  client bob ls-remote $GW/up/myorg/backend
-expect_deny "paths are case-sensitive on a plain host" "no access rule allows alice"  client alice ls-remote $GW/up/MyOrg/backend
+# Nothing is said of how this upstream treats paths, so another case is the same repository to
+# the rules: it goes by the rule for it, and it is the upstream that knows no such path.
+expect_deny "a path in another case goes by its repository's rule" "does not appear to be a git repository" client alice ls-remote $GW/up/MyOrg/backend
+expect_deny "and gets nobody past that rule" "no access rule allows bob"  client bob ls-remote $GW/up/MyOrg/Backend.GIT
 expect_deny "path without a rewrite is refused"       "not a known repository path" client alice ls-remote $GW/elsewhere/a/b
 expect_deny "unknown key is refused by SSH"           "Permission denied"          client rogue ls-remote $GW/up/myorg/backend
 expect_upstream_refused "wrong agent key is rejected upstream"    "rejected the SSH agent key" client bob ls-remote $GW/up/otherorg/secret
