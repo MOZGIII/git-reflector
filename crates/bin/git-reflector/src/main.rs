@@ -505,8 +505,9 @@ fn main() -> std::process::ExitCode {
     };
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        // A file keeps the colours as bytes nobody wants to read.
-        .with_ansi(cli.log_file.is_none())
+        // A file keeps the colours as bytes nobody wants to read, and so does whatever a
+        // service manager sends standard error to. Only a terminal gets them.
+        .with_ansi(cli.log_file.is_none() && std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .with_writer(log)
         .init();
     match run(cli) {

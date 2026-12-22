@@ -386,11 +386,14 @@ pub async fn start(
     };
     let control = match (handed_control, control_socket) {
         (Some(listener), _) => match listener {
-            Ok(listener) => Some(gr_control_bringup::start_on(
-                listener,
-                version,
-                control_parts(),
-            )),
+            Ok(listener) => {
+                tracing::info!("serving the control API on the socket handed down");
+                Some(gr_control_bringup::start_on(
+                    listener,
+                    version,
+                    control_parts(),
+                ))
+            }
             Err(error) => {
                 if let Some(listener) = metrics_listener {
                     listener.task.abort();
