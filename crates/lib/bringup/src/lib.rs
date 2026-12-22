@@ -344,57 +344,46 @@ pub async fn start(
     #[cfg(not(unix))]
     let handed_control = None::<std::io::Result<gr_control_socket::Listener>>;
     let (handed_ssh, handed_metrics) = (sockets.ssh, sockets.metrics);
-    // The recorder is there if anything serves it: the metrics listener, or the control API.
-    // Without either, what the server and the reloader report is dropped.
-    let recorder = (config.metrics_listen.is_some()
-        || control_socket.is_some()
-        || handed_metrics.is_some()
-        || handed_control.is_some())
-    .then(|| gr_metrics_bringup::recorder(version, loaded_at));
-    let (server_metrics, reload_metrics): (
-        std::sync::Arc<dyn gr_ssh_server::Metrics>,
-        std::sync::Arc<dyn gr_config_reload::Metrics>,
-    ) = match &recorder {
-        Some(recorder) => (
-            std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(recorder),
-            std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(recorder),
-        ),
-        None => (std::sync::Arc::new(()), std::sync::Arc::new(())),
-    };
+    // The recorder is always there, whether or not anything serves what it holds: what it
+    // costs is a few counters, and nothing below has to say what happens without it.
+    let recorder = gr_metrics_bringup::recorder(version, loaded_at);
+    let server_metrics: std::sync::Arc<dyn gr_ssh_server::Metrics> =
+        std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(&recorder);
+    let reload_metrics: std::sync::Arc<dyn gr_config_reload::Metrics> =
+        std::sync::Arc::<gr_metrics_prometheus::Recorder>::clone(&recorder);
     // A socket that was handed down is served on as it is; the configuration's address is
     // then whoever handed it down's to go by.
     let handed_down = |what, error| StartError::HandedDown { what, error };
-    let metrics_listener = match (handed_metrics, config.metrics_listen, &recorder) {
+    let metrics_listener = match (handed_metrics, config.metrics_listen) {
         // A socket for the metrics asks for them, whatever the configuration says.
-        (Some(listener), _, Some(recorder)) => {
-            let recorder = std::sync::Arc::clone(recorder);
+        (Some(listener), _) => {
+            let recorder = std::sync::Arc::clone(&recorder);
             let started = tokio_listener(listener)
                 .and_then(|listener| gr_metrics_bringup::start_on(listener, recorder));
             Some(started.map_err(|error| handed_down(gr_socket_activation::METRICS_NAME, error))?)
         }
-        (None, Some(listen), Some(recorder)) => {
-            Some(gr_metrics_bringup::start(listen, std::sync::Arc::clone(recorder)).await?)
+        (None, Some(listen)) => {
+            Some(gr_metrics_bringup::start(listen, std::sync::Arc::clone(&recorder)).await?)
         }
-        _ => None,
+        (None, None) => None,
     };
-    let control_parts =
-        |recorder: &std::sync::Arc<gr_metrics_prometheus::Recorder>| gr_control_bringup::Parts {
-            settings: gr_control_bringup::settings(&config_path, &file),
-            metrics: gr_control_http::Metrics {
-                content_type: gr_metrics_prometheus::CONTENT_TYPE,
-                render: std::sync::Arc::new({
-                    let recorder = std::sync::Arc::clone(recorder);
-                    move || recorder.render()
-                }),
-            },
-            prompt_timeout: config.limits.confirm_timeout,
-        };
-    let control = match (handed_control, control_socket, &recorder) {
-        (Some(listener), _, Some(recorder)) => match listener {
+    let control_parts = || gr_control_bringup::Parts {
+        settings: gr_control_bringup::settings(&config_path, &file),
+        metrics: gr_control_http::Metrics {
+            content_type: gr_metrics_prometheus::CONTENT_TYPE,
+            render: std::sync::Arc::new({
+                let recorder = std::sync::Arc::clone(&recorder);
+                move || recorder.render()
+            }),
+        },
+        prompt_timeout: config.limits.confirm_timeout,
+    };
+    let control = match (handed_control, control_socket) {
+        (Some(listener), _) => match listener {
             Ok(listener) => Some(gr_control_bringup::start_on(
                 listener,
                 version,
-                control_parts(recorder),
+                control_parts(),
             )),
             Err(error) => {
                 if let Some(listener) = metrics_listener {
@@ -403,8 +392,8 @@ pub async fn start(
                 return Err(handed_down(gr_socket_activation::CONTROL_NAME, error));
             }
         },
-        (None, Some(socket), Some(recorder)) => {
-            match gr_control_bringup::start(socket, version, control_parts(recorder)).await {
+        (None, Some(socket)) => {
+            match gr_control_bringup::start(socket, version, control_parts()).await {
                 Ok(control) => Some(control),
                 Err(error) => {
                     if let Some(listener) = metrics_listener {
@@ -414,7 +403,7 @@ pub async fn start(
                 }
             }
         }
-        _ => None,
+        (None, None) => None,
     };
     // Without the control API, what the server tells of its transfers is dropped.
     let activity: std::sync::Arc<dyn gr_ssh_server::Activity> = match &control {
