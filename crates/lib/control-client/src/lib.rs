@@ -17,10 +17,6 @@ pub enum Error {
     #[error("talking to the reflector: {0}")]
     Http(#[from] hyper::Error),
 
-    /// A name that was to go in the request's path makes no path.
-    #[error("{0:?} is no path the API has")]
-    Path(String),
-
     /// The reflector answered with an error.
     #[error("{}", .0.message)]
     Api(gr_control_http_types::Error),
@@ -85,22 +81,34 @@ impl StateStream {
     }
 }
 
+/// The request target for `path`, one of the API's paths with its `{id}` filled in if it has
+/// one.
+fn target(path: &str) -> hyper::Uri {
+    path.parse()
+        .expect("the API's paths, with an id's digits in them, are request targets")
+}
+
+/// The request target for `path`, one of the API's paths that has an `{id}`, with `id` in it.
+fn target_with_id(path: &str, id: impl std::fmt::Display) -> hyper::Uri {
+    target(&path.replace("{id}", &id.to_string()))
+}
+
 impl Client {
-    /// Sends `method` for `path` and returns the answer, whose body is still to be read.
+    /// Sends `method` for `target` and returns the answer, whose body is still to be read.
     async fn request(
         &self,
         method: hyper::Method,
-        path: &str,
+        target: hyper::Uri,
     ) -> Result<hyper::Response<hyper::body::Incoming>, Error> {
-        self.request_with(method, path, None).await
+        self.request_with(method, target, None).await
     }
 
-    /// Sends `method` for `path` with `body` as JSON, if there is one, and returns the answer,
-    /// whose body is still to be read.
+    /// Sends `method` for `target` with `body` as JSON, if there is one, and returns the
+    /// answer, whose body is still to be read.
     async fn request_with(
         &self,
         method: hyper::Method,
-        path: &str,
+        target: hyper::Uri,
         body: Option<String>,
     ) -> Result<hyper::Response<hyper::body::Incoming>, Error> {
         let stream = gr_control_socket::connect(&self.socket)
@@ -124,7 +132,7 @@ impl Client {
             );
         }
         *request.method_mut() = method;
-        *request.uri_mut() = path.parse().map_err(|_| Error::Path(path.to_owned()))?;
+        *request.uri_mut() = target;
         request.headers_mut().insert(
             hyper::header::HOST,
             hyper::header::HeaderValue::from_static("git-reflector"),
@@ -152,7 +160,10 @@ impl Client {
     /// The reflector's state as it is now.
     pub async fn state(&self) -> Result<gr_control_state::Snapshot, Error> {
         let response = self
-            .request(hyper::Method::GET, gr_control_http_types::STATE_PATH)
+            .request(
+                hyper::Method::GET,
+                target(gr_control_http_types::STATE_PATH),
+            )
             .await?;
         let response = Self::success(response).await?;
         let status = response.status();
@@ -165,7 +176,10 @@ impl Client {
     /// The reflector's metrics as they are now, in the Prometheus text format.
     pub async fn metrics(&self) -> Result<String, Error> {
         let response = self
-            .request(hyper::Method::GET, gr_control_http_types::METRICS_PATH)
+            .request(
+                hyper::Method::GET,
+                target(gr_control_http_types::METRICS_PATH),
+            )
             .await?;
         let response = Self::success(response).await?;
         let body = http_body_util::BodyExt::collect(response.into_body())
@@ -182,7 +196,7 @@ impl Client {
         } else {
             gr_control_http_types::STATE_STREAM_PATH.to_owned()
         };
-        let response = self.request(hyper::Method::GET, &path).await?;
+        let response = self.request(hyper::Method::GET, target(&path)).await?;
         let response = Self::success(response).await?;
         Ok(StateStream {
             body: response.into_body(),
@@ -193,16 +207,16 @@ impl Client {
     /// Cuts the transfer `id` off. The state loses the transfer once the reflector has ended
     /// it, which this doesn't wait for.
     pub async fn terminate_transfer(&self, id: gr_control_state::TransferId) -> Result<(), Error> {
-        let path = gr_control_http_types::TRANSFER_PATH.replace("{id}", &id.to_string());
-        let response = self.request(hyper::Method::DELETE, &path).await?;
+        let target = target_with_id(gr_control_http_types::TRANSFER_PATH, id);
+        let response = self.request(hyper::Method::DELETE, target).await?;
         Self::success(response).await.map(|_| ())
     }
 
     /// Says this client has the prompt `id`, which a client that answers prompts says of each
     /// one as it gets it. A prompt nobody says it of is closed within seconds.
     pub async fn see_prompt(&self, id: gr_control_state::PromptId) -> Result<(), Error> {
-        let path = gr_control_http_types::PROMPT_SEEN_PATH.replace("{id}", &id.to_string());
-        let response = self.request_with(hyper::Method::POST, &path, None).await?;
+        let target = target_with_id(gr_control_http_types::PROMPT_SEEN_PATH, id);
+        let response = self.request(hyper::Method::POST, target).await?;
         Self::success(response).await.map(|_| ())
     }
 
@@ -212,12 +226,12 @@ impl Client {
         id: gr_control_state::PromptId,
         answer: gr_control_http_types::PromptAnswer,
     ) -> Result<(), Error> {
-        let path = gr_control_http_types::PROMPT_PATH.replace("{id}", &id.to_string());
+        let target = target_with_id(gr_control_http_types::PROMPT_PATH, id);
         // The body is plain data, which always makes JSON.
         let body = serde_json::to_string(&gr_control_http_types::AnswerPrompt { answer })
             .unwrap_or_default();
         let response = self
-            .request_with(hyper::Method::POST, &path, Some(body))
+            .request_with(hyper::Method::POST, target, Some(body))
             .await?;
         Self::success(response).await.map(|_| ())
     }
@@ -227,8 +241,8 @@ impl Client {
         &self,
         id: gr_control_state::UnknownKeyId,
     ) -> Result<(), Error> {
-        let path = gr_control_http_types::UNKNOWN_KEY_PATH.replace("{id}", &id.to_string());
-        let response = self.request(hyper::Method::DELETE, &path).await?;
+        let target = target_with_id(gr_control_http_types::UNKNOWN_KEY_PATH, id);
+        let response = self.request(hyper::Method::DELETE, target).await?;
         Self::success(response).await.map(|_| ())
     }
 }
