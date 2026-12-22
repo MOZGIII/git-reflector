@@ -61,6 +61,11 @@ enum Subcommand {
         /// A ref to check a push to as well, such as refs/heads/main.
         #[arg(long = "ref")]
         refname: Option<gr_policy::RefName>,
+
+        /// What the push does to the ref. Without it, the ref passes if the push may do
+        /// anything to it.
+        #[arg(long, requires = "refname")]
+        change: Option<Change>,
     },
 
     /// Prints the reflector's host keys as known_hosts lines, for clients.
@@ -229,6 +234,28 @@ enum ServiceCommand {
 
     /// Shows the service manager's view of the service.
     Status,
+}
+
+/// What a checked push does to a ref.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Change {
+    /// Creates it.
+    Create,
+
+    /// Moves it.
+    Update,
+
+    /// Deletes it.
+    Delete,
+}
+
+/// A ref a checked push is to.
+struct PushedRef {
+    /// The ref.
+    refname: gr_policy::RefName,
+
+    /// What the push does to it, if that is asked about.
+    change: Option<gr_policy::access::RefChange>,
 }
 
 /// What a checked request does.
@@ -509,13 +536,24 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
                 path,
                 operation,
                 refname,
-            } => check(
-                &find_config(config)?,
-                &identity,
-                &path,
-                operation,
-                refname.as_ref(),
-            )?,
+                change,
+            } => {
+                let pushed = refname.map(|refname| PushedRef {
+                    refname,
+                    change: change.map(|change| match change {
+                        Change::Create => gr_policy::access::RefChange::Create,
+                        Change::Update => gr_policy::access::RefChange::Update,
+                        Change::Delete => gr_policy::access::RefChange::Delete,
+                    }),
+                });
+                check(
+                    &find_config(config)?,
+                    &identity,
+                    &path,
+                    operation,
+                    pushed.as_ref(),
+                )?
+            }
             Subcommand::HostKey { name } => print_host_keys(&find_config(config)?, &name)?,
             Subcommand::ClientGitConfig { host, port, https } => {
                 print_client_git_config(&find_config(config)?, host, port, https)?
@@ -788,7 +826,7 @@ fn check(
     identity: &gr_policy::IdentityName,
     path: &gr_policy::RequestPath,
     operation: Operation,
-    refname: Option<&gr_policy::RefName>,
+    pushed: Option<&PushedRef>,
 ) -> Result<std::process::ExitCode, CheckCommandError> {
     let config = gr_config_loader::load(config_path)?;
     if !config.identities.contains(identity) {
@@ -802,14 +840,25 @@ fn check(
         }
         Operation::Write => {
             let (repo, grant) = policy.decide_write(identity, path)?;
-            // A push may do some things to a ref and not others; the ref is one it may push
-            // to if it may do any of them, and what it may do is shown below.
-            if let Some(refname) = refname
-                && allowed_changes(grant.push, refname).is_empty()
-            {
-                grant
-                    .push
-                    .check(refname, gr_policy::access::RefChange::Update)?;
+            match pushed {
+                None => {}
+                Some(PushedRef {
+                    refname,
+                    change: Some(change),
+                }) => grant.push.check(refname, *change)?,
+                // A push may do some things to a ref and not others. Asked of no one of
+                // them, the ref is one it may push to if it may do any, and what it may do
+                // is shown below.
+                Some(PushedRef {
+                    refname,
+                    change: None,
+                }) => {
+                    if allowed_changes(grant.push, refname).is_empty() {
+                        grant
+                            .push
+                            .check(refname, gr_policy::access::RefChange::Update)?;
+                    }
+                }
             }
             Ok((repo, grant.index, grant.rule))
         }
@@ -848,7 +897,7 @@ fn check(
                             .collect();
                         println!("  push: {refs}: {}", allowed.join(", "));
                     }
-                    if let Some(refname) = refname {
+                    if let Some(PushedRef { refname, .. }) = pushed {
                         let allowed = allowed_changes(push, refname).join(", ");
                         println!("  {refname}: {allowed}");
                     }
