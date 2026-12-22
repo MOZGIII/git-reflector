@@ -83,17 +83,17 @@ pub struct World {
     upstream_user: String,
 
     /// The port the upstream's `sshd` listens on, on 127.0.0.1.
-    pub upstream_port: u16,
+    pub upstream_port: Port,
 
     /// The directory the upstream's repositories are in.
     repositories: String,
 
     /// The port the configuration the tests start from has the reflector listen on, which is
     /// the one the world's first reflector gets.
-    listen_port: u16,
+    listen_port: Port,
 
     /// A port for a reflector's metrics, on 127.0.0.1.
-    pub metrics_port: u16,
+    pub metrics_port: Port,
 
     /// The fingerprint of the agent's key that the upstream lets in.
     pub agent_key: String,
@@ -179,17 +179,39 @@ impl std::ops::Deref for World {
     }
 }
 
+/// A TCP port on 127.0.0.1: a number that is one, and not any number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Port(std::num::NonZeroU16);
+
+impl Port {
+    /// The port of this number, which isn't 0.
+    pub const fn new(number: u16) -> Self {
+        Self(std::num::NonZeroU16::new(number).expect("a port is not 0"))
+    }
+
+    /// The port `places` after this one.
+    fn after(self, places: u16) -> Self {
+        Self(self.0.checked_add(places).expect("a port there is"))
+    }
+}
+
+impl std::fmt::Display for Port {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// A port on 127.0.0.1 of the host that nothing listens on right now, and that no world of
 /// this test program was given before.
-fn free_port() -> u16 {
-    static GIVEN: std::sync::Mutex<std::collections::BTreeSet<u16>> =
+fn free_port() -> Port {
+    static GIVEN: std::sync::Mutex<std::collections::BTreeSet<Port>> =
         std::sync::Mutex::new(std::collections::BTreeSet::new());
     let mut given = GIVEN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     loop {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("binding a free port");
-        let port = listener.local_addr().expect("the port's address").port();
+        let port = Port::new(listener.local_addr().expect("the port's address").port());
         if given.insert(port) {
             return port;
         }
@@ -266,10 +288,10 @@ impl World {
             dir: "/w".to_owned(),
             bin: BIN.to_owned(),
             upstream_user: "up".to_owned(),
-            upstream_port: 2201,
+            upstream_port: Port::new(2201),
             repositories: "/srv/git".to_owned(),
-            listen_port: 2222,
-            metrics_port: 9464,
+            listen_port: Port::new(2222),
+            metrics_port: Port::new(9464),
             agent_key: fingerprints.next().expect("a fingerprint").to_owned(),
             other_agent_key: fingerprints.next().expect("a fingerprint").to_owned(),
             first_reflector: std::sync::atomic::AtomicBool::new(true),
@@ -399,14 +421,14 @@ impl World {
     /// A port on 127.0.0.1 of the world for the reflector the test starts next: the one the
     /// configuration the tests start from names for the world's first, and one nothing
     /// listens on for each after it.
-    pub(crate) fn reflector_port(&self) -> u16 {
+    pub(crate) fn reflector_port(&self) -> Port {
         let first = self
             .first_reflector
             .swap(false, std::sync::atomic::Ordering::Relaxed);
         match (&self.home, first) {
             (_, true) => self.listen_port,
             // A container has its ports to itself.
-            (Home::Container(container), false) => 2223 + container.next(),
+            (Home::Container(container), false) => Port::new(2223).after(container.next()),
             (Home::Host(_), false) => free_port(),
         }
     }

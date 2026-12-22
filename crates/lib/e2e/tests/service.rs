@@ -140,7 +140,7 @@ impl Machine {
 
     /// Whether the reflector answers on its port.
     fn answers(&self) -> bool {
-        self.container.answers_ssh(2222)
+        self.container.answers_ssh(gr_e2e::Port::new(2222))
     }
 
     /// The service's main process, if it has one.
@@ -170,7 +170,7 @@ impl Machine {
 
     /// Who holds the listening socket of `port`, by the names of the processes, asked as the
     /// user, whose processes they are.
-    fn listeners_of(&self, port: u16) -> String {
+    fn listeners_of(&self, port: gr_e2e::Port) -> String {
         let listed = format!(
             "ss -Hltnp 'sport = :{port}' | grep -o '(\"[^\"]*\"' | cut -d'\"' -f2 | sort -u | xargs"
         );
@@ -343,7 +343,7 @@ fn with_socket_activation_the_sockets_are_systemds() {
         "the metrics don't answer on their socket"
     );
     assert_eq!(
-        machine.listeners_of(2222),
+        machine.listeners_of(gr_e2e::Port::new(2222)),
         "git-reflector systemd",
         "systemd is to hold the SSH port along with the reflector"
     );
@@ -405,7 +405,7 @@ fn with_socket_activation_the_sockets_are_systemds() {
         assert!(!machine.active(socket), "{socket} is still listened on");
     }
     assert_eq!(
-        machine.listeners_of(2222),
+        machine.listeners_of(gr_e2e::Port::new(2222)),
         "git-reflector",
         "the reflector alone is to hold the SSH port"
     );
@@ -514,7 +514,7 @@ fn a_socket_handed_down_by_something_else_is_served_on() {
         .as_tester("systemd-socket-activate", &handing)
         .hold();
     assert!(
-        gr_e2e::wait_for(|| machine.container.answers_ssh(2223)),
+        gr_e2e::wait_for(|| machine.container.answers_ssh(gr_e2e::Port::new(2223))),
         "the reflector doesn't answer on the one socket it was handed"
     );
     assert!(

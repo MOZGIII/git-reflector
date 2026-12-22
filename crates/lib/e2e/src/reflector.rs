@@ -7,7 +7,7 @@ pub struct Reflector<'world> {
     world: &'world crate::World,
 
     /// The port it serves SSH on, on 127.0.0.1 in the world.
-    pub port: u16,
+    pub port: crate::Port,
 
     /// Its configuration file, in the world.
     pub config: String,

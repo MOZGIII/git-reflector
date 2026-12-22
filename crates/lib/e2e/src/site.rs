@@ -133,7 +133,7 @@ impl Site {
     }
 
     /// Whether something listens on `port` of 127.0.0.1 at the site.
-    pub fn listens(&self, port: u16) -> bool {
+    pub fn listens(&self, port: crate::Port) -> bool {
         self.sh(&format!("echo > /dev/tcp/127.0.0.1/{port}"))
             .run()
             .success
@@ -141,7 +141,7 @@ impl Site {
 
     /// Whether what listens on `port` of 127.0.0.1 at the site answers with an SSH version
     /// line, as a reflector does.
-    pub fn answers_ssh(&self, port: u16) -> bool {
+    pub fn answers_ssh(&self, port: crate::Port) -> bool {
         let read = format!("read -r line < /dev/tcp/127.0.0.1/{port} && [[ $line == SSH-2.0-* ]]");
         self.sh_within(2, &read).run().success
     }
