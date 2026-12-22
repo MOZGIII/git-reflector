@@ -14,7 +14,7 @@ pub struct User(String);
 
 impl User {
     /// Checks `s` and wraps it.
-    fn parse(s: &str) -> Option<Self> {
+    pub(crate) fn parse(s: &str) -> Option<Self> {
         let first = s.chars().next()?;
         let valid = first != '-'
             && s.chars()
@@ -135,10 +135,12 @@ pub enum ParseError {
 }
 
 /// Where repositories live: the SSH endpoint, the user to log in as, and where paths start from.
+///
+/// A URL's address has a user; a pattern's has what [`crate::pattern::User`] says of one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Address {
+pub struct Address<Login = User> {
     /// The user to log in as.
-    pub user: User,
+    pub user: Login,
 
     /// The host to connect to.
     pub host: Host,
@@ -152,7 +154,7 @@ pub struct Address {
 
 /// The URL up to where the path starts, in the shortest git remote form that keeps the port
 /// and the root.
-impl std::fmt::Display for Address {
+impl<Login: std::fmt::Display> std::fmt::Display for Address<Login> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self {
             user,
@@ -207,6 +209,14 @@ impl Address {
 /// Splits a URL in either git remote form into its address and the rest, with the `/` or `~/`
 /// that gave the root taken off.
 pub(crate) fn split(s: &str) -> Result<(Address, &str), ParseError> {
+    split_with(s, User::parse)
+}
+
+/// Splits as [`split`] does, with the user read by `parse_user`.
+pub(crate) fn split_with<Login>(
+    s: &str,
+    parse_user: impl FnOnce(&str) -> Option<Login>,
+) -> Result<(Address<Login>, &str), ParseError> {
     // git takes `git+ssh://` and `ssh+git://` for `ssh://`, as older spellings of it.
     let ssh_url = ["ssh://", "git+ssh://", "ssh+git://"]
         .iter()
@@ -237,7 +247,7 @@ pub(crate) fn split(s: &str) -> Result<(Address, &str), ParseError> {
         };
         (user, host, DEFAULT_PORT, root, path)
     };
-    let user = User::parse(user).ok_or_else(|| ParseError::User(user.to_owned()))?;
+    let user = parse_user(user).ok_or_else(|| ParseError::User(user.to_owned()))?;
     let host = Host::parse(host).ok_or_else(|| ParseError::Host(host.to_owned()))?;
     let address = Address {
         user,

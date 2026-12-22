@@ -4,7 +4,8 @@ use mitsein::prelude::*;
 
 /// A pattern over repository URLs, written like a URL whose path segments may hold globs.
 ///
-/// `*` and `?` match within one path segment; a final `**` segment matches one or more
+/// `*` in the place of the user matches any user: `*@host:org/repo`. `*` and `?` match within
+/// one path segment; a final `**` segment matches one or more
 /// further segments. On a host where a `.git` suffix counts, the suffix is part of the last
 /// segment's name: `org/x` matches only `org/x`, `org/*` matches `org/x.git` too, and `org/*.git`
 /// matches only names with the suffix.
@@ -12,10 +13,47 @@ use mitsein::prelude::*;
 pub struct Pattern {
     /// The address the URL must have. Its root counts only if [`MatchOptions::leading_slash`]
     /// says so.
-    pub address: crate::Address,
+    pub address: crate::Address<User>,
 
     /// What the URL's path must look like.
     pub path: PathPattern,
+}
+
+/// The user a URL must have to match a pattern.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum User {
+    /// Any user: `*`.
+    Any,
+
+    /// This user.
+    Named(crate::address::User),
+}
+
+impl User {
+    /// The user pattern `s` spells: `*`, or a user name.
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "*" => Some(Self::Any),
+            name => crate::address::User::parse(name).map(Self::Named),
+        }
+    }
+
+    /// Whether `user` is one the pattern takes.
+    fn matches(&self, user: &crate::address::User) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Named(named) => named == user,
+        }
+    }
+}
+
+impl std::fmt::Display for User {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Any => f.write_str("*"),
+            Self::Named(user) => user.fmt(f),
+        }
+    }
 }
 
 /// How an upstream treats repository paths, which decides what a pattern matches there.
@@ -129,7 +167,7 @@ impl std::str::FromStr for Pattern {
     type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let (address, path) = crate::address::split(s)?;
+        let (address, path) = crate::address::split_with(s, User::parse)?;
         let path = path.strip_suffix('/').unwrap_or(path);
         if path.is_empty() {
             return Err(ParseError::EmptyPath);
@@ -177,7 +215,7 @@ impl Pattern {
             LeadingSlash::Significant => ours.root == theirs.root,
             LeadingSlash::Ignored => true,
         };
-        if ours.user != theirs.user
+        if !ours.user.matches(&theirs.user)
             || ours.host != theirs.host
             || ours.port != theirs.port
             || !root_fits
@@ -380,8 +418,37 @@ mod tests {
     }
 
     #[test]
+    fn a_star_for_the_user_matches_any_user() {
+        let any = pattern("*@h.example:x/*");
+        assert!(strict(&any, &url("git@h.example:x/y")));
+        assert!(strict(&any, &url("deploy@h.example:x/y")));
+        // Everything else of the address still has to fit.
+        assert!(!strict(&any, &url("git@other.example:x/y")));
+        assert!(!strict(&any, &url("ssh://git@h.example:2222/~/x/y")));
+        assert!(!strict(&any, &url("git@h.example:/x/y")));
+        assert!(!strict(&any, &url("git@h.example:z/y")));
+        assert!(strict(
+            &pattern("ssh://*@h.example:2222/x/*"),
+            &url("ssh://deploy@h.example:2222/x/y")
+        ));
+        // A named user matches that user alone.
+        assert!(!strict(
+            &pattern("git@h.example:x/*"),
+            &url("deploy@h.example:x/y")
+        ));
+        // The star is the whole user or none of it, and only a pattern has one.
+        for bad in ["g*@h.example:x", "**@h.example:x", "?@h.example:x"] {
+            assert!(bad.parse::<crate::Pattern>().is_err(), "{bad}");
+        }
+        assert!("*@h.example:x/y".parse::<crate::Url>().is_err());
+        assert!("*@h.example:x/*".parse::<crate::Prefix>().is_err());
+    }
+
+    #[test]
     fn display_round_trips() {
         for s in [
+            "*@github.com:myorg/*",
+            "ssh://*@h.example:2222/a/**",
             "git@github.com:myorg/*",
             "git@github.com:**",
             "git@gitlab.com:group/**",

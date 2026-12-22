@@ -235,7 +235,12 @@ mod tests {
             };
             gr_policy::UpstreamPaths {
                 url: gr_repo_url::Pattern {
-                    address,
+                    address: gr_repo_url::Address {
+                        user: gr_repo_url::pattern::User::Named(address.user),
+                        host: address.host,
+                        port: address.port,
+                        root: address.root,
+                    },
                     path: every_path.clone(),
                 },
                 options: gr_repo_url::pattern::MatchOptions {

@@ -135,7 +135,8 @@ url = "git@gitlab.com:*"
 
 # [[repositories]] entries are access rules, checked in order: the first match wins. Nothing is
 # allowed unless an entry allows it. Repository patterns: "*" and "?" match within one path
-# segment; a final "**" matches any depth.
+# segment; a final "**" matches any depth. "*" for the user, as in "*@github.com:myorg/*",
+# matches any user.
 #
 # A rule lets its identities fetch, and push nothing, unless it says otherwise:
 #   fetch = false     they may not fetch: a write-only rule, with `push`.

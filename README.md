@@ -140,7 +140,8 @@ A push with one refused ref is refused whole. An empty `push` list, an entry for
 an entry or a rule that allows nothing are errors.
 
 A repository URL is `user@host:path` or `ssh://user@host[:port]/path`; `git+ssh://` and
-`ssh+git://` are read as `ssh://`.
+`ssh+git://` are read as `ssh://`. In a pattern, `*` in the place of the user matches any
+user: `*@github.com:myorg/*`. The host and the port are always as written.
 
 ### What kind of upstream a repository is on
 
