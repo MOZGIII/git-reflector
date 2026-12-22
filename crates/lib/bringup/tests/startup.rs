@@ -115,9 +115,15 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
     // The test kit's standard configuration, with the files a real one names before it.
     // What alice asks of `/up/confirmed` is to be confirmed; the rest isn't.
     // Before both comes what another file holds, in another format: nothing at first.
-    let confirmed = "[[repositories]]\ninclude = \"more.yaml\"\n\
-                     [[repositories]]\nidentities = [\"alice\"]\nurl = \"{upstream}/srv/confirmed\"\n\
-                     upstream_credential = \"up\"\nconfirm = true\n";
+    let confirmed = indoc::indoc! {r#"
+        [[repositories]]
+        include = "more.yaml"
+        [[repositories]]
+        identities = ["alice"]
+        url = "{upstream}/srv/confirmed"
+        upstream_credential = "up"
+        confirm = true
+    "#};
     let rules = gr_testkit::Scenario::config(&upstream, &alice_key, confirmed);
     std::fs::write(dir.join("more.yaml"), "repositories: []\n").unwrap();
     let config = |audit_log: &str| {
@@ -127,10 +133,11 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         } else {
             ""
         };
-        format!(
-            "host_keys = [\"host_ed25519_key\"]\naudit_log = \"{audit_log}\"\n\
-             metrics_listen = \"127.0.0.1:0\"\n{control}{rules}"
-        )
+        indoc::formatdoc! {r#"
+            host_keys = ["host_ed25519_key"]
+            audit_log = "{audit_log}"
+            metrics_listen = "127.0.0.1:0"
+            {control}{rules}"#}
     };
     let config_path = dir.join("config.toml");
     std::fs::write(&config_path, config("audit.jsonl")).unwrap();
@@ -183,12 +190,15 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
     let held_back = "git-upload-pack '/up/held-back'";
     let output = alice.run(held_back, b"").await;
     assert_eq!(output.exit_status, Some(0), "{output:?}");
-    let more = format!(
-        "repositories:\n  - identities: [alice]\n    \
-         url: \"ssh://git@127.0.0.1:{}/srv/held-back\"\n    \
-         upstream_credential: up\n    fetch: false\n    push: true\n",
-        upstream.addr.port()
-    );
+    let port = upstream.addr.port();
+    let more = indoc::formatdoc! {r#"
+        repositories:
+          - identities: [alice]
+            url: "ssh://git@127.0.0.1:{port}/srv/held-back"
+            upstream_credential: up
+            fetch: false
+            push: true
+    "#};
     std::fs::write(dir.join("more.yaml"), more).unwrap();
     let refused = async {
         loop {
@@ -421,8 +431,10 @@ async fn a_reflector_serves_on_the_sockets_it_is_handed() {
     // The configuration asks for no metrics and no control API: the sockets do.
     let rules = gr_testkit::Scenario::config(&upstream, &alice_key, "");
     let config_path = dir.join("config.toml");
-    let config =
-        format!("host_keys = [\"host_ed25519_key\"]\naudit_log = \"audit.jsonl\"\n{rules}");
+    let config = indoc::formatdoc! {r#"
+        host_keys = ["host_ed25519_key"]
+        audit_log = "audit.jsonl"
+        {rules}"#};
     std::fs::write(&config_path, config).unwrap();
 
     let any_port = std::net::SocketAddr::from(([127, 0, 0, 1], 0));

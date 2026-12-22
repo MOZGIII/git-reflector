@@ -84,11 +84,13 @@ impl Upstream {
         let commit = git(&[&repo_arg, "commit-tree", &tree, "-m", "c"]);
         let parsed = dir.join("parsed");
         let hook = repo.join("hooks/pre-receive");
-        std::fs::write(
-            &hook,
-            format!("#!/bin/sh\ncat > '{}'\nexit 1\n", parsed.display()),
-        )
-        .unwrap();
+        let parsed_path = parsed.display();
+        let script = indoc::formatdoc! {"
+            #!/bin/sh
+            cat > '{parsed_path}'
+            exit 1
+        "};
+        std::fs::write(&hook, script).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;

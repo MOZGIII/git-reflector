@@ -34,6 +34,7 @@ tracing = { workspace = true }
 [dev-dependencies]
 gr-testkit = { workspace = true }
 
+indoc = { workspace = true }
 serde_json = { workspace = true }
 ssh-key = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

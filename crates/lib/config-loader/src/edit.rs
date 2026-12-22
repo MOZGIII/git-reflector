@@ -304,7 +304,11 @@ mod tests {
     #[test]
     fn a_key_is_added_to_the_file_a_symlink_leads_to() {
         let dir = temp_dir("identities");
-        std::fs::write(dir.join("real.toml"), "[identities]\nalice = []\n").unwrap();
+        let text = indoc::indoc! {"
+            [identities]
+            alice = []
+        "};
+        std::fs::write(dir.join("real.toml"), text).unwrap();
         std::os::unix::fs::symlink("real.toml", dir.join("config.toml")).unwrap();
         let key =
             ssh_key::PrivateKey::random(&mut rand::rng(), ssh_key::Algorithm::Ed25519).unwrap();

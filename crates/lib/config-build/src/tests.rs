@@ -272,7 +272,11 @@ fn limits() {
             .get(),
         std::time::Duration::from_secs(5)
     );
-    let c = parse("[limits]\nconnections = 8\nlogin_timeout_seconds = 5");
+    let c = parse(indoc::indoc! {"
+        [limits]
+        connections = 8
+        login_timeout_seconds = 5
+    "});
     assert_eq!(c.limits.connections.get(), 8);
     assert_eq!(
         c.limits.connections_per_identity,
@@ -293,7 +297,11 @@ fn limits() {
     ] {
         assert!(try_parse(bad).is_err(), "{bad}");
     }
-    let most = parse("[limits]\nconnections = 1000000\nlogin_timeout_seconds = 86400");
+    let most = parse(indoc::indoc! {"
+        [limits]
+        connections = 1000000
+        login_timeout_seconds = 86400
+    "});
     assert_eq!(most.limits.connections, gr_config::Limits::MAX_CONNECTIONS);
 }
 
@@ -678,11 +686,16 @@ fn rules_share_what_may_be_pushed_through_presets() {
 #[test]
 fn what_a_rule_allowed_is_no_longer_said_in_one_word() {
     let rule = |key: &str| {
-        format!(
-            "[identities]\na = []\n[upstream_credentials]\nc = [{{ agent = \"*\" }}]\n\
-             [[repositories]]\nidentities = [\"a\"]\nurl = \"git@h.example:x\"\n\
-             upstream_credential = \"c\"\n{key}"
-        )
+        indoc::formatdoc! {r#"
+            [identities]
+            a = []
+            [upstream_credentials]
+            c = [{{ agent = "*" }}]
+            [[repositories]]
+            identities = ["a"]
+            url = "git@h.example:x"
+            upstream_credential = "c"
+            {key}"#}
     };
     for (key, name) in [
         ("allow = \"rw\"", "allow"),
@@ -721,10 +734,12 @@ fn how_paths_count_is_no_longer_said_per_host() {
 
 #[test]
 fn ipv6_hosts_are_one_host_however_spelled() {
-    let c = parse(
-        "[[upstream_paths]]\nurl = \"git@[2001:db8::0:1]:**\"\nmode = \"filesystem\"\n\
-         case = \"sensitive\"",
-    );
+    let c = parse(indoc::indoc! {r#"
+        [[upstream_paths]]
+        url = "git@[2001:db8::0:1]:**"
+        mode = "filesystem"
+        case = "sensitive"
+    "#});
     let url: gr_repo_url::Url = "git@[2001:0db8::1]:a/b".parse().unwrap();
     assert_eq!(
         c.policy().match_options(&url).unwrap().case,
@@ -966,7 +981,12 @@ fn included_files_are_wanted_together_and_taken_in_any_order() {
             upstream_credential = "me"
         "#}
     };
-    let include = |files: &str| format!("[[repositories]]\ninclude = {files}\n");
+    let include = |files: &str| {
+        indoc::formatdoc! {"
+            [[repositories]]
+            include = {files}
+        "}
+    };
     let config = format!(
         "{}{}{}",
         rule("first"),

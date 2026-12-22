@@ -174,7 +174,12 @@ mod tests {
 
     #[test]
     fn plain_names_and_ports() {
-        let text = format!("# hosts\ngit.example {KEY}\n[git.example]:2222 {OTHER}\n\n");
+        let text = indoc::formatdoc! {"
+            # hosts
+            git.example {KEY}
+            [git.example]:2222 {OTHER}
+
+        "};
         assert_eq!(
             standing(&text, "git.example", 22, KEY),
             super::KeyStanding::Known
@@ -195,7 +200,10 @@ mod tests {
 
     #[test]
     fn several_keys_for_a_host() {
-        let text = format!("git.example {OTHER}\ngit.example {KEY}\n");
+        let text = indoc::formatdoc! {"
+            git.example {OTHER}
+            git.example {KEY}
+        "};
         assert_eq!(
             standing(&text, "git.example", 22, KEY),
             super::KeyStanding::Known
@@ -253,7 +261,10 @@ mod tests {
 
     #[test]
     fn markers() {
-        let text = format!("git.example {KEY}\n@revoked git.example {KEY}\n");
+        let text = indoc::formatdoc! {"
+            git.example {KEY}
+            @revoked git.example {KEY}
+        "};
         assert_eq!(
             standing(&text, "git.example", 22, KEY),
             super::KeyStanding::Revoked
@@ -267,8 +278,11 @@ mod tests {
 
     #[test]
     fn bad_lines_are_skipped() {
-        let (known_hosts, skipped) =
-            super::KnownHosts::parse(&format!("garbage\ngit.example {KEY}\n"));
+        let text = indoc::formatdoc! {"
+            garbage
+            git.example {KEY}
+        "};
+        let (known_hosts, skipped) = super::KnownHosts::parse(&text);
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].line.get(), 1);
         assert_eq!(

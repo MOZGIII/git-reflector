@@ -196,7 +196,10 @@ mod tests {
             check("git@git.example:a", &[], None, KEY),
             Err(crate::host_key::Error::Unknown { .. })
         ));
-        let file = format!("git.example {KEY}\n[git.example]:2222 {OTHER}\n");
+        let file = indoc::formatdoc! {"
+            git.example {KEY}
+            [git.example]:2222 {OTHER}
+        "};
         assert!(check("git@git.example:a", &[], Some(&file), KEY).is_ok());
         assert!(check("ssh://git@git.example:2222/a", &[], Some(&file), OTHER).is_ok());
         assert!(check("git@elsewhere.example:a", &[], Some(&file), KEY).is_err());

@@ -188,11 +188,11 @@ mod tests {
         let text = key.to_openssh(ssh_key::LineEnding::LF).unwrap();
         std::fs::write(dir.join("key"), text.as_bytes()).unwrap();
         let public = key.public_key().to_openssh().unwrap();
-        std::fs::write(
-            dir.join("known_hosts"),
-            format!("git.example {public}\nnonsense\n"),
-        )
-        .unwrap();
+        let known_hosts = indoc::formatdoc! {"
+            git.example {public}
+            nonsense
+        "};
+        std::fs::write(dir.join("known_hosts"), known_hosts).unwrap();
         std::fs::write(
             dir.join("config.toml"),
             indoc::indoc! {r#"

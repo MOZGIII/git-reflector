@@ -1214,9 +1214,13 @@ async fn a_confirmed_request_goes_nowhere_but_where_it_was_confirmed_for() {
     assert!(shown.repository.ends_with("/srv/confirmed"), "{shown:?}");
     // While the request waits, the path it asked for comes to lead to another repository,
     // one that alice may push to without anybody being asked.
-    let elsewhere = "[[repositories]]\nidentities = [\"alice\"]\n\
-                     url = \"{upstream}/srv/elsewhere/*\"\npush = true\n\
-                     upstream_credential = \"up\"\n";
+    let elsewhere = indoc::indoc! {r#"
+        [[repositories]]
+        identities = ["alice"]
+        url = "{upstream}/srv/elsewhere/*"
+        push = true
+        upstream_credential = "up"
+    "#};
     let config = gr_testkit::Scenario::config(&scenario.upstream, &scenario.alice_key, elsewhere)
         .replacen("/srv/*", "/srv/elsewhere/*", 1);
     let key_files = gr_testkit::reflector::key_files([("upstream_key", &scenario.upstream_key)]);

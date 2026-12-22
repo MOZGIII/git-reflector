@@ -228,7 +228,10 @@ impl Definition {
             (String::new(), String::new())
         } else {
             (
-                format!("Requires={socket_units}\nAfter={socket_units}\n"),
+                indoc::formatdoc! {"
+                    Requires={socket_units}
+                    After={socket_units}
+                "},
                 format!("Sockets={socket_units}\n"),
             )
         };
@@ -301,7 +304,11 @@ impl Definition {
                 "its control API",
                 control.to_string(),
                 gr_socket_activation::Name::Control,
-                "SocketMode=0600\nDirectoryMode=0700\nRemoveOnStop=yes\n",
+                indoc::indoc! {"
+                    SocketMode=0600
+                    DirectoryMode=0700
+                    RemoveOnStop=yes
+                "},
             ));
         }
         units

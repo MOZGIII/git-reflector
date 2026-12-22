@@ -162,8 +162,14 @@ fn jsonc_adds_only_comments_and_trailing_commas() {
 fn an_explicit_null_is_refused() {
     // An empty value in YAML, or `null` in JSONC, is no way to leave a field out: `push`
     // left without its list would otherwise allow every ref.
-    let yaml = "repositories:\n  - identities: [a]\n    url: git@h.example:x\n    \
-                upstream_credential: c\n    push:\n      # - refs/heads/ci/*\n";
+    let yaml = indoc::indoc! {"
+        repositories:
+          - identities: [a]
+            url: git@h.example:x
+            upstream_credential: c
+            push:
+              # - refs/heads/ci/*
+    "};
     let jsonc = r#"{ "audit_log": null }"#;
     assert!(super::Format::Yaml.parse(yaml).is_err());
     assert!(super::Format::Jsonc.parse(jsonc).is_err());
@@ -254,25 +260,32 @@ fn rules_of_included_files_go_where_the_entry_that_names_them_is() {
     let dir = temp_dir("include");
     std::fs::create_dir_all(dir.join("teams")).unwrap();
     let rule = |repository: &str| {
-        format!(
-            "[[repositories]]\nidentities = [\"alice\"]\nurl = \"git@github.com:org/{repository}\"\n\
-             upstream_credential = \"me\"\n"
-        )
+        indoc::formatdoc! {r#"
+            [[repositories]]
+            identities = ["alice"]
+            url = "git@github.com:org/{repository}"
+            upstream_credential = "me"
+        "#}
     };
     let config = |entries: &str| {
-        format!(
-            "[identities]\nalice = [\"{KEY}\"]\n[upstream_credentials]\nme = [{{ agent = \"*\" }}]\n\
-             [[upstream_paths]]\nurl = \"git@github.com:**\"\nmode = \"forge\"\n{entries}"
-        )
+        indoc::formatdoc! {r#"
+            [identities]
+            alice = ["{KEY}"]
+            [upstream_credentials]
+            me = [{{ agent = "*" }}]
+            [[upstream_paths]]
+            url = "git@github.com:**"
+            mode = "forge"
+            {entries}"#}
     };
     // One file, and then two in a list, in the three formats, between rules of its own.
-    let entries = format!(
-        "{}[[repositories]]\ninclude = \"teams/a.toml\"\n{}\
-         [[repositories]]\ninclude = [\"teams/b.yaml\", \"c.jsonc\"]\n{}",
-        rule("first"),
-        rule("middle"),
-        rule("last")
-    );
+    let (first, middle, last) = (rule("first"), rule("middle"), rule("last"));
+    let entries = indoc::formatdoc! {r#"
+        {first}[[repositories]]
+        include = "teams/a.toml"
+        {middle}[[repositories]]
+        include = ["teams/b.yaml", "c.jsonc"]
+        {last}"#};
     let path = dir.join("config.toml");
     std::fs::write(&path, config(&entries)).unwrap();
     std::fs::write(
@@ -280,8 +293,12 @@ fn rules_of_included_files_go_where_the_entry_that_names_them_is() {
         format!("{}{}", rule("a1"), rule("a2")),
     )
     .unwrap();
-    let yaml = "repositories:\n  - identities: [alice]\n    url: \"git@github.com:org/b1\"\n    \
-                upstream_credential: me\n";
+    let yaml = indoc::indoc! {r#"
+        repositories:
+          - identities: [alice]
+            url: "git@github.com:org/b1"
+            upstream_credential: me
+    "#};
     std::fs::write(dir.join("teams/b.yaml"), yaml).unwrap();
     let jsonc = r#"{ "repositories": [ // one rule
         { "identities": ["alice"], "url": "git@github.com:org/c1", "upstream_credential": "me" },
@@ -326,31 +343,29 @@ fn rules_of_included_files_go_where_the_entry_that_names_them_is() {
     // Read as it is written, the file has what it includes with it.
     assert!(super::load_whole(&path).is_ok());
 
-    let fails = |entries: &str, says: &str| {
-        std::fs::write(&path, config(entries)).unwrap();
+    // An entry that includes `included`, written as TOML says the value, and `more` after it.
+    let fails = |included: &str, more: &str, says: &str| {
+        let entry = indoc::formatdoc! {"
+            [[repositories]]
+            include = {included}
+            {more}"};
+        std::fs::write(&path, config(&entry)).unwrap();
         let error = super::load(&path).unwrap_err().to_string();
         assert!(error.contains(says), "{error}");
     };
+    fails(r#""teams/none.toml""#, "", "teams/none.toml");
+    fails(r#""""#, "", "include: the path is empty");
     fails(
-        "[[repositories]]\ninclude = \"teams/none.toml\"\n",
-        "teams/none.toml",
-    );
-    fails(
-        "[[repositories]]\ninclude = \"\"\n",
-        "include: the path is empty",
-    );
-    fails(
-        "[[repositories]]\ninclude = []\n",
+        "[]",
+        "",
         "holds a file there, or a list of files that isn't empty",
     );
     fails(
-        "[[repositories]]\ninclude = \"c.jsonc\"\nidentities = [\"alice\"]\n",
+        r#""c.jsonc""#,
+        r#"identities = ["alice"]"#,
         "an entry with `include` holds a file there",
     );
-    fails(
-        "[[repositories]]\ninclude = \"teams/a.ini\"\n",
-        "teams/a.ini",
-    );
+    fails(r#""teams/a.ini""#, "", "teams/a.ini");
     // A rule of an included file that is wrong is named by its file.
     std::fs::write(
         dir.join("teams/a.toml"),
@@ -358,15 +373,17 @@ fn rules_of_included_files_go_where_the_entry_that_names_them_is() {
     )
     .unwrap();
     fails(
-        "[[repositories]]\ninclude = \"teams/a.toml\"\n",
+        r#""teams/a.toml""#,
+        "",
         "a.toml, which repositories[0] includes: unknown upstream_credential \"nope\"",
     );
     // An included file holds rules and nothing else.
-    std::fs::write(dir.join("teams/a.toml"), "[identities]\nbob = []\n").unwrap();
-    fails(
-        "[[repositories]]\ninclude = \"teams/a.toml\"\n",
-        "unknown field `identities`",
-    );
+    let identities = indoc::indoc! {"
+        [identities]
+        bob = []
+    "};
+    std::fs::write(dir.join("teams/a.toml"), identities).unwrap();
+    fails(r#""teams/a.toml""#, "", "unknown field `identities`");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -375,20 +392,36 @@ fn included_files_include_others_to_a_depth() {
     let dir = temp_dir("nested");
     std::fs::create_dir_all(dir.join("teams/more")).unwrap();
     let rule = |repository: &str| {
-        format!(
-            "[[repositories]]\nidentities = [\"alice\"]\nurl = \"git@github.com:org/{repository}\"\n\
-             upstream_credential = \"me\"\n"
-        )
+        indoc::formatdoc! {r#"
+            [[repositories]]
+            identities = ["alice"]
+            url = "git@github.com:org/{repository}"
+            upstream_credential = "me"
+        "#}
     };
-    let include = |file: &str| format!("[[repositories]]\ninclude = \"{file}\"\n");
+    let include = |file: &str| {
+        indoc::formatdoc! {r#"
+            [[repositories]]
+            include = "{file}"
+        "#}
+    };
     let path = dir.join("config.toml");
-    let config = format!(
-        "[identities]\nalice = [\"{KEY}\"]\n[upstream_credentials]\nme = [{{ agent = \"*\" }}]\n\
-         [[upstream_paths]]\nurl = \"git@github.com:**\"\nmode = \"forge\"\n{}{}{}",
+    let head = indoc::formatdoc! {r#"
+        [identities]
+        alice = ["{KEY}"]
+        [upstream_credentials]
+        me = [{{ agent = "*" }}]
+        [[upstream_paths]]
+        url = "git@github.com:**"
+        mode = "forge"
+    "#};
+    let config = [
+        head.clone(),
         rule("first"),
         include("teams/a.toml"),
-        rule("last")
-    );
+        rule("last"),
+    ]
+    .concat();
     std::fs::write(&path, config).unwrap();
     // A file's includes are relative to that file, and its rules stay where its entry is.
     let a = format!("{}{}{}", rule("a1"), include("more/b.toml"), rule("a2"));
@@ -450,11 +483,7 @@ fn included_files_include_others_to_a_depth() {
             };
             std::fs::write(dir.join(format!("{file}.toml")), next).unwrap();
         }
-        let config = format!(
-            "[identities]\nalice = [\"{KEY}\"]\n[upstream_credentials]\nme = [{{ agent = \"*\" }}]\n\
-             [[upstream_paths]]\nurl = \"git@github.com:**\"\nmode = \"forge\"\n{}",
-            include("1.toml")
-        );
+        let config = [head.clone(), include("1.toml")].concat();
         std::fs::write(&path, config).unwrap();
         super::load_whole(&path)
     };
