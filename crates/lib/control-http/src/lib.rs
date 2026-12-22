@@ -121,14 +121,6 @@ async fn terminate_transfer(
     }
 }
 
-/// `GET` [`gr_control_http_types::STATS_PATH`]: the metrics as they are now, as data.
-async fn stats(
-    axum::extract::State(api): axum::extract::State<Api>,
-) -> axum::Json<gr_control_http_types::Stats> {
-    let page = (api.metrics.render)();
-    axum::Json(gr_control_http_types::Stats::from_prometheus_text(&page))
-}
-
 /// What a prompt's path names.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 struct PromptPath {
@@ -303,19 +295,6 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                     .response_with::<200, String, _>(|response| {
                         response.description("`text/plain; version=0.0.4`: the metrics.")
                     })
-            }),
-        )
-        .api_route(
-            gr_control_http_types::STATS_PATH,
-            aide::axum::routing::get_with(stats, |operation| {
-                operation
-                    .id("getStats")
-                    .summary("The metrics, as data")
-                    .description(
-                        "Every sample of the metrics page, with its name, its labels and its \
-                         number, for a client that would rather not read the Prometheus text \
-                         format. The names and labels are the page's.",
-                    )
             }),
         )
         .api_route(

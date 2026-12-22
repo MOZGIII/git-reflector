@@ -174,19 +174,6 @@ impl Client {
         Ok(String::from_utf8_lossy(&body).into_owned())
     }
 
-    /// The reflector's metrics as they are now, as data.
-    pub async fn stats(&self) -> Result<gr_control_http_types::Stats, Error> {
-        let response = self
-            .request(hyper::Method::GET, gr_control_http_types::STATS_PATH)
-            .await?;
-        let response = Self::success(response).await?;
-        let status = response.status();
-        let body = http_body_util::BodyExt::collect(response.into_body())
-            .await?
-            .to_bytes();
-        serde_json::from_slice(&body).map_err(|error| Error::Answer { status, error })
-    }
-
     /// The reflector's state, and then every change to it. With `answers_prompts`, requests
     /// that are to be confirmed wait for an answer for as long as the stream is open.
     pub async fn follow_state(&self, answers_prompts: bool) -> Result<StateStream, Error> {

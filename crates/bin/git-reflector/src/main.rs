@@ -83,7 +83,7 @@ enum Subcommand {
 
     /// Talks to a running reflector through its control API, on the `control_socket` of the
     /// configuration. What comes back is printed as JSON, but for the metrics, which come in
-    /// the Prometheus text format unless asked for as JSON.
+    /// the Prometheus text format.
     Control {
         /// What to do.
         #[command(subcommand)]
@@ -177,13 +177,8 @@ enum ControlCommand {
         prompts: bool,
     },
 
-    /// Prints the reflector's metrics as they are now, in the Prometheus text format, or as
-    /// JSON.
-    Metrics {
-        /// Prints JSON: every sample with its name, its labels and its number.
-        #[arg(long)]
-        json: bool,
-    },
+    /// Prints the reflector's metrics as they are now, in the Prometheus text format.
+    Metrics,
 
     /// Stops keeping a key that belongs to no identity.
     ForgetKey {
@@ -642,14 +637,7 @@ fn control(
                 let snapshot = client.state().await?;
                 print(&gr_control_state::Message::Snapshot(snapshot))?;
             }
-            ControlCommand::Metrics { json: true } => {
-                let stats = client.stats().await?;
-                // The samples are plain data, which always makes JSON.
-                let line = serde_json::to_string(&stats).unwrap_or_default();
-                writeln!(std::io::stdout().lock(), "{line}")
-                    .map_err(ControlCommandError::Output)?;
-            }
-            ControlCommand::Metrics { json: false } => {
+            ControlCommand::Metrics => {
                 let page = client.metrics().await?;
                 std::io::stdout()
                     .lock()

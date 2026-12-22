@@ -258,7 +258,6 @@ async fn the_description_names_every_path_and_the_messages() {
             "/prompts/{id}/seen",
             "/state",
             "/state/stream",
-            "/stats",
             "/transfers/{id}",
             "/unknown-keys/{id}"
         ]
@@ -457,13 +456,9 @@ async fn the_metrics_are_served_as_they_are_rendered() {
         "{response}"
     );
 
-    // The same numbers as data.
-    let (status, body) = served.request("GET", "/stats").await;
-    assert_eq!(status, "HTTP/1.1 200 OK");
-    assert_eq!(
-        body,
-        "{\"samples\":[{\"name\":\"up\",\"labels\":{\"by\":\"test\"},\"value\":1.0}]}"
-    );
+    // There is one form of them, and no other path for another.
+    let (status, _) = served.request("GET", "/stats").await;
+    assert_eq!(status, "HTTP/1.1 404 Not Found");
 }
 
 #[tokio::test(flavor = "multi_thread")]

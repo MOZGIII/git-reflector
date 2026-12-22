@@ -265,7 +265,6 @@ goes into the file, by hand, by whatever manages it, or for a client's key with
 | `POST /prompts/{id}` | Answers a prompt, with `{"answer": "allow"}` or `{"answer": "deny"}` |
 | `DELETE /unknown-keys/{id}` | Stops keeping an unknown key; offered again, it is kept again |
 | `GET /metrics` | The metrics, in the Prometheus text format, whether or not `metrics_listen` is set |
-| `GET /stats` | The same metrics as JSON: every sample with its name, labels and number |
 | `GET /openapi.json` | The API's description |
 
 A client that applies the stream's changes to its snapshot in order holds the reflector's state.
@@ -276,7 +275,7 @@ one run of the reflector, and revisions and transfer names mean nothing across r
 [`api/control.openapi.json`](api/control.openapi.json) is the same description, for clients not
 built from this code. The `git-reflector control` subcommands use the API and print JSON:
 `state`, `follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`,
-and `metrics [--json]`; and `curl --unix-socket control.sock
+and `metrics`; and `curl --unix-socket control.sock
 http://localhost/state` reads it with no client at all.
 
 ## Running as a service
