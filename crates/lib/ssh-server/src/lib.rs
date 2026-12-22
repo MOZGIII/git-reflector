@@ -333,10 +333,13 @@ async fn serve_connection<Log: gr_audit_log::Log>(
     // Dropping the session, when it doesn't end in time, closes the stream.
     let goodbye = async |session: &mut russh::server::RunningSession<Connection<Log>>,
                          reason: &'static str| {
-        let _ = tokio::time::timeout(GOODBYE_GRACE.get(), end(reason)).await;
-        tokio::time::timeout(GOODBYE_GRACE.get(), session)
-            .await
-            .ok()
+        // One grace period for both: a client that doesn't take the disconnect doesn't get
+        // another to end in.
+        let said = async {
+            end(reason).await;
+            session.await
+        };
+        tokio::time::timeout(GOODBYE_GRACE.get(), said).await.ok()
     };
     let logged_in = tokio::select! {
         result = &mut session => Err(Some(result)),

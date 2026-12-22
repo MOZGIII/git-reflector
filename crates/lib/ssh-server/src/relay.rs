@@ -860,6 +860,7 @@ async fn relay<Log: gr_audit_log::Log>(
     tokio::pin!(down);
     tokio::pin!(up);
     let mut up_done = false;
+    let mut wind_down = WindDown::Each;
     let ending = tokio::select! {
         end = &mut down => match end {
             UpstreamEnd::Exited(status) => Ending::Finished(status),
@@ -875,12 +876,17 @@ async fn relay<Log: gr_audit_log::Log>(
             }
         },
         () = abort.cancelled() => {
+            // A request that is cut off gets one grace period for all of its winding down,
+            // not one for each last message: whoever cut it off waits for no client.
+            wind_down = WindDown::Until(tokio::time::Instant::now() + CLOSE_GRACE.get());
             // Nothing more goes either way; a push cut off mid-pack leaves the upstream
             // without the update.
-            within_grace(up_tx.close()).await;
+            wind_down.wait(up_tx.close()).await;
             let reason = records.cut_off_reason();
             let message = format!("git-reflector: {reason}\n");
-            within_grace(client_tx.extended_data_bytes(1, message.into_bytes())).await;
+            wind_down
+                .wait(client_tx.extended_data_bytes(1, message.into_bytes()))
+                .await;
             Ending::Failed(reason.to_owned())
         }
         result = &mut up => {
@@ -917,28 +923,54 @@ async fn relay<Log: gr_audit_log::Log>(
     // The outcome is settled, so it is recorded now: what follows only winds the request down.
     records.record(entry).await;
     // The client may have gone already.
-    within_grace(async {
-        let _ = client_tx.exit_status(status).await;
-        let _ = client_tx.eof().await;
-        let _ = client_tx.close().await;
-    })
-    .await;
+    wind_down
+        .wait(async {
+            let _ = client_tx.exit_status(status).await;
+            let _ = client_tx.eof().await;
+            let _ = client_tx.close().await;
+        })
+        .await;
     // The channel is closed on this side, so what it held goes now: its place among the
     // connection's open channels, and the upstream connection.
     drop(place);
-    within_grace(upstream.disconnect()).await;
+    wind_down.wait(upstream.disconnect()).await;
     // The relay itself counts as running a while longer, because the server ends its sessions
     // once its relays are done, and a disconnect can overtake what is still on its way to the
     // client. The SSH library doesn't pass on the client's answer to a close the reflector
     // sent first, so the wait ends early only when the client's connection does.
     if !up_done {
-        within_grace(async {
-            if !matches!((&mut up).await, Ok(ClientEnd::Closed)) {
-                // The copy ended on the upstream going, which says nothing of the client.
-                std::future::pending::<()>().await;
+        wind_down
+            .wait(async {
+                if !matches!((&mut up).await, Ok(ClientEnd::Closed)) {
+                    // The copy ended on the upstream going, which says nothing of the client.
+                    std::future::pending::<()>().await;
+                }
+            })
+            .await;
+    }
+}
+
+/// How long the last messages of a request may take, to peers that may have stopped reading.
+#[derive(Debug, Clone, Copy)]
+enum WindDown {
+    /// [`CLOSE_GRACE`] each: for a request that ended by itself, whose client is owed what is
+    /// on its way.
+    Each,
+
+    /// Until this moment, all of them together: for a request that was cut off.
+    Until(tokio::time::Instant),
+}
+
+impl WindDown {
+    /// Waits for `future`, for as long as a last message may take.
+    async fn wait<Future: std::future::Future>(self, future: Future) {
+        // Whether it got there or not, the request ends.
+        match self {
+            Self::Each => within_grace(future).await,
+            Self::Until(deadline) => {
+                let _ = tokio::time::timeout_at(deadline, future).await;
             }
-        })
-        .await;
+        }
     }
 }
 
