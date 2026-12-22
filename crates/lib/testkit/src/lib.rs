@@ -83,6 +83,9 @@ impl Scenario {
             up = [{{ key_file = "upstream_key" }}]
             [hosts."127.0.0.1:{port}"]
             keys = ["{host_key}"]
+            [[upstream_paths]]
+            url = "ssh://git@127.0.0.1:{port}/**"
+            mode = "filesystem"
             [[rewrites]]
             path = "/up/*"
             url = "ssh://git@127.0.0.1:{port}/srv/*"

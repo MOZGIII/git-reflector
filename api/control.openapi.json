@@ -274,7 +274,7 @@
         ]
       },
       "Case": {
-        "description": "Whether the case of repository paths matters at a host.",
+        "description": "Whether the case of repository paths counts on an upstream.",
         "oneOf": [
           {
             "description": "It matters.",
@@ -1088,21 +1088,6 @@
           "repositories"
         ]
       },
-      "Significance": {
-        "description": "Whether a part of a repository's path tells repositories apart at a host.",
-        "oneOf": [
-          {
-            "description": "It does: with and without it are different repositories.",
-            "type": "string",
-            "const": "significant"
-          },
-          {
-            "description": "It doesn't: with and without it are the same repository.",
-            "type": "string",
-            "const": "ignored"
-          }
-        ]
-      },
       "Snapshot": {
         "description": "The whole [`State`] at one revision.",
         "type": "object",
@@ -1325,12 +1310,27 @@
           "id"
         ]
       },
+      "UpstreamMode": {
+        "description": "What kind of upstream repositories are on.",
+        "oneOf": [
+          {
+            "description": "A forge: a leading `/` in a path makes no difference.",
+            "type": "string",
+            "const": "forge"
+          },
+          {
+            "description": "A git server over a file system: `host:path` is under the login directory, and\n`host:/path` is under the root.",
+            "type": "string",
+            "const": "filesystem"
+          }
+        ]
+      },
       "UpstreamPaths": {
-        "description": "How an upstream treats the paths of some repositories. What an entry leaves out makes no\ndifference among them, as nothing does for a repository under no entry.",
+        "description": "What kind of upstream some repositories are on, and with it how their paths are treated.",
         "type": "object",
         "properties": {
           "case": {
-            "description": "Whether the case of their paths counts.",
+            "description": "Whether the case of their paths counts; it doesn't if absent.",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Case"
@@ -1340,25 +1340,11 @@
               }
             ]
           },
-          "git_suffix": {
-            "description": "Whether `x` and `x.git` are different repositories among them.",
-            "anyOf": [
+          "mode": {
+            "description": "What kind of upstream they are on.",
+            "allOf": [
               {
-                "$ref": "#/components/schemas/Significance"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "leading_slash": {
-            "description": "Whether `host:path` and `host:/path` are different repositories among them.",
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Significance"
-              },
-              {
-                "type": "null"
+                "$ref": "#/components/schemas/UpstreamMode"
               }
             ]
           },
@@ -1368,7 +1354,8 @@
           }
         },
         "required": [
-          "url"
+          "url",
+          "mode"
         ]
       }
     }

@@ -39,6 +39,10 @@ pub enum ResolveError {
     /// No rewrite takes the request path.
     #[error("{0:?} is not a known repository path")]
     NoRewrite(String),
+
+    /// The path leads to a repository on an upstream of no known kind.
+    #[error("the configuration doesn't say what kind of upstream {0} is on")]
+    UnknownUpstream(gr_repo_url::Url),
 }
 
 /// Maps `request` through the first of `rewrites` that takes it.

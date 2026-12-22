@@ -66,8 +66,12 @@ alice = ["$(cat "$W/client.pub")"]
 key = [{ key_file = "upstream_key" }]
 agent = [{ agent = "$AGENT_FP" }]
 
-[hosts."127.0.0.1"]
 # A plain git server with repo.git, which git also opens for repo.
+[[upstream_paths]]
+url = "ssh://up@127.0.0.1:2201/**"
+mode = "filesystem"
+
+[hosts."127.0.0.1"]
 keys = ["$(cut -d' ' -f1,2 "$W/up_hostkey.pub")"]
 
 [[rewrites]]

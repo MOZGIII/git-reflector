@@ -80,10 +80,11 @@ lib-deploy = [{ key_file = "~/.ssh/deploy_their_lib" }]
 me-or-file = [{ agent = "SHA256:…" }, { key_file = "~/.ssh/id_ed25519" }]   # tried in order
 
 [hosts."github.com"]
-case = "insensitive"      # paths match regardless of case
-leading_slash = "ignored" # `host:path` and `host:/path` are the same repository
-git_suffix = "ignored"    # `x` and `x.git` are the same repository
 keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"]
+
+[[upstream_paths]]
+url = "git@github.com:**"
+mode = "forge"            # or "filesystem", for a git server over a file system
 
 [[rewrites]]
 path = "/github/*"
@@ -119,42 +120,42 @@ globs match across `/`; an empty list or an empty glob is an error, since no pus
 A repository URL is `user@host:path` or `ssh://user@host[:port]/path`; `git+ssh://` and
 `ssh+git://` are read as `ssh://`.
 
-### How upstreams treat paths
+### What kind of upstream a repository is on
 
 A client chooses how it spells a repository's path, and the upstream decides which repository
 a spelling opens. The reflector's rules sit between the two, so a rule has to cover every
 spelling that opens its repository: one it misses goes by a later, broader rule.
 
-So where nothing else is said, the case of a path and a `.git` suffix make no difference to
-which rule matches. That is how the forges are, and it is the safe guess about any other
-upstream. A plain git server, asked for `x`, serves `x.git` if there is no `x`.
-
-`[[upstream_paths]]` says otherwise for the repositories its `url` pattern covers; the first
-entry that covers a repository holds for it:
+How spellings count depends on what the upstream is, which `[[upstream_paths]]` says for the
+repositories its `url` pattern covers. The first entry that covers a repository holds for it,
+and every rewrite has to lead to repositories some entry covers: the reflector doesn't guess.
 
 ```toml
 [[upstream_paths]]
-url = "git@git.example:**"
-case = "sensitive"              # `Org/Repo` and `org/repo` are different repositories
-git_suffix = "significant"      # `x` and `x.git` are different repositories
-leading_slash = "significant"   # the default: `host:path` and `host:/path` differ
+url = "git@github.com:**"
+mode = "forge"
+
+[[upstream_paths]]
+url = "ssh://git@git.example/srv/git/**"
+mode = "filesystem"
+case = "sensitive"
 ```
 
-Say `case = "sensitive"` or `git_suffix = "significant"` only where two such spellings are two
-repositories that need rules of their own; anywhere else, each lets a request past the rule
-written for the other spelling. Where the suffix counts, it is part of the name, and wildcards
-match it as they match the rest: `org/*` covers `org/x` and `org/x.git`, and `org/*.git` only
-the names with the suffix. A `**` takes names with the suffix too, so a pattern with `.git`
-after it, such as `org/**.git`, is refused.
+- `mode = "forge"`: the upstream names repositories and has no file system to show, so a
+  leading `/` in a path makes no difference: `host:org/repo` and `ssh://host/org/repo` are one
+  repository. The starter config says it for github.com, gitlab.com and bitbucket.org.
+- `mode = "filesystem"`: a git server over a file system. `host:path` is under the login
+  directory, and `host:/path` (also `ssh://host/path`) is under the root.
+- `case = "sensitive"`: two paths that differ only by case are two repositories. Without it,
+  on either kind of upstream, case makes no difference to which rule matches. That is the safe
+  guess, since where case does count it only makes such repositories share their rules. Say
+  it only where they need rules of their own.
 
-A leading `/` is different, because a client doesn't choose it: the rewrite that maps its
-request does. By default it counts, as on a plain git server, where `host:path` is under the
-login directory and `host:/path` (also `ssh://host/path`) is not. The forges take either, so
-the starter config has `leading_slash = "ignored"` for github.com, gitlab.com and
-bitbucket.org.
+A `.git` suffix never makes a difference: `x` and `x.git` are one repository on a forge, and a
+git server over a file system serves `x.git` when asked for an `x` that isn't there.
 
-An upstream that is itself a proxy, such as another reflector, may treat paths differently
-from one prefix to the next, which is why this is said by URL pattern and not by host.
+An upstream that is itself a proxy, such as another reflector, may be a forge under one prefix
+and a file system under the next, which is why this is said by URL pattern and not by host.
 
 ### Upstream hosts
 

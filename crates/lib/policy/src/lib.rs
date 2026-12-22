@@ -175,8 +175,12 @@ impl<Credential> Policy<Credential> {
         self.identities.get(key)
     }
 
-    /// How the upstream of `repo` treats its path.
-    pub fn match_options(&self, repo: &gr_repo_url::Url) -> gr_repo_url::pattern::MatchOptions {
+    /// How the upstream of `repo` treats its path, if an entry says what kind of upstream
+    /// that is.
+    pub fn match_options(
+        &self,
+        repo: &gr_repo_url::Url,
+    ) -> Option<gr_repo_url::pattern::MatchOptions> {
         // Which entry a repository is under is itself decided the loosest way, so that no
         // spelling of it gets past the entry that says how its spellings count.
         let loose = gr_repo_url::pattern::MatchOptions {
@@ -188,12 +192,16 @@ impl<Credential> Policy<Credential> {
         entries
             .find(|paths| paths.url.matches(repo, loose))
             .map(|paths| paths.options)
-            .unwrap_or_default()
     }
 
     /// Maps a path a client asked for to the upstream repository it names.
     pub fn resolve(&self, request: &str) -> Result<gr_repo_url::Url, rewrite::ResolveError> {
-        crate::rewrite::resolve(&self.rewrites, request)
+        let repo = crate::rewrite::resolve(&self.rewrites, request)?;
+        // A repository on an upstream of no known kind is none the rules can be held to.
+        if self.match_options(&repo).is_none() {
+            return Err(rewrite::ResolveError::UnknownUpstream(repo));
+        }
+        Ok(repo)
     }
 
     /// The rule that decides access for `identity` to `repo`, and its index.
@@ -202,15 +210,17 @@ impl<Credential> Policy<Credential> {
         identity: &IdentityName,
         repo: &gr_repo_url::Url,
     ) -> Result<(usize, &access::Rule<Credential>), NoRuleError> {
-        let options = self.match_options(repo);
+        let no_rule = || NoRuleError {
+            identity: identity.clone(),
+            repo: repo.clone(),
+        };
+        // Without knowing how its upstream treats paths, no rule can be said to cover it.
+        let options = self.match_options(repo).ok_or_else(no_rule)?;
         self.access
             .iter()
             .enumerate()
             .find(|(_, rule)| rule.identities.contains(identity) && rule.url.matches(repo, options))
-            .ok_or_else(|| NoRuleError {
-                identity: identity.clone(),
-                repo: repo.clone(),
-            })
+            .ok_or_else(no_rule)
     }
 
     /// The rule that lets `identity` fetch from `repo`.

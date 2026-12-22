@@ -130,25 +130,33 @@ pub struct Credential {
     pub passphrase_env: Option<String>,
 }
 
-/// An entry of `upstream_paths`: how an upstream treats the paths of some repositories. What
-/// it leaves out is as for a repository under no entry: it makes no difference.
+/// An entry of `upstream_paths`: what kind of upstream some repositories are on, and with it
+/// how their paths are treated.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpstreamPaths {
     /// A pattern over the URLs of the repositories the entry is for.
     pub url: String,
 
-    /// Whether the case of their paths counts.
+    /// What kind of upstream they are on.
+    pub mode: UpstreamMode,
+
+    /// Whether the case of their paths counts; it doesn't if absent.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub case: Option<Case>,
+}
 
-    /// Whether `host:path` and `host:/path` are different repositories among them.
-    #[serde(default, deserialize_with = "deserialize_present")]
-    pub leading_slash: Option<LeadingSlash>,
+/// What kind of upstream repositories are on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpstreamMode {
+    /// A forge, which names repositories and has no file system to show: a leading `/` in a
+    /// path makes no difference.
+    Forge,
 
-    /// Whether `x` and `x.git` are different repositories among them.
-    #[serde(default, deserialize_with = "deserialize_present")]
-    pub git_suffix: Option<GitSuffix>,
+    /// A git server over a file system: `host:path` is under the login directory, and
+    /// `host:/path` is under the root.
+    Filesystem,
 }
 
 /// What the reflector knows about one upstream host.

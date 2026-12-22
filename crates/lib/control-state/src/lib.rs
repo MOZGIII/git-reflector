@@ -219,26 +219,34 @@ pub struct Settings {
     pub upstream_credentials: std::collections::BTreeMap<String, Vec<Credential>>,
 }
 
-/// How an upstream treats the paths of some repositories. What an entry leaves out makes no
-/// difference among them, as nothing does for a repository under no entry.
+/// What kind of upstream some repositories are on, and with it how their paths are treated.
 #[derive(
-    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 pub struct UpstreamPaths {
     /// A pattern over the URLs of the repositories the entry is for.
     pub url: String,
 
-    /// Whether the case of their paths counts.
+    /// What kind of upstream they are on.
+    pub mode: UpstreamMode,
+
+    /// Whether the case of their paths counts; it doesn't if absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub case: Option<Case>,
+}
 
-    /// Whether `host:path` and `host:/path` are different repositories among them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub leading_slash: Option<Significance>,
+/// What kind of upstream repositories are on.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum UpstreamMode {
+    /// A forge: a leading `/` in a path makes no difference.
+    Forge,
 
-    /// Whether `x` and `x.git` are different repositories among them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub git_suffix: Option<Significance>,
+    /// A git server over a file system: `host:path` is under the login directory, and
+    /// `host:/path` is under the root.
+    Filesystem,
 }
 
 /// What the reflector knows about an upstream host.
@@ -252,7 +260,7 @@ pub struct Host {
     pub keys: Vec<String>,
 }
 
-/// Whether the case of repository paths matters at a host.
+/// Whether the case of repository paths counts on an upstream.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
@@ -263,19 +271,6 @@ pub enum Case {
 
     /// It doesn't.
     Insensitive,
-}
-
-/// Whether a part of a repository's path tells repositories apart at a host.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum Significance {
-    /// It does: with and without it are different repositories.
-    Significant,
-
-    /// It doesn't: with and without it are the same repository.
-    Ignored,
 }
 
 /// One way the reflector logs in to an upstream: a key the SSH agent holds, or a key file. It

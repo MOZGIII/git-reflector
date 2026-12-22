@@ -234,6 +234,20 @@ pub enum CheckError {
         error: gr_repo_url::pattern::ParseError,
     },
 
+    /// A rewrite leads to an upstream that no entry of `upstream_paths` covers.
+    #[error(
+        "rewrites[{index}]: no [[upstream_paths]] entry covers {url}: add one that says whether \
+         its upstream is a forge or a git server over a file system, with `mode = \"forge\"` \
+         or `mode = \"filesystem\"`"
+    )]
+    UnknownUpstream {
+        /// The rewrite's place in the list, counted from 0.
+        index: usize,
+
+        /// A repository the rewrite leads to.
+        url: gr_repo_url::Url,
+    },
+
     /// A rewrite is invalid.
     #[error("rewrites[{index}]: {error}")]
     Rewrite {
@@ -292,8 +306,9 @@ pub enum HostError {
 
     /// The entry says how the host treats paths, which is no longer said per host.
     #[error(
-        "`{key}` is no longer set under [hosts]: move it to an [[upstream_paths]] entry whose \
-         `url` covers the repositories it holds for, such as `url = \"git@HOST:**\"`"
+        "`{key}` is no longer set under [hosts]: an [[upstream_paths]] entry says what kind of \
+         upstream repositories are on, with `mode = \"forge\"` or `mode = \"filesystem\"` and \
+         a `url` that covers them, such as `url = \"git@HOST:**\"`; `case` goes there too"
     )]
     Moved {
         /// The key.
@@ -529,6 +544,25 @@ impl Config {
             .try_into()
             .map_err(|_| CheckError::NoHostKeys)?;
 
+        let policy = gr_policy::Policy {
+            identities: keys,
+            upstream_paths,
+            rewrites,
+            access,
+        };
+        // Every repository a rewrite leads to is on an upstream whose kind is said: how its
+        // paths are treated is what the rules for it are matched by.
+        let probe: gr_repo_url::url::Path = "probe".parse().expect("a valid segment");
+        for (index, rewrite) in policy.rewrites.iter().enumerate() {
+            let url = match rewrite {
+                gr_policy::Rewrite::Exact { url, .. } => url.clone(),
+                gr_policy::Rewrite::Prefix { url, .. } => url.join(&probe, false),
+            };
+            if policy.match_options(&url).is_none() {
+                return Err(CheckError::UnknownUpstream { index, url });
+            }
+        }
+
         Ok(Self {
             listen: raw.listen,
             limits: Limits::from_file(raw.limits)?,
@@ -573,12 +607,7 @@ impl Config {
             identities,
             credentials,
             upstream_host_keys,
-            policy: gr_policy::Policy {
-                identities: keys,
-                upstream_paths,
-                rewrites,
-                access,
-            },
+            policy,
         })
     }
 
@@ -642,25 +671,19 @@ fn parse_host(
 fn parse_upstream_paths(
     raw: &file::UpstreamPaths,
 ) -> Result<gr_policy::UpstreamPaths, gr_repo_url::pattern::ParseError> {
-    // What an entry leaves out is as for a repository under no entry.
-    let loose = gr_repo_url::pattern::MatchOptions::default();
     let options = gr_repo_url::pattern::MatchOptions {
-        case: raw.case.map_or(loose.case, |case| match case {
-            file::Case::Sensitive => gr_repo_url::glob::Case::Sensitive,
-            file::Case::Insensitive => gr_repo_url::glob::Case::Insensitive,
-        }),
-        leading_slash: raw
-            .leading_slash
-            .map_or(loose.leading_slash, |leading_slash| match leading_slash {
-                file::LeadingSlash::Significant => gr_repo_url::pattern::LeadingSlash::Significant,
-                file::LeadingSlash::Ignored => gr_repo_url::pattern::LeadingSlash::Ignored,
-            }),
-        git_suffix: raw
-            .git_suffix
-            .map_or(loose.git_suffix, |git_suffix| match git_suffix {
-                file::GitSuffix::Significant => gr_repo_url::pattern::GitSuffix::Significant,
-                file::GitSuffix::Ignored => gr_repo_url::pattern::GitSuffix::Ignored,
-            }),
+        // What a client can vary makes no difference unless the entry says it does.
+        case: match raw.case {
+            Some(file::Case::Sensitive) => gr_repo_url::glob::Case::Sensitive,
+            Some(file::Case::Insensitive) | None => gr_repo_url::glob::Case::Insensitive,
+        },
+        leading_slash: match raw.mode {
+            file::UpstreamMode::Forge => gr_repo_url::pattern::LeadingSlash::Ignored,
+            file::UpstreamMode::Filesystem => gr_repo_url::pattern::LeadingSlash::Significant,
+        },
+        // On a forge `x` and `x.git` are one repository, and a git server over a file system
+        // serves `x.git` when asked for an `x` that isn't there.
+        git_suffix: gr_repo_url::pattern::GitSuffix::Ignored,
     };
     Ok(gr_policy::UpstreamPaths {
         url: raw.url.parse()?,

@@ -169,25 +169,16 @@ fn shown_host(host: &gr_config::file::Host) -> gr_control_state::Host {
 
 /// `paths`, a configuration file's entry, as the state shows one.
 fn shown_upstream_paths(paths: &gr_config::file::UpstreamPaths) -> gr_control_state::UpstreamPaths {
-    let significance = |significant: bool| {
-        if significant {
-            gr_control_state::Significance::Significant
-        } else {
-            gr_control_state::Significance::Ignored
-        }
-    };
     gr_control_state::UpstreamPaths {
         url: paths.url.clone(),
+        mode: match paths.mode {
+            gr_config::file::UpstreamMode::Forge => gr_control_state::UpstreamMode::Forge,
+            gr_config::file::UpstreamMode::Filesystem => gr_control_state::UpstreamMode::Filesystem,
+        },
         case: paths.case.map(|case| match case {
             gr_config::file::Case::Sensitive => gr_control_state::Case::Sensitive,
             gr_config::file::Case::Insensitive => gr_control_state::Case::Insensitive,
         }),
-        leading_slash: paths.leading_slash.map(|leading_slash| {
-            significance(leading_slash == gr_config::file::LeadingSlash::Significant)
-        }),
-        git_suffix: paths
-            .git_suffix
-            .map(|git_suffix| significance(git_suffix == gr_config::file::GitSuffix::Significant)),
     }
 }
 
@@ -246,8 +237,12 @@ mod tests {
 
             [[upstream_paths]]
             url = "git@git.example:**"
+            mode = "filesystem"
             case = "sensitive"
-            git_suffix = "significant"
+
+            [[upstream_paths]]
+            url = "git@github.com:**"
+            mode = "forge"
 
             [[rewrites]]
             path = "/gh/*"
@@ -280,12 +275,9 @@ mod tests {
         );
         let paths = &settings.upstream_paths[0];
         assert_eq!(paths.url, "git@git.example:**");
+        assert_eq!(paths.mode, gr_control_state::UpstreamMode::Filesystem);
         assert_eq!(paths.case, Some(gr_control_state::Case::Sensitive));
-        assert_eq!(paths.leading_slash, None);
-        assert_eq!(
-            paths.git_suffix,
-            Some(gr_control_state::Significance::Significant)
-        );
+        assert_eq!(settings.upstream_paths[1].case, None);
         let list = &settings.upstream_credentials["me"];
         assert_eq!(list[0].agent.as_deref(), Some("*"));
         assert_eq!(list[1].passphrase_env.as_deref(), Some("P"));

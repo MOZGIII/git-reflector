@@ -87,26 +87,34 @@ keys = [
   "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDQeJzhupRu0u0cdegZIa8e86EG2qOCsIsD1Xw0xSeiPDlCr7kq97NLmMbpKTX6Esc30NuoqEEHCuc7yWtwp8dI76EEEB1VqY9QJq6vk+aySyboD5QF61I/1WeTwu+deCbgKMGbUijeXhtfbxSxm6JwGrXrhBdofTsbKRUsrN1WoNgUa8uqN1Vx6WAJw1JHPhglEGGHea6QICwJOAr/6mrui/oB7pkaWKHj3z7d1IC4KWLtY47elvjbaTlkN04Kc/5LFEirorGYVbt15kAUlqGM65pk6ZBxtaO3+30LVlORZkxOh+LKL/BvbZ/iRNhItLqNyieoQj/uh/7Iv4uyH/cV/0b4WDSd3DptigWq84lJubb9t/DnZlrJazxyDCulTmKdOR7vs9gMTo+uoIrPSb8ScTtvw65+odKAlBj59dhnVp9zd7QUojOpXlL62Aw56U4oO+FALuevvMjiWeavKhJqlR7i5n9srYcrNV7ttmDw7kf/97P5zauIhxcjX+xHv4M=",
 ]
 
-# How an upstream treats repository paths; the first entry whose `url` covers a repository holds
-# for it. Without an entry:
-#   - the case of a path and a `.git` suffix make no difference. A client chooses both, so a
-#     rule has to cover every spelling of its repository, and this is the safe guess: that is
-#     how the forges are, and a plain git server serves `x.git` when asked for an `x` that
-#     isn't there. Say `case = "sensitive"` or `git_suffix = "significant"` only where two such
-#     spellings are two repositories that need rules of their own.
-#   - a leading `/` counts: `host:path` is under the login directory and `host:/path` (also
-#     `ssh://host/path`) is not, as on a plain git server. The forges take either.
+# What kind of upstream repositories are on; the first entry whose `url` covers a repository
+# holds for it, and every rewrite has to lead to one that is covered.
+#   mode = "forge"        a forge, such as the three below: a leading `/` in a path makes no
+#                         difference, so `host:org/repo` and `ssh://host/org/repo` are one.
+#   mode = "filesystem"   a git server over a file system: `host:path` is under the login
+#                         directory, and `host:/path` (also `ssh://host/path`) is under the root.
+#   case = "sensitive"    two paths that differ only by case are two repositories. Without it
+#                         case makes no difference, which is the safe guess: a client chooses
+#                         how it spells a path, and a rule has to cover every spelling of its
+#                         repository. Say it only where such repositories need rules of their
+#                         own.
+# A `.git` suffix never makes a difference: `x` and `x.git` are one repository on a forge, and
+# git serves `x.git` when asked for an `x` that isn't there.
 [[upstream_paths]]
 url = "git@github.com:**"
-leading_slash = "ignored"
+mode = "forge"
 
 [[upstream_paths]]
 url = "git@gitlab.com:**"
-leading_slash = "ignored"
+mode = "forge"
 
 [[upstream_paths]]
 url = "git@bitbucket.org:**"
-leading_slash = "ignored"
+mode = "forge"
+
+# [[upstream_paths]]
+# url = "ssh://git@git.example/srv/git/**"
+# mode = "filesystem"
 
 # Clients use remotes like  ssh://git@<reflector>:2222/github/myorg/backend.git
 [[rewrites]]

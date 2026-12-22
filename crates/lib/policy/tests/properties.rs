@@ -20,7 +20,10 @@ proptest::proptest! {
     ) {
         let policy = gr_policy::Policy::<()> {
             identities: std::collections::HashMap::new(),
-            upstream_paths: Vec::new(),
+            upstream_paths: vec![gr_policy::UpstreamPaths {
+                url: "ssh://git@h.example/**".parse().unwrap(),
+                options: gr_repo_url::pattern::MatchOptions::default(),
+            }],
             rewrites: vec![gr_policy::Rewrite::Prefix {
                 path: Some("up".parse().unwrap()),
                 url: "ssh://git@h.example/srv/*".parse().unwrap(),

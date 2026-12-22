@@ -86,8 +86,17 @@ agent = "$W/agent.sock"
 alice = ["$(cat "$W/alice.pub")"]
 bob = ["$(cat "$W/bob.pub")"]
 
-# The test upstream is a plain git server with only backend.git, which git also opens for
-# backend, so the two name one repository there.
+# The test upstream is a plain git server: a file system, with only backend.git, which git
+# also opens for backend.
+[[upstream_paths]]
+url = "ssh://up@127.0.0.1:2201/**"
+mode = "filesystem"
+
+[[upstream_paths]]
+url = "git@github.com:**"
+mode = "forge"
+
+# Its host key is pinned here for one of the checks below.
 [hosts."127.0.0.1"]
 
 [upstream_credentials]

@@ -38,7 +38,12 @@ idle = [{{ agent = "*" }}]
 
 [[upstream_paths]]
 url = "ssh://git@git.example:2222/srv/**"
+mode = "filesystem"
 case = "sensitive"
+
+[[upstream_paths]]
+url = "git@github.com:**"
+mode = "forge"
 
 [hosts."git.example"]
 keys = ["{CLIENT_KEY_1}"]
@@ -134,14 +139,17 @@ fn full_config() {
 
     let address = |url: &str| url.parse::<gr_repo_url::Url>().unwrap().address;
     let options = |url: &str| c.policy.match_options(&url.parse().unwrap());
-    // Nothing is said of GitHub's paths, so nothing about them makes a difference.
+    let forge = options("git@github.com:x").unwrap();
+    assert_eq!(forge.case, gr_repo_url::glob::Case::Insensitive);
     assert_eq!(
-        options("git@github.com:x"),
-        gr_repo_url::pattern::MatchOptions::default()
+        forge.leading_slash,
+        gr_repo_url::pattern::LeadingSlash::Ignored
     );
+    let filesystem = options("ssh://git@git.example:2222/srv/x").unwrap();
+    assert_eq!(filesystem.case, gr_repo_url::glob::Case::Sensitive);
     assert_eq!(
-        options("ssh://git@git.example:2222/srv/x").case,
-        gr_repo_url::glob::Case::Sensitive
+        filesystem.leading_slash,
+        gr_repo_url::pattern::LeadingSlash::Significant
     );
     let key = |line: &str| {
         ssh_key::PublicKey::from_openssh(line)
@@ -267,61 +275,96 @@ fn limits() {
 }
 
 #[test]
-fn upstream_paths_say_how_paths_count_and_the_first_that_covers_a_repository_holds() {
+fn an_upstream_is_a_forge_or_a_file_system_and_the_first_entry_that_covers_a_repository_holds() {
     let c = parse(indoc::indoc! {r#"
         [[upstream_paths]]
         url = "git@git.example:strict/**"
+        mode = "filesystem"
         case = "sensitive"
-        leading_slash = "significant"
-        git_suffix = "significant"
 
         [[upstream_paths]]
         url = "git@git.example:**"
-        case = "sensitive"
+        mode = "forge"
     "#});
     let options = |url: &str| c.policy.match_options(&url.parse().unwrap());
-    let loose = gr_repo_url::pattern::MatchOptions::default();
     // The first entry, in any spelling of a repository it covers: which entry a repository
-    // is under is decided the loose way.
+    // is under is decided the loosest way.
     for url in ["git@git.example:strict/x", "git@git.example:/STRICT/x.git"] {
-        let strict = options(url);
-        assert_eq!(strict.case, gr_repo_url::glob::Case::Sensitive, "{url}");
+        let filesystem = options(url).unwrap();
+        assert_eq!(filesystem.case, gr_repo_url::glob::Case::Sensitive, "{url}");
         assert_eq!(
-            strict.leading_slash,
+            filesystem.leading_slash,
             gr_repo_url::pattern::LeadingSlash::Significant
         );
+    }
+    // The second: a forge, where neither a leading slash nor case makes a difference.
+    let forge = options("git@git.example:other/x").unwrap();
+    assert_eq!(forge.case, gr_repo_url::glob::Case::Insensitive);
+    assert_eq!(
+        forge.leading_slash,
+        gr_repo_url::pattern::LeadingSlash::Ignored
+    );
+    // A `.git` suffix makes none on either.
+    for url in ["git@git.example:strict/x", "git@git.example:other/x"] {
         assert_eq!(
-            strict.git_suffix,
-            gr_repo_url::pattern::GitSuffix::Significant
+            options(url).unwrap().git_suffix,
+            gr_repo_url::pattern::GitSuffix::Ignored
         );
     }
-    // The second, which leaves two of the three as they are for anything.
-    let rest = options("git@git.example:other/x");
-    assert_eq!(rest.case, gr_repo_url::glob::Case::Sensitive);
-    assert_eq!(rest.leading_slash, loose.leading_slash);
-    assert_eq!(rest.git_suffix, loose.git_suffix);
-    // A repository under no entry, on another port or another host.
-    assert_eq!(options("ssh://git@git.example:2222/strict/x"), loose);
-    assert_eq!(options("git@github.com:strict/x"), loose);
+    // A repository under no entry, on another port or another host, is on an upstream of no
+    // known kind.
+    assert_eq!(options("ssh://git@git.example:2222/strict/x"), None);
+    assert_eq!(options("git@github.com:strict/x"), None);
 
-    let error = try_parse("[[upstream_paths]]\nurl = \"nonsense\"").unwrap_err();
+    let error = try_parse("[[upstream_paths]]\nurl = \"nonsense\"\nmode = \"forge\"").unwrap_err();
     assert!(
         error.to_string().starts_with("upstream_paths[0]: url: "),
         "{error}"
     );
+    // The kind has to be said, and is one of the two.
+    assert!(try_parse("[[upstream_paths]]\nurl = \"git@h.example:**\"").is_err());
+    let other = "[[upstream_paths]]\nurl = \"git@h.example:**\"\nmode = \"other\"";
+    assert!(try_parse(other).is_err());
+}
+
+#[test]
+fn a_rewrite_leads_to_an_upstream_whose_kind_is_said() {
+    let rewrite = "[[rewrites]]\npath = \"/up/*\"\nurl = \"ssh://git@h.example/srv/*\"\n";
+    let error = try_parse(rewrite).unwrap_err().to_string();
+    assert!(
+        error.starts_with(
+            "rewrites[0]: no [[upstream_paths]] entry covers git@h.example:/srv/probe"
+        ) && error.contains("mode = \"filesystem\""),
+        "{error}"
+    );
+    // An entry for other repositories on the host is none for these.
+    let elsewhere = format!(
+        "{rewrite}[[upstream_paths]]\nurl = \"ssh://git@h.example/home/**\"\nmode = \"forge\""
+    );
+    assert!(try_parse(&elsewhere).is_err());
+    let covered = format!(
+        "{rewrite}[[upstream_paths]]\nurl = \"ssh://git@h.example/srv/**\"\nmode = \"filesystem\""
+    );
+    parse(&covered);
+    // A request for a repository of no known kind names none.
+    let exact = "[[rewrites]]\npath = \"/x\"\nurl = \"git@h.example:x\"";
+    assert!(try_parse(exact).is_err());
 }
 
 #[test]
 fn a_rule_for_a_repository_holds_for_every_spelling_a_client_can_give_it() {
-    // A plain git server, of which nothing is said: asked for `backend`, it serves
-    // `backend.git` if there is no `backend`. The rule for the one has to be the rule for the
-    // other, or the request would go by the broader rule after it.
+    // A plain git server: asked for `backend`, it serves `backend.git` if there is no
+    // `backend`. The rule for the one has to be the rule for the other, or the request would
+    // go by the broader rule after it. Case makes no difference either, unless it is said to.
     let c = parse(&format!(
         r#"
         [identities]
         alice = ["{CLIENT_KEY_1}"]
         [upstream_credentials]
         me = [{{ agent = "*" }}]
+        [[upstream_paths]]
+        url = "ssh://git@h.example/**"
+        mode = "filesystem"
         [[rewrites]]
         path = "/up/*"
         url = "ssh://git@h.example/srv/git/*"
@@ -365,7 +408,7 @@ fn how_paths_count_is_no_longer_said_per_host() {
         assert!(
             message.starts_with(&format!(
                 "hosts.\"github.com\": `{name}` is no longer set under [hosts]"
-            )) && message.contains("[[upstream_paths]]"),
+            )) && message.contains("mode = \"forge\""),
             "{message}"
         );
     }
@@ -373,10 +416,13 @@ fn how_paths_count_is_no_longer_said_per_host() {
 
 #[test]
 fn ipv6_hosts_are_one_host_however_spelled() {
-    let c = parse("[[upstream_paths]]\nurl = \"git@[2001:db8::0:1]:**\"\ncase = \"sensitive\"");
+    let c = parse(
+        "[[upstream_paths]]\nurl = \"git@[2001:db8::0:1]:**\"\nmode = \"filesystem\"\n\
+         case = \"sensitive\"",
+    );
     let url: gr_repo_url::Url = "git@[2001:0db8::1]:a/b".parse().unwrap();
     assert_eq!(
-        c.policy.match_options(&url).case,
+        c.policy.match_options(&url).unwrap().case,
         gr_repo_url::glob::Case::Sensitive
     );
 }

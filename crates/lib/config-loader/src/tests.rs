@@ -19,7 +19,7 @@ me = [{{ agent = "*" }}, {{ key_file = "deploy" }}]
 
 [[upstream_paths]]
 url = "git@github.com:**"
-leading_slash = "ignored"
+mode = "forge"
 
 [[rewrites]]
 path = "/github/*"
@@ -44,7 +44,7 @@ fn json_text() -> String {
   "audit_log": "audit.jsonl",
   "identities": {{ "alice": ["{KEY}"] }},
   "upstream_credentials": {{ "me": [{{ "agent": "*" }}, {{ "key_file": "deploy" }}] }},
-  "upstream_paths": [{{ "url": "git@github.com:**", "leading_slash": "ignored" }}],
+  "upstream_paths": [{{ "url": "git@github.com:**", "mode": "forge" }}],
   "rewrites": [{{ "path": "/github/*", "url": "git@github.com:*" }}],
   "repositories": [
     {{
@@ -72,7 +72,7 @@ fn jsonc_text() -> String {
     // The agent first, then a key file.
     "me": [{{ "agent": "*" }}, {{ "key_file": "deploy" }},],
   }},
-  "upstream_paths": [{{ "url": "git@github.com:**", "leading_slash": "ignored", }},],
+  "upstream_paths": [{{ "url": "git@github.com:**", "mode": "forge", }},],
   "rewrites": [{{ "path": "/github/*", "url": "git@github.com:*" }},],
   "repositories": [
     {{
@@ -103,7 +103,7 @@ upstream_credentials:
     - key_file: deploy
 upstream_paths:
   - url: "git@github.com:**"
-    leading_slash: ignored
+    mode: forge
 rewrites:
   - path: /github/*
     url: "git@github.com:*"

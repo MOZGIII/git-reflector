@@ -113,8 +113,12 @@ pub fn instead_of_rules<Credential>(
                 };
                 // A repository under the prefix has to come back through this rewrite.
                 let probe: gr_repo_url::url::Path = "probe".parse().expect("a valid segment");
-                // How the upstream treats the paths under the prefix, by one of them.
-                let options = policy.match_options(&url.join(&probe, false));
+                // How the upstream treats the paths under the prefix, by one of them. A
+                // checked configuration says it for every rewrite; one that doesn't gets the
+                // spellings of an upstream where a leading slash counts, which are the fewer.
+                let options = policy
+                    .match_options(&url.join(&probe, false))
+                    .unwrap_or_default();
                 let request = match path {
                     Some(path) => format!("{path}/{probe}"),
                     None => probe.to_string(),
@@ -135,7 +139,7 @@ pub fn instead_of_rules<Credential>(
                 }
             }
             gr_policy::Rewrite::Exact { path, url } => {
-                let options = policy.match_options(url);
+                let options = policy.match_options(url).unwrap_or_default();
                 // git matches rules by prefix, so where a prefix rewrite covers the URL, a rule
                 // for the exact one would add nothing.
                 let covered = policy.rewrites.iter().any(|other| {
@@ -191,37 +195,60 @@ fn spellings(
 mod tests {
     /// A policy with these rewrites, in which a leading slash counts everywhere but on GitHub.
     fn policy(rewrites: &[(&str, &str)]) -> gr_policy::Policy<()> {
-        gr_policy::Policy {
-            identities: std::collections::HashMap::new(),
-            upstream_paths: vec![gr_policy::UpstreamPaths {
-                url: "git@github.com:**".parse().unwrap(),
+        let rewrites: Vec<gr_policy::Rewrite> = rewrites
+            .iter()
+            .map(|(path, url)| {
+                let path = path.strip_prefix('/').unwrap_or(path);
+                if path == "*" {
+                    gr_policy::Rewrite::Prefix {
+                        path: None,
+                        url: url.parse().unwrap(),
+                    }
+                } else if let Some(path) = path.strip_suffix("/*") {
+                    gr_policy::Rewrite::Prefix {
+                        path: Some(path.parse().unwrap()),
+                        url: url.parse().unwrap(),
+                    }
+                } else {
+                    gr_policy::Rewrite::Exact {
+                        path: path.parse().unwrap(),
+                        url: url.parse().unwrap(),
+                    }
+                }
+            })
+            .collect();
+        // GitHub is a forge, and every other upstream a rewrite leads to is a file system.
+        let every_path = "git@h.example:**"
+            .parse::<gr_repo_url::Pattern>()
+            .unwrap()
+            .path;
+        let file_systems = rewrites.iter().map(|rewrite| {
+            let address = match rewrite {
+                gr_policy::Rewrite::Exact { url, .. } => url.address.clone(),
+                gr_policy::Rewrite::Prefix { url, .. } => url.address.clone(),
+            };
+            gr_policy::UpstreamPaths {
+                url: gr_repo_url::Pattern {
+                    address,
+                    path: every_path.clone(),
+                },
                 options: gr_repo_url::pattern::MatchOptions {
-                    leading_slash: gr_repo_url::pattern::LeadingSlash::Ignored,
+                    leading_slash: gr_repo_url::pattern::LeadingSlash::Significant,
                     ..Default::default()
                 },
-            }],
-            rewrites: rewrites
-                .iter()
-                .map(|(path, url)| {
-                    let path = path.strip_prefix('/').unwrap_or(path);
-                    if path == "*" {
-                        gr_policy::Rewrite::Prefix {
-                            path: None,
-                            url: url.parse().unwrap(),
-                        }
-                    } else if let Some(path) = path.strip_suffix("/*") {
-                        gr_policy::Rewrite::Prefix {
-                            path: Some(path.parse().unwrap()),
-                            url: url.parse().unwrap(),
-                        }
-                    } else {
-                        gr_policy::Rewrite::Exact {
-                            path: path.parse().unwrap(),
-                            url: url.parse().unwrap(),
-                        }
-                    }
-                })
-                .collect(),
+            }
+        });
+        let forge = gr_policy::UpstreamPaths {
+            url: "git@github.com:**".parse().unwrap(),
+            options: gr_repo_url::pattern::MatchOptions {
+                leading_slash: gr_repo_url::pattern::LeadingSlash::Ignored,
+                ..Default::default()
+            },
+        };
+        gr_policy::Policy {
+            identities: std::collections::HashMap::new(),
+            upstream_paths: std::iter::once(forge).chain(file_systems).collect(),
+            rewrites,
             access: Vec::new(),
         }
     }
