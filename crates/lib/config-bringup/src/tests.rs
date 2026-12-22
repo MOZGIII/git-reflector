@@ -689,55 +689,6 @@ fn rules_share_what_may_be_pushed_through_presets() {
 }
 
 #[test]
-fn what_a_rule_allowed_is_no_longer_said_in_one_word() {
-    let rule = |key: &str| {
-        indoc::formatdoc! {r#"
-            [identities]
-            a = []
-            [upstream_credentials]
-            c = [{{ agent = "*" }}]
-            [[repositories]]
-            identities = ["a"]
-            url = "git@h.example:x"
-            upstream_credential = "c"
-            {key}"#}
-    };
-    for (key, name) in [
-        ("allow = \"rw\"", "allow"),
-        ("push_refs = [\"refs/heads/*\"]", "push_refs"),
-        ("allow_delete = true", "allow_delete"),
-    ] {
-        let message = try_parse(&rule(key)).unwrap_err().to_string();
-        assert!(
-            message.starts_with(&format!(
-                "repositories[0]: `{name}` is no longer a key of a rule"
-            )) && message.contains("push = true")
-                && message.contains("fetch = false"),
-            "{message}"
-        );
-    }
-}
-
-#[test]
-fn how_paths_count_is_no_longer_said_per_host() {
-    for key in [
-        "case = \"insensitive\"",
-        "leading_slash = \"ignored\"",
-        "git_suffix = \"ignored\"",
-    ] {
-        let error = try_parse(&format!("[hosts.\"github.com\"]\n{key}")).unwrap_err();
-        let name = key.split(' ').next().unwrap();
-        let message = error.to_string();
-        assert!(
-            message.starts_with(&format!(
-                "hosts.\"github.com\": `{name}` is no longer set under [hosts]"
-            )) && message.contains("mode = \"forge\""),
-            "{message}"
-        );
-    }
-}
-
-#[test]
 fn ipv6_hosts_are_one_host_however_spelled() {
     let c = parse(indoc::indoc! {r#"
         [[upstream_paths]]
@@ -872,11 +823,6 @@ fn rejects_bad_configs() {
             "push = [{ refs = [\"refs/heads/*\"], create = false, update = false, delete = false }]",
         ),
         rule("push = \"refs/heads/*\""),
-        // The keys that said it before.
-        rule("allow = \"ro\""),
-        rule("allow = \"rw\""),
-        rule("push_refs = [\"refs/heads/*\"]"),
-        rule("allow_delete = true"),
         rule("").replace("identities = [\"a\"]", "identities = []"),
         rule("").replace("identities = [\"a\"]", "identities = [\"b\"]"),
         rule("").replace("upstream_credential = \"c\"", "upstream_credential = \"d\""),

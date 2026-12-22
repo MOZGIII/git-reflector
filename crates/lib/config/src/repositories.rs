@@ -194,16 +194,6 @@ pub struct Repository {
     /// What the identities may push; nothing if absent.
     pub push: Option<Push>,
 
-    /// Where a rule said read-only or read-write, before `fetch` and `push`. Read so that a
-    /// file that still has it can be told what says it now.
-    pub allow: Option<Permission>,
-
-    /// Where a rule had the refs a push may change, read for the same reason.
-    pub push_refs: Option<Vec<String>>,
-
-    /// Where a rule said whether a push may delete refs, read for the same reason.
-    pub allow_delete: Option<bool>,
-
     /// Whether someone is asked, through the control API, before a request the rule allows
     /// goes ahead; nobody is if absent.
     pub confirm: Option<bool>,
@@ -347,15 +337,4 @@ pub struct PushRule {
     /// Whether no push may touch them, in place of the four above: `true` also takes them out
     /// of what an entry after this one is for.
     pub readonly: Option<bool>,
-}
-
-/// What an access rule allowed, when a rule said it in one word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Permission {
-    /// Fetching only.
-    Ro,
-
-    /// Fetching and pushing.
-    Rw,
 }

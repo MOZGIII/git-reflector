@@ -77,21 +77,6 @@ pub enum HostsError {
         error: gr_repo_url::host_selector::ParseError,
     },
 
-    /// The entry says how the host treats paths, which is no longer said per host.
-    #[error(
-        "hosts.{name:?}: `{key}` is no longer set under [hosts]: an [[upstream_paths]] entry \
-         says what kind of upstream repositories are on, with `mode = \"forge\"` or \
-         `mode = \"filesystem\"` and a `url` that covers them, such as \
-         `url = \"git@HOST:**\"`; `case` goes there too"
-    )]
-    Moved {
-        /// The entry's name.
-        name: String,
-
-        /// The key.
-        key: &'static str,
-    },
-
     /// Two entries are for the same host and port, spelled differently.
     #[error("hosts.{name:?}: {selector} has another entry, spelled differently")]
     Duplicate {
@@ -120,16 +105,6 @@ pub fn pinned_host_keys(
                 name: name(),
                 error,
             })?;
-        // How paths are treated was said here once, per host. A file that still says it here
-        // is told where it goes, and isn't read as if it had said nothing.
-        let moved = [
-            ("case", host.case.is_some()),
-            ("leading_slash", host.leading_slash.is_some()),
-            ("git_suffix", host.git_suffix.is_some()),
-        ];
-        if let Some((key, _)) = moved.into_iter().find(|(_, set)| *set) {
-            return Err(HostsError::Moved { name: name(), key });
-        }
         if !seen.insert(selector.clone()) {
             return Err(HostsError::Duplicate {
                 name: name(),

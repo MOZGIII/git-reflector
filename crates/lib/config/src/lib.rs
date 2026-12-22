@@ -350,36 +350,12 @@ impl std::str::FromStr for Key {
 pub type Hosts = std::collections::BTreeMap<String, Host>;
 
 /// What the reflector knows about one upstream host.
-#[serde_with::apply(Option => #[serde(default, deserialize_with = "deserialize_present")])]
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Host {
-    /// Where how the host treats the case of paths was said once. Read so that a file that
-    /// still has it can be told what says it now.
-    pub case: Option<Moved>,
-
-    /// Where whether a leading `/` counts was said once, read for the same reason.
-    pub leading_slash: Option<Moved>,
-
-    /// Where whether a `.git` suffix counts was said once, read for the same reason.
-    pub git_suffix: Option<Moved>,
-
     /// The host's SSH host keys, in OpenSSH form.
     #[serde(default)]
     pub keys: Vec<Parsed<Key>>,
-}
-
-/// What a key that is no longer read holds: anything, since only that the key is there is
-/// looked at, to say where it went.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Moved;
-
-impl<'de> serde::Deserialize<'de> for Moved {
-    fn deserialize<Deserializer: serde::Deserializer<'de>>(
-        deserializer: Deserializer,
-    ) -> Result<Self, Deserializer::Error> {
-        <serde::de::IgnoredAny as serde::Deserialize>::deserialize(deserializer).map(|_| Self)
-    }
 }
 
 /// Where an entry of `repositories`, such as an access rule, was written.

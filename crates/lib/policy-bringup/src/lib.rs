@@ -114,18 +114,6 @@ pub enum AccessError {
     #[error("urls is empty")]
     NoUrls,
 
-    /// The rule says what it allows in a key that no longer says it.
-    #[error(
-        "`{key}` is no longer a key of a rule. A rule lets its identities fetch unless it says \
-         `fetch = false`, and lets them push what `push` says: `push = true` for any ref, or a \
-         list such as `push = [\"refs/heads/agent/*\"]`. To keep a push from deleting, an \
-         entry of the list says so: `{{ refs = [\"refs/heads/agent/*\"], delete = false }}`"
-    )]
-    Moved {
-        /// The key.
-        key: &'static str,
-    },
-
     /// The rule allows neither fetching nor any push.
     #[error("the rule allows nothing: it has `fetch = false` and no `push`")]
     AllowsNothing,
@@ -313,16 +301,6 @@ fn access<Credential>(
         (Some(_), Some(_)) => return Err(AccessError::UrlAndUrls),
         (None, None) => return Err(AccessError::NoUrl),
     };
-    // What a rule allows was said in other keys once. A file that still has one of them is
-    // told what says it now, and isn't read as if it had said nothing.
-    let moved = [
-        ("allow", rule.allow.is_some()),
-        ("push_refs", rule.push_refs.is_some()),
-        ("allow_delete", rule.allow_delete.is_some()),
-    ];
-    if let Some((key, _)) = moved.into_iter().find(|(_, set)| *set) {
-        return Err(AccessError::Moved { key });
-    }
     let preset = |name: &String| presets.get(name).ok_or_else(|| name.clone());
     let push = match &rule.push {
         None | Some(gr_config::repositories::Push::Any(false)) => None,
