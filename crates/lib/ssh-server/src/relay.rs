@@ -284,8 +284,12 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
     let mut records = Records {
         audit: &audit,
         metrics: metrics.as_ref(),
-        // The service is the command's own claim, which is all a refused request has.
-        service: parsed.as_ref().ok().map(|command| command.service),
+        // The service is the command's own claim, which is all a refused request has. A
+        // command whose path is no path still names one.
+        service: match &parsed {
+            Ok(command) => Some(command.service),
+            Err(error) => error.service(),
+        },
         identity: identity.as_ref(),
         started: std::time::Instant::now(),
         server_abort: &shutdown.abort,
@@ -317,7 +321,11 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
     let command = match parsed {
         Ok(command) => command,
         Err(error) => {
-            let entry = received.denied(gr_audit_log::Reached::Command, error.to_string());
+            let reached = match error.service() {
+                Some(service) => gr_audit_log::Reached::service(service),
+                None => gr_audit_log::Reached::Command,
+            };
+            let entry = received.denied(reached, error.to_string());
             records.record(entry).await;
             crate::refuse(&client, format!("access denied: {error}")).await;
             return;

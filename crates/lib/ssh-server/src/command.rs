@@ -81,11 +81,30 @@ pub enum ParseError {
 
     /// The path has characters no repository path has, such as quotes or spaces.
     #[error("invalid repository path")]
-    Path,
+    Path {
+        /// The service the command names.
+        service: GitService,
+    },
 
     /// The path is none a repository can be asked for by.
-    #[error(transparent)]
-    RequestPath(#[from] gr_policy::request_path::ParseError),
+    #[error("{error}")]
+    RequestPath {
+        /// The service the command names.
+        service: GitService,
+
+        /// What is wrong with the path.
+        error: gr_policy::request_path::ParseError,
+    },
+}
+
+impl ParseError {
+    /// The service the command names, if it got as far as naming one.
+    pub fn service(&self) -> Option<GitService> {
+        match self {
+            Self::NotGit => None,
+            Self::Path { service } | Self::RequestPath { service, .. } => Some(*service),
+        }
+    }
 }
 
 impl std::str::FromStr for Command {
@@ -108,12 +127,12 @@ impl std::str::FromStr for Command {
             .and_then(|a| a.strip_suffix('\''))
             .unwrap_or(arg);
         if path.contains(|c: char| c.is_control() || matches!(c, '\'' | '"' | '\\' | ' ')) {
-            return Err(ParseError::Path);
+            return Err(ParseError::Path { service });
         }
-        Ok(Self {
-            service,
-            path: path.parse()?,
-        })
+        match path.parse() {
+            Ok(path) => Ok(Self { service, path }),
+            Err(error) => Err(ParseError::RequestPath { service, error }),
+        }
     }
 }
 
@@ -145,6 +164,7 @@ mod tests {
     #[test]
     fn refusals() {
         assert_eq!(parse("ls /"), Err(super::ParseError::NotGit));
+        assert_eq!(super::ParseError::NotGit.service(), None);
         assert_eq!(parse("git-upload-pack"), Err(super::ParseError::NotGit));
         assert_eq!(parse("git-shell -c foo"), Err(super::ParseError::NotGit));
         assert_eq!(
@@ -158,7 +178,14 @@ mod tests {
             "git-upload-pack 'a\\b'",
             "git-upload-pack 'a\nb'",
         ] {
-            assert_eq!(parse(path), Err(super::ParseError::Path), "{path}");
+            let upload_pack = super::GitService::UploadPack;
+            assert_eq!(
+                parse(path),
+                Err(super::ParseError::Path {
+                    service: upload_pack
+                }),
+                "{path}"
+            );
         }
         // What is no repository path is refused here too, and never reaches the policy.
         for path in [
@@ -168,7 +195,13 @@ mod tests {
             "git-upload-pack '//a'",
         ] {
             assert!(
-                matches!(parse(path), Err(super::ParseError::RequestPath(_))),
+                matches!(
+                    parse(path),
+                    Err(super::ParseError::RequestPath {
+                        service: super::GitService::UploadPack,
+                        ..
+                    })
+                ),
                 "{path}"
             );
         }

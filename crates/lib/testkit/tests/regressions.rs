@@ -506,6 +506,48 @@ async fn an_allowed_request_is_held_to_the_settings_as_they_are_when_it_is_allow
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_request_with_a_bad_path_is_recorded_under_its_service() {
+    let scenario = pushing("").await;
+    let alice = scenario.alice().await;
+    // Neither path is one a repository can be asked for by, and neither reaches the policy;
+    // the service each command names is still what the request is recorded under.
+    for (index, command) in ["git-upload-pack '~/up/repo'", "git-receive-pack 'a b'"]
+        .into_iter()
+        .enumerate()
+    {
+        let output = alice.run(command, b"").await;
+        assert_eq!(output.exit_status, Some(1), "{output:?}");
+        let entry = scenario.reflector.audit.wait_for(index).await;
+        let service = command.split(' ').next().unwrap();
+        assert!(
+            matches!(
+                &entry.outcome,
+                gr_audit_log::Outcome::Deny {
+                    reached: gr_audit_log::Reached::Service(reached),
+                    ..
+                } if reached == service
+            ),
+            "{entry:?}"
+        );
+    }
+    // A command that names no service has none.
+    let output = alice.run("ls /", b"").await;
+    assert_eq!(output.exit_status, Some(1), "{output:?}");
+    let entry = scenario.reflector.audit.wait_for(2).await;
+    assert!(
+        matches!(
+            &entry.outcome,
+            gr_audit_log::Outcome::Deny {
+                reached: gr_audit_log::Reached::Command,
+                ..
+            }
+        ),
+        "{entry:?}"
+    );
+    assert!(scenario.upstream.commands().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_empty_git_protocol_is_refused() {
     let scenario = pushing("").await;
     let alice = scenario.alice().await;
