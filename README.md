@@ -358,9 +358,12 @@ doesn't show that its client still takes in what it is sent, so a prompt that no
 this of within five seconds is closed as `unseen`, and its request refused as with nobody to
 ask, without waiting out the minute.
 
-The settings in the state are what the configuration file says: the identities and their keys,
-the access rules, the rewrites, the upstream hosts and the lists of upstream credentials, which
-name keys and hold none. The API shows them and changes none of them. The reflector runs from
+The settings in the state are what the reflector runs by, as it made them of its configuration
+file and the files that one includes: the identities and their keys, the access rules, the
+rewrites, the upstream hosts and the lists of upstream credentials, which name keys and hold
+none. They are shown as they hold, not as they were typed: a path is whole, a rewrite is as a
+file would say it, and what an entry leaves out is what holds for it. The API shows them and
+changes none of them. The reflector runs from
 its configuration file and nothing else, and reads it again when it changes; what is to change
 goes into the file, by hand, by whatever manages it, or for a client's key with
 `git-reflector identities add`.
