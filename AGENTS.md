@@ -57,7 +57,13 @@ cargo sort --check --workspace --grouped
 cargo shear
 typos
 cargo deny check
+shellcheck crates/lib/e2e/src/*.sh crates/lib/e2e/tests/*.sh
+hadolint crates/lib/e2e/images/*.Dockerfile
 ```
+
+The last two are for the shell scripts and the Dockerfiles, which are files of their own, and
+not text in Rust code, so that these see them: a script or a Dockerfile a test needs is put in a
+file and taken in with `include_str!`.
 
 A bug in the server, the relay or the upstream client gets a regression test in
 `crates/lib/testkit/tests`, which runs the real server against a fake upstream and a client that
