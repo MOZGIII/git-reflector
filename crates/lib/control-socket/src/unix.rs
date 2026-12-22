@@ -67,14 +67,13 @@ impl Listener {
         Ok(Self { listener, uid })
     }
 
-    /// Listens on `socket`, which is listened on already, for the user that owns its file.
+    /// Listens on `socket`, which is listened on already, for the user the reflector runs as.
+    ///
+    /// The user isn't read off the socket's file, as it is for a socket made here: what hands
+    /// a socket down may have made it somewhere this process can't look, as launchd does,
+    /// which makes it in a directory of its own and moves it into place.
     pub fn from_handed_down(socket: std::os::unix::net::UnixListener) -> std::io::Result<Self> {
-        let address = socket.local_addr()?;
-        let path = address.as_pathname().ok_or_else(|| {
-            let no_file = "the socket handed down has no file, so no owner to take connections of";
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, no_file)
-        })?;
-        let uid = std::fs::symlink_metadata(path)?.uid();
+        let uid = rustix::process::geteuid().as_raw();
         socket.set_nonblocking(true)?;
         let listener = tokio::net::UnixListener::from_std(socket)?;
         Ok(Self { listener, uid })

@@ -89,10 +89,14 @@ async fn a_socket_is_its_users_alone_and_one_left_behind_is_taken_over() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn a_socket_handed_down_serves_its_files_owner() {
+async fn a_socket_handed_down_serves_the_reflectors_user() {
     let path = place("handed-down");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let made = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    // Made at one path and moved to another, as launchd does: the path the socket knows of
+    // itself then leads nowhere, and the socket is served on all the same.
+    let made_at = path.with_file_name("made.sock");
+    let made = std::os::unix::net::UnixListener::bind(&made_at).unwrap();
+    std::fs::rename(&made_at, &path).unwrap();
     let mut listener = super::Listener::from_handed_down(made).unwrap();
     let serving = tokio::spawn(async move {
         let mut stream = listener.accept().await;

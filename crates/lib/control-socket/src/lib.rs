@@ -70,8 +70,8 @@ impl Listener {
     }
 
     /// Listens on `socket`, a Unix socket that is listened on already and was handed down by
-    /// what started the reflector. It takes the connections of the user that owns the
-    /// socket's file, and whoever made the socket says who else may reach it at all.
+    /// what started the reflector. It takes the connections of the user the reflector runs
+    /// as, and whoever made the socket says who else may reach it at all.
     #[cfg(unix)]
     pub fn from_handed_down(socket: std::os::unix::net::UnixListener) -> std::io::Result<Self> {
         let inner = platform::Listener::from_handed_down(socket)?;

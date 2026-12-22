@@ -1214,6 +1214,7 @@ dependencies = [
  "gr-nonzero-duration",
  "gr-windows-sid",
  "interprocess",
+ "rustix",
  "thiserror",
  "tokio",
  "tracing",
