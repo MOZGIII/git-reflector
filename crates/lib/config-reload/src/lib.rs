@@ -301,6 +301,10 @@ mod tests {
 
     /// Watches the file at `config_path`, and returns what sees each reload.
     async fn watch(config_path: &std::path::Path) -> tokio::sync::watch::Receiver<Option<u16>> {
+        // On macOS, FSEvents also reports changes made shortly before a watch was set, and a
+        // test's own setup would then count as a change. The wait lets them pass first.
+        #[cfg(target_os = "macos")]
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         let (ports, reloads) = tokio::sync::watch::channel(None);
         let reload = std::sync::Arc::new(FileReload {
             path: config_path.to_owned(),

@@ -2,9 +2,11 @@
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-/// A place for an endpoint of its own, named after the test.
+/// A place for an endpoint of its own, named after the test. The name is kept short: a Unix
+/// socket's path has to fit in about a hundred bytes, of which the temporary directory of macOS
+/// takes half.
 fn place(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("gr-control-socket-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("gr-cs-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir.join("nested").join("control.sock")
 }
