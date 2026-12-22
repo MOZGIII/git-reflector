@@ -65,12 +65,12 @@ Windows. There the first of `config.json`, `config.toml`, `config.yaml`, `config
 names a file instead. `init` writes a TOML starter config.
 
 A configuration that is wrong is refused by every command that goes by one, as it is by the
-server, and what is wrong is said in one of two ways. A value that is wrong on its own, such
-as a URL pattern, a key, a ref glob or a limit, is said where it is in the file, by its line.
-What is wrong with an entry as a whole, or with what it names, is said by the entry: its key
-and its place in a list, as in `rewrites[1]: …`, `upstream_credentials.me[0]: …` and
-`repositories[2]: unknown identity "bob"`, counted from 0. `validate` checks all of it, with
-the files the configuration names.
+server. What is wrong with a value is said with the key it is at, with the keys and the places
+in lists that lead there, counted from 0, as in `rewrites[1]: …` and
+`upstream_credentials.me[0]: …`, and with where that is in the file, as the format's parser
+says it. What a rule names that there is none of is said by the rule, as in
+`repositories[2]: unknown identity "bob"`. `validate` checks all of it, with the files the
+configuration names.
 
 For example, in TOML:
 

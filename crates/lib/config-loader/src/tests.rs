@@ -310,7 +310,7 @@ fn rules_of_included_files_go_where_the_entry_that_names_them_is() {
     let urls: Vec<String> = loaded
         .repositories
         .iter()
-        .map(|rule| rule.value.url.as_ref().unwrap().to_string())
+        .map(|rule| rule.value.urls.first().to_string())
         .collect();
     let names: Vec<&str> = urls
         .iter()
@@ -354,16 +354,12 @@ fn rules_of_included_files_go_where_the_entry_that_names_them_is() {
         assert!(error.contains(says), "{error}");
     };
     fails(r#""teams/none.toml""#, "", "teams/none.toml");
-    fails(r#""""#, "", "an entry with `include` holds a file there");
-    fails(
-        "[]",
-        "",
-        "holds a file there, or a list of files that isn't empty",
-    );
+    fails(r#""""#, "", "include: the path is empty");
+    fails("[]", "", "include: failed to construct non-empty value");
     fails(
         r#""c.jsonc""#,
         r#"identities = ["alice"]"#,
-        "an entry with `include` holds a file there",
+        "unknown field `identities`",
     );
     fails(r#""teams/a.ini""#, "", "teams/a.ini");
     // A rule of an included file that is wrong is named by its file.
@@ -432,7 +428,7 @@ fn included_files_include_others_to_a_depth() {
     let names: Vec<String> = loaded
         .repositories
         .iter()
-        .map(|rule| rule.value.url.as_ref().unwrap().to_string())
+        .map(|rule| rule.value.urls.first().to_string())
         .map(|url| url.rsplit('/').next().unwrap().to_owned())
         .collect();
     assert_eq!(names, ["first", "a1", "b1", "a2", "last"]);
@@ -528,4 +524,43 @@ fn loads_by_extension() {
         )))
     ));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What is wrong with a value is said with the key it is at and with where that is in the
+/// text, in each format.
+#[test]
+fn an_error_names_its_key_and_its_place_in_each_format() {
+    let toml = indoc::indoc! {r#"
+        [[rewrites]]
+        path = "/a"
+        url = "git@h:x"
+        [[rewrites]]
+        path = "/g/*"
+        url = "git@github.com:org"
+    "#};
+    let yaml = indoc::indoc! {r#"
+        rewrites:
+          - path: /a
+            url: git@h:x
+          - path: /g/*
+            url: git@github.com:org
+    "#};
+    let jsonc = indoc::indoc! {r#"
+        {
+          "rewrites": [
+            { "path": "/a", "url": "git@h:x" },
+            { "path": "/g/*", "url": "git@github.com:org" }
+          ]
+        }
+    "#};
+    for (name, text) in [("c.toml", toml), ("c.yaml", yaml), ("c.jsonc", jsonc)] {
+        let error = super::load_text(std::path::Path::new(name), text).unwrap_err();
+        let error = error.to_string();
+        assert!(
+            error.contains(": rewrites[1]: ") && error.contains("so url must too"),
+            "{error}"
+        );
+        // Each parser says where in the text in its own words.
+        assert!(error.contains("line "), "{error}");
+    }
 }

@@ -4,10 +4,10 @@
 use mitsein::prelude::*;
 
 /// An entry of `repositories`: an access rule, or the rules of other files in its place,
-/// which are `Inclusion`.
+/// which are `Inclusion`. It is the second if it has the key `include`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(
-    try_from = "ReadEntry<Inclusion>",
+    from = "gr_serde_keyed::Keyed<IncludeKey, Inclusion, Box<Repository>>",
     bound(deserialize = "Inclusion: serde::Deserialize<'de>")
 )]
 pub enum RepositoryEntry<Inclusion = RepositoriesInclude> {
@@ -18,98 +18,21 @@ pub enum RepositoryEntry<Inclusion = RepositoriesInclude> {
     Include(Inclusion),
 }
 
-/// An entry of `repositories` as it is read: the first of these that it fits. Read as one of
-/// several, an entry that fits none would only be said to fit none, so the last of these
-/// fits any entry and keeps what is wrong with it as a rule, to be said then.
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum ReadEntry<Inclusion> {
-    /// The rules of other files.
-    Include(Inclusion),
+/// The key `include`.
+#[derive(Debug)]
+pub struct IncludeKey;
 
-    /// An entry that has `include` and isn't that.
-    NotInclude(HasInclude),
-
-    /// An access rule, or why the entry isn't one.
-    Rule(#[serde(deserialize_with = "with_its_error")] Result<Box<Repository>, String>),
+impl gr_serde_keyed::Key for IncludeKey {
+    const KEY: &'static str = "include";
 }
 
-/// An entry that has the `include` key, whatever else it has.
-#[derive(serde::Deserialize)]
-struct HasInclude {
-    /// The key.
-    #[serde(rename = "include")]
-    _include: serde::de::IgnoredAny,
-}
-
-/// Reads a value, and keeps why it couldn't be read in place of failing: what is wrong, after
-/// the key it is wrong at.
-fn with_its_error<'de, Deserializer, Value>(
-    deserializer: Deserializer,
-) -> Result<Result<Value, String>, Deserializer::Error>
-where
-    Deserializer: serde::Deserializer<'de>,
-    Value: serde::Deserialize<'de>,
+impl<Inclusion> From<gr_serde_keyed::Keyed<IncludeKey, Inclusion, Box<Repository>>>
+    for RepositoryEntry<Inclusion>
 {
-    Ok(
-        serde_path_to_error::deserialize(deserializer).map_err(|error| {
-            let path = error.path().to_string();
-            let error = error.into_inner().to_string();
-            match (path.as_str(), error.starts_with('[')) {
-                (".", _) => error,
-                // What is wrong is at a place in a list that is at the key.
-                (_, true) => format!("{path}{error}"),
-                (_, false) => format!("{path}: {error}"),
-            }
-        }),
-    )
-}
-
-/// Reads a value that is written as text, and keeps why the text isn't one in place of
-/// failing. What isn't text is not read.
-fn text_with_its_error<'de, Deserializer, Value>(
-    deserializer: Deserializer,
-) -> Result<Result<crate::Parsed<Value>, String>, Deserializer::Error>
-where
-    Deserializer: serde::Deserializer<'de>,
-    Value: std::str::FromStr<Err: std::fmt::Display>,
-{
-    let text = <String as serde::Deserialize>::deserialize(deserializer)?;
-    Ok(text
-        .parse()
-        .map(crate::Parsed)
-        .map_err(|error: Value::Err| error.to_string()))
-}
-
-/// What can't be read, as it was kept.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-struct KeptError(String);
-
-/// Why an entry of `repositories` is neither a rule nor an include.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-enum ReadEntryError {
-    /// It has `include` and isn't an include.
-    #[error(
-        "an entry with `include` holds a file there, or a list of files that isn't empty, \
-         and no other key"
-    )]
-    NotInclude,
-
-    /// It isn't a rule.
-    #[error("{0}")]
-    NotRule(String),
-}
-
-impl<Inclusion> TryFrom<ReadEntry<Inclusion>> for RepositoryEntry<Inclusion> {
-    type Error = ReadEntryError;
-
-    fn try_from(read: ReadEntry<Inclusion>) -> Result<Self, Self::Error> {
-        match read {
-            ReadEntry::Include(include) => Ok(Self::Include(include)),
-            ReadEntry::NotInclude(_) => Err(ReadEntryError::NotInclude),
-            ReadEntry::Rule(Ok(rule)) => Ok(Self::Rule(rule)),
-            ReadEntry::Rule(Err(error)) => Err(ReadEntryError::NotRule(error)),
+    fn from(read: gr_serde_keyed::Keyed<IncludeKey, Inclusion, Box<Repository>>) -> Self {
+        match read.value {
+            gr_serde_keyed::Either::With(include) => Self::Include(include),
+            gr_serde_keyed::Either::Without(rule) => Self::Rule(rule),
         }
     }
 }
@@ -119,7 +42,7 @@ impl<Inclusion> TryFrom<ReadEntry<Inclusion>> for RepositoryEntry<Inclusion> {
 #[serde(deny_unknown_fields)]
 pub struct RepositoriesInclude {
     /// The files.
-    pub include: IncludeFiles,
+    pub include: gr_serde_one_or_many::OneOrMany<crate::PathText>,
 }
 
 /// What an entry of `repositories` that includes files holds once they are read: what each
@@ -148,193 +71,295 @@ pub struct RepositoriesFile {
     pub repositories: Vec<RepositoryEntry>,
 }
 
-/// The files an `include` names: one, or several.
+/// An access rule: who may use which repositories how, with which upstream credentials.
+/// What it names, the identities, the credential list and the push presets, are names.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(untagged)]
-pub enum IncludeFiles {
-    /// One file.
-    One(crate::PathText),
-
-    /// Several, in order.
-    Several(Vec1<crate::PathText>),
-}
-
-impl IncludeFiles {
-    /// The files, in order.
-    pub fn files(&self) -> &Slice1<crate::PathText> {
-        match self {
-            Self::One(file) => mitsein::slice1::from_ref(file),
-            Self::Several(files) => files.as_slice1(),
-        }
-    }
-}
-
-/// An access rule, as an entry of `repositories` says one, key by key. What it names, the
-/// identities, the credential list and the push presets, are names.
-#[serde_with::apply(Option => #[serde(default, deserialize_with = "crate::deserialize_present")])]
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "Keys")]
 pub struct Repository {
     /// The identities the rule is for.
-    pub identities: Vec<crate::Parsed<gr_policy::IdentityName>>,
+    pub identities: Vec1<gr_policy::IdentityName>,
 
-    /// A pattern over the URLs of the repositories the entry is for, where it is one.
-    pub url: Option<crate::Parsed<gr_repo_url::Pattern>>,
-
-    /// Patterns over the URLs of the repositories the entry is for, in place of `url`, where
-    /// they are several: the entry is for a repository that any of them matches.
-    pub urls: Option<Vec<crate::Parsed<gr_repo_url::Pattern>>>,
+    /// Patterns over the URLs of the repositories the rule is for: it is for a repository
+    /// that any of them matches.
+    pub urls: Vec1<gr_repo_url::Pattern>,
 
     /// The name of the upstream credential list.
-    pub upstream_credential: crate::Parsed<crate::credential::Name>,
+    pub upstream_credential: crate::credential::Name,
 
-    /// Whether the identities may fetch; they may if absent.
-    pub fetch: Option<bool>,
-
-    /// What the identities may push; nothing if absent.
-    pub push: Option<Push>,
+    /// What the identities may do.
+    pub allows: Allows,
 
     /// Whether someone is asked, through the control API, before a request the rule allows
-    /// goes ahead; nobody is if absent.
-    pub confirm: Option<bool>,
+    /// goes ahead.
+    pub confirm: bool,
 }
 
-/// What a rule's `push` says.
+/// What a rule lets its identities do: fetch, push, or both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Allows {
+    /// Fetch, and push nothing.
+    Fetch,
+
+    /// Push this, and fetch nothing.
+    Push(Pushes),
+
+    /// Fetch, and push this.
+    FetchAndPush(Pushes),
+}
+
+/// What a rule lets its identities push.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pushes {
+    /// What the preset of this name says.
+    Preset(String),
+
+    /// What these say, in order: the first that is for a ref says what a push may do to it.
+    Parts(Vec1<PushPart>),
+}
+
+/// A part of what a rule lets its identities push.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(try_from = "ReadPush")]
-pub enum Push {
-    /// `true` for any push to any ref, `false` for none.
-    Any(bool),
+#[serde(try_from = "PushEntryForms")]
+pub enum PushPart {
+    /// Refs, and what a push may do to them.
+    Rule(gr_policy::access::PushRule),
 
-    /// The entries of a push preset.
-    Preset(PresetRef),
-
-    /// Entries, the first of which that names a ref decides for it.
-    Rules(Vec<PushEntry>),
+    /// The entries of the preset of this name, in this part's place.
+    Preset(String),
 }
 
-/// A rule's `push` as it is read: the first of these that it fits, the last of which fits
-/// anything and keeps what is wrong with it.
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum ReadPush {
-    /// `true` or `false`.
-    Any(bool),
-
-    /// A push preset.
-    Preset(PresetRef),
-
-    /// Entries, or why they aren't.
-    Rules(#[serde(deserialize_with = "with_its_error")] Result<Vec<PushEntry>, String>),
-}
-
-impl TryFrom<ReadPush> for Push {
-    type Error = KeptError;
-
-    fn try_from(read: ReadPush) -> Result<Self, Self::Error> {
-        match read {
-            ReadPush::Any(any) => Ok(Self::Any(any)),
-            ReadPush::Preset(preset) => Ok(Self::Preset(preset)),
-            ReadPush::Rules(rules) => rules.map(Self::Rules).map_err(KeptError),
-        }
-    }
-}
-
-/// An entry of a rule's `push`, or of a push preset.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(try_from = "ReadPushEntry")]
-pub enum PushEntry {
-    /// A glob over ref names: a push to a ref it matches may do anything.
-    Refs(crate::Parsed<gr_policy::RefGlob>),
-
-    /// The entries of a push preset, which go where this entry is.
-    Preset(PresetRef),
-
-    /// Refs, and what a push to them may do.
-    Rule(PushRule),
-}
-
-/// An entry of `push` as it is read: the first of these that it fits, the last of which fits
-/// anything and keeps what is wrong with it.
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum ReadPushEntry {
-    /// Text: a glob, or why it isn't one.
-    Refs(
-        #[serde(deserialize_with = "text_with_its_error")]
-        Result<crate::Parsed<gr_policy::RefGlob>, String>,
-    ),
-
-    /// A push preset.
-    Preset(PresetRef),
-
-    /// Refs and what a push to them may do, or why the entry isn't that.
-    Rule(#[serde(deserialize_with = "with_its_error")] Result<PushRule, String>),
-}
-
-impl TryFrom<ReadPushEntry> for PushEntry {
-    type Error = KeptError;
-
-    fn try_from(read: ReadPushEntry) -> Result<Self, Self::Error> {
-        match read {
-            ReadPushEntry::Refs(glob) => glob.map(Self::Refs).map_err(KeptError),
-            ReadPushEntry::Preset(preset) => Ok(Self::Preset(preset)),
-            ReadPushEntry::Rule(rule) => rule.map(Self::Rule).map_err(KeptError),
-        }
-    }
-}
-
-/// The name of one of the configuration's `push_presets`, said as a table with the one key
-/// `preset`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(try_from = "std::collections::BTreeMap<String, String>")]
-pub struct PresetRef {
-    /// The name.
-    pub preset: String,
-}
-
-/// A table that names no preset: it has other keys than `preset`, or not that one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("expected a table with the one key `preset`")]
-pub struct NoPresetRefError;
-
-/// Read from a table, and from nothing else: a list of one string is not a preset's name,
-/// which is what a struct would also be read from.
-impl TryFrom<std::collections::BTreeMap<String, String>> for PresetRef {
-    type Error = NoPresetRefError;
-
-    fn try_from(
-        mut table: std::collections::BTreeMap<String, String>,
-    ) -> Result<Self, Self::Error> {
-        match (table.remove("preset"), table.is_empty()) {
-            (Some(preset), true) => Ok(Self { preset }),
-            _ => Err(NoPresetRefError),
-        }
-    }
-}
-
-/// Refs, and what a push may do to them. What it doesn't say a push may not do, it may.
+/// An access rule as it is written, key by key.
 #[serde_with::apply(Option => #[serde(default, deserialize_with = "crate::deserialize_present")])]
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PushRule {
-    /// Globs over the refs.
-    pub refs: Vec<crate::Parsed<gr_policy::RefGlob>>,
+struct Keys {
+    /// The identities the rule is for.
+    identities: Vec1<crate::Parsed<gr_policy::IdentityName>>,
 
-    /// Whether a push may create one of them.
-    pub create: Option<bool>,
+    /// The patterns. One is written as itself, and the key can then be `url`.
+    #[serde(alias = "url")]
+    urls: gr_serde_one_or_many::OneOrMany<crate::Parsed<gr_repo_url::Pattern>>,
 
-    /// Whether a push may move one of them.
-    pub update: Option<bool>,
+    /// The name of the upstream credential list.
+    upstream_credential: crate::Parsed<crate::credential::Name>,
 
-    /// Whether a push may create or move one of them: both of the two above at once, in
-    /// place of them.
-    pub write: Option<bool>,
+    /// Whether the identities may fetch; they may if absent.
+    fetch: Option<bool>,
 
-    /// Whether a push may delete one of them.
-    pub delete: Option<bool>,
+    /// What the identities may push; nothing if absent.
+    push: Option<PushForms>,
 
-    /// Whether no push may touch them, in place of the four above: `true` also takes them out
-    /// of what an entry after this one is for.
-    pub readonly: Option<bool>,
+    /// Whether someone is asked before a request the rule allows goes ahead; nobody is if
+    /// absent.
+    confirm: Option<bool>,
+}
+
+/// The forms `push` is written in: `true` for anything and `false` for nothing, a table that
+/// names a preset, or a list of entries.
+type PushForms = gr_serde_shaped::Shaped<bool, gr_serde_shaped::No, Vec1<PushPart>, PresetRef>;
+
+/// The forms an entry of `push` is written in: text, which is a glob over refs a push may do
+/// anything to, or a table, which names a preset if it has the key `preset` and says what a
+/// push may do to refs if not.
+type PushEntryForms = gr_serde_shaped::Shaped<
+    gr_serde_shaped::No,
+    crate::Parsed<gr_policy::RefGlob>,
+    gr_serde_shaped::No,
+    gr_serde_keyed::Keyed<PresetKey, PresetRef, PushRuleKeys>,
+>;
+
+/// The key `preset`.
+#[derive(Debug)]
+struct PresetKey;
+
+impl gr_serde_keyed::Key for PresetKey {
+    const KEY: &'static str = "preset";
+}
+
+/// The name of a push preset, where one is named in place of what a push may do.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PresetRef {
+    /// The preset's name.
+    preset: String,
+}
+
+/// Refs and what a push may do to them, as an entry of `push` writes it.
+#[serde_with::apply(Option => #[serde(default, deserialize_with = "crate::deserialize_present")])]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PushRuleKeys {
+    /// Globs over ref names.
+    refs: Vec1<crate::Parsed<gr_policy::RefGlob>>,
+
+    /// Whether a push may create a ref; it may if absent.
+    create: Option<bool>,
+
+    /// Whether a push may move a ref; it may if absent.
+    update: Option<bool>,
+
+    /// Both of `create` and `update`, in one key.
+    write: Option<bool>,
+
+    /// Whether a push may delete a ref; it may if absent.
+    delete: Option<bool>,
+
+    /// Whether a push may do nothing to the refs, said in place of the four above.
+    readonly: Option<bool>,
+}
+
+/// What is wrong with an access rule, as its keys say it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RepositoryError {
+    /// The rule allows neither fetching nor any push.
+    #[error("the rule allows nothing: it has `fetch = false` and no `push`")]
+    AllowsNothing,
+}
+
+/// What is wrong with an entry of `push`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PushError {
+    /// `write` is set next to one of the two it stands for.
+    #[error("`write` says both `create` and `update`: set it, or them")]
+    WriteAndItsParts,
+
+    /// The entry of a preset names a preset.
+    #[error("a preset's entries name no other preset")]
+    PresetInPreset,
+
+    /// `readonly` is on next to a key that says what a push may do.
+    #[error(
+        "`readonly = true` says a push may do nothing to these refs: leave out `create`, \
+         `update`, `write` and `delete`"
+    )]
+    ReadonlyAndChanges,
+
+    /// The entry lets a push do nothing to its refs, one thing at a time.
+    #[error(
+        "the entry allows nothing; say `readonly = true` to keep pushes from these refs, which \
+         also keeps them from an entry after this one"
+    )]
+    AllowsNothing,
+}
+
+impl TryFrom<Keys> for Repository {
+    type Error = RepositoryError;
+
+    fn try_from(keys: Keys) -> Result<Self, Self::Error> {
+        let push = match keys.push {
+            None | Some(gr_serde_shaped::Shaped::Flag(false)) => None,
+            Some(gr_serde_shaped::Shaped::Flag(true)) => {
+                let anything = gr_policy::access::PushRules::anything().0;
+                let parts = anything.into_iter1().map(PushPart::Rule);
+                Some(Pushes::Parts(parts.collect1()))
+            }
+            Some(gr_serde_shaped::Shaped::Table(named)) => Some(Pushes::Preset(named.preset)),
+            Some(gr_serde_shaped::Shaped::List(parts)) => Some(Pushes::Parts(parts)),
+            Some(gr_serde_shaped::Shaped::Text(never)) => match never {},
+        };
+        let allows = match (keys.fetch.unwrap_or(true), push) {
+            (true, None) => Allows::Fetch,
+            (true, Some(push)) => Allows::FetchAndPush(push),
+            (false, Some(push)) => Allows::Push(push),
+            (false, None) => return Err(RepositoryError::AllowsNothing),
+        };
+        let identities = keys.identities.into_iter1().map(|name| name.0);
+        let urls = keys.urls.0.into_iter1().map(|url| url.0);
+        Ok(Self {
+            identities: identities.collect1(),
+            urls: urls.collect1(),
+            upstream_credential: keys.upstream_credential.0,
+            allows,
+            confirm: keys.confirm.unwrap_or(false),
+        })
+    }
+}
+
+impl TryFrom<PushEntryForms> for PushPart {
+    type Error = PushError;
+
+    fn try_from(entry: PushEntryForms) -> Result<Self, Self::Error> {
+        push_part(entry)
+    }
+}
+
+/// What an entry of `push` says: refs and what a push may do to them, or a preset by name.
+fn push_part(entry: PushEntryForms) -> Result<PushPart, PushError> {
+    let table = match entry {
+        gr_serde_shaped::Shaped::Text(glob) => {
+            let refs = gr_policy::access::RefFilter::Matching(Vec1::from_one(glob.0));
+            return Ok(PushPart::Rule(gr_policy::access::PushRule::anything(refs)));
+        }
+        gr_serde_shaped::Shaped::Table(table) => table.value,
+        gr_serde_shaped::Shaped::Flag(never) | gr_serde_shaped::Shaped::List(never) => {
+            match never {}
+        }
+    };
+    let raw = match table {
+        gr_serde_keyed::Either::With(named) => return Ok(PushPart::Preset(named.preset)),
+        gr_serde_keyed::Either::Without(raw) => raw,
+    };
+    let globs = raw.refs.into_iter1().map(|glob| glob.0);
+    let refs = gr_policy::access::RefFilter::Matching(globs.collect1());
+    // Read-only is said in place of what a push may do, not beside it.
+    if raw.readonly == Some(true) {
+        let parts = [raw.create, raw.update, raw.write, raw.delete];
+        if parts.iter().any(Option::is_some) {
+            return Err(PushError::ReadonlyAndChanges);
+        }
+        return Ok(PushPart::Rule(gr_policy::access::PushRule::refusing(refs)));
+    }
+    let (create, update) = match (raw.write, raw.create, raw.update) {
+        (Some(write), None, None) => (write, write),
+        (None, create, update) => (create.unwrap_or(true), update.unwrap_or(true)),
+        (Some(_), _, _) => return Err(PushError::WriteAndItsParts),
+    };
+    let delete = raw.delete.unwrap_or(true);
+    let changes =
+        gr_policy::access::Changes::new(create, update, delete).ok_or(PushError::AllowsNothing)?;
+    Ok(PushPart::Rule(gr_policy::access::PushRule {
+        refs,
+        pushes: gr_policy::access::Pushes::Allowed(changes),
+    }))
+}
+
+/// What may be pushed, under the names rules refer to it by: each a list of refs with what a
+/// push may do to them, as a rule's `push` is one, and none of them naming another.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(from = "std::collections::BTreeMap<String, Vec1<PresetEntry>>")]
+pub struct PushPresets(std::collections::BTreeMap<String, Vec1<gr_policy::access::PushRule>>);
+
+/// An entry of a push preset as it is read: refs with what a push may do to them.
+#[derive(serde::Deserialize)]
+#[serde(try_from = "PushEntryForms")]
+struct PresetEntry(gr_policy::access::PushRule);
+
+impl TryFrom<PushEntryForms> for PresetEntry {
+    type Error = PushError;
+
+    fn try_from(entry: PushEntryForms) -> Result<Self, Self::Error> {
+        match push_part(entry)? {
+            PushPart::Rule(rule) => Ok(Self(rule)),
+            // A preset is made of entries of its own, and names no other.
+            PushPart::Preset(_) => Err(PushError::PresetInPreset),
+        }
+    }
+}
+
+impl From<std::collections::BTreeMap<String, Vec1<PresetEntry>>> for PushPresets {
+    fn from(read: std::collections::BTreeMap<String, Vec1<PresetEntry>>) -> Self {
+        let presets = read.into_iter().map(|(name, entries)| {
+            let rules = entries.into_iter1().map(|entry| entry.0);
+            (name, rules.collect1())
+        });
+        Self(presets.collect())
+    }
+}
+
+impl std::ops::Deref for PushPresets {
+    type Target = std::collections::BTreeMap<String, Vec1<gr_policy::access::PushRule>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }

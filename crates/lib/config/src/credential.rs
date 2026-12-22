@@ -46,3 +46,110 @@ impl std::fmt::Display for Name {
         f.write_str(&self.0)
     }
 }
+
+/// The named lists of upstream credentials, each a list to log in with in order. A key file
+/// is where the file says it is: where that leads is not said here.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(from = "Written")]
+pub struct Lists(std::collections::BTreeMap<Name, List>);
+
+/// A list of credentials, to log in with in order.
+pub type List = mitsein::vec1::Vec1<gr_ssh_client_core::Credential<crate::PathText>>;
+
+/// The lists as they are written.
+type Written = std::collections::BTreeMap<crate::Parsed<Name>, mitsein::vec1::Vec1<Read>>;
+
+/// An upstream credential as it is written: `agent`, or `key_file` with an optional
+/// `passphrase_env`.
+#[serde_with::apply(Option => #[serde(default, deserialize_with = "crate::deserialize_present")])]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Keys {
+    /// `*` for any key in the agent, or the `SHA256:` fingerprint of one key.
+    agent: Option<String>,
+
+    /// A private key file.
+    key_file: Option<crate::PathText>,
+
+    /// The environment variable that holds the key file's passphrase.
+    passphrase_env: Option<crate::Parsed<gr_ssh_client_core::EnvVarName>>,
+}
+
+/// Why a credential entry is invalid.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CredentialError {
+    /// Both or neither of `agent` and `key_file` are set.
+    #[error("set exactly one of `agent` or `key_file`")]
+    NotExactlyOneKind,
+
+    /// `passphrase_env` is set next to `agent`.
+    #[error("`passphrase_env` only goes with `key_file`")]
+    PassphraseWithoutKeyFile,
+
+    /// `agent` is neither `*` nor a fingerprint.
+    #[error("`agent` must be \"*\" or a \"SHA256:...\" fingerprint, not {0:?}")]
+    Fingerprint(String),
+}
+
+/// A credential as it is read.
+#[derive(serde::Deserialize)]
+#[serde(try_from = "Keys")]
+struct Read(gr_ssh_client_core::Credential<crate::PathText>);
+
+impl TryFrom<Keys> for Read {
+    type Error = CredentialError;
+
+    fn try_from(keys: Keys) -> Result<Self, Self::Error> {
+        credential(keys).map(Self)
+    }
+}
+
+impl From<Written> for Lists {
+    fn from(written: Written) -> Self {
+        let lists = written.into_iter().map(|(name, list)| {
+            let list = mitsein::iter1::IntoIterator1::into_iter1(list).map(|read| read.0);
+            (name.0, list.collect1())
+        });
+        Self(lists.collect())
+    }
+}
+
+/// The credential an entry says.
+fn credential(
+    entry: Keys,
+) -> Result<gr_ssh_client_core::Credential<crate::PathText>, CredentialError> {
+    match (entry.agent, entry.key_file) {
+        (Some(agent), None) => {
+            if entry.passphrase_env.is_some() {
+                return Err(CredentialError::PassphraseWithoutKeyFile);
+            }
+            let key = if agent == "*" {
+                gr_ssh_client_core::AgentKeySelector::Any
+            } else {
+                // Only SHA-256 fingerprints: they are what `ssh-add -l` prints by default.
+                let fingerprint = agent
+                    .parse::<ssh_key::Fingerprint>()
+                    .ok()
+                    .filter(|fingerprint| fingerprint.is_sha256())
+                    .ok_or_else(|| CredentialError::Fingerprint(agent.clone()))?;
+                gr_ssh_client_core::AgentKeySelector::Fingerprint(fingerprint)
+            };
+            Ok(gr_ssh_client_core::Credential::Agent(key))
+        }
+        (None, Some(path)) => Ok(gr_ssh_client_core::Credential::KeyFile(
+            gr_ssh_client_core::KeyFile {
+                path,
+                passphrase_env: entry.passphrase_env.map(|name| name.0),
+            },
+        )),
+        _ => Err(CredentialError::NotExactlyOneKind),
+    }
+}
+
+impl std::ops::Deref for Lists {
+    type Target = std::collections::BTreeMap<Name, List>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}

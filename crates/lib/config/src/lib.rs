@@ -5,9 +5,14 @@
 //! `gr-config-build`'s.
 
 pub mod credential;
+pub mod hosts;
+pub mod identities;
 pub mod repositories;
+pub mod rewrites;
 
 use mitsein::prelude::*;
+
+pub use gr_serde_parsed::Parsed;
 
 /// A configuration: the keys of a configuration file. `Repositories` is what `repositories`
 /// holds: entries that may include other files as the file is read, [`FileConfig`], and
@@ -35,8 +40,8 @@ pub struct Config<Repositories = Rules> {
     pub metrics_listen: Option<std::net::SocketAddr>,
 
     /// The local socket to serve the control API on, if anywhere.
-    #[serde(default, deserialize_with = "deserialize_present")]
-    pub control_socket: Option<ControlSocket>,
+    #[serde(default)]
+    pub control_socket: ControlSocket,
 
     /// A `known_hosts` file with more upstream host keys.
     #[serde(default, deserialize_with = "deserialize_present")]
@@ -56,19 +61,19 @@ pub struct Config<Repositories = Rules> {
 
     /// The identities and their public keys.
     #[serde(default)]
-    pub identities: Identities,
+    pub identities: identities::Identities,
 
     /// Named lists of upstream credentials, each tried in order.
     #[serde(default)]
-    pub upstream_credentials: UpstreamCredentials,
+    pub upstream_credentials: credential::Lists,
 
     /// Upstream hosts, and what is known of each.
     #[serde(default)]
-    pub hosts: Hosts,
+    pub hosts: hosts::Hosts,
 
     /// What may be pushed, under names that rules refer to in their `push`.
     #[serde(default)]
-    pub push_presets: PushPresets,
+    pub push_presets: repositories::PushPresets,
 
     /// How upstreams treat repository paths, in order: the first entry that covers a
     /// repository says how its path is matched.
@@ -77,40 +82,11 @@ pub struct Config<Repositories = Rules> {
 
     /// Rewrites from request paths to upstream URLs, in order.
     #[serde(default)]
-    pub rewrites: Vec<Rewrite>,
+    pub rewrites: rewrites::Rewrites,
 
     /// Repositories and who may use them how: access rules, in order.
     #[serde(default)]
     pub repositories: Repositories,
-}
-
-/// A value that is written as text and is read as what the text says, so that there is no
-/// text left to be checked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Parsed<Value>(pub Value);
-
-impl<'de, Value> serde::Deserialize<'de> for Parsed<Value>
-where
-    Value: std::str::FromStr<Err: std::fmt::Display>,
-{
-    fn deserialize<Deserializer: serde::Deserializer<'de>>(
-        deserializer: Deserializer,
-    ) -> Result<Self, Deserializer::Error> {
-        let text = <String as serde::Deserialize>::deserialize(deserializer)?;
-        text.parse().map(Self).map_err(serde::de::Error::custom)
-    }
-}
-
-impl<Value> std::borrow::Borrow<Value> for Parsed<Value> {
-    fn borrow(&self) -> &Value {
-        &self.0
-    }
-}
-
-impl<Value: std::fmt::Display> std::fmt::Display for Parsed<Value> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
 }
 
 /// The `host_keys` when a configuration names none: one in its directory.
@@ -198,30 +174,34 @@ pub enum KeyExchange {
 #[serde(rename_all = "lowercase")]
 pub enum Case {
     /// Case matters.
-    #[default]
     Sensitive,
 
-    /// Case doesn't matter.
+    /// Case doesn't matter: what a client can vary makes no difference unless an entry says
+    /// it does.
+    #[default]
     Insensitive,
 }
 
 /// An entry of `upstream_paths`: what kind of upstream some repositories are on, and with it
 /// how their paths are treated.
-#[serde_with::apply(Option => #[serde(default, deserialize_with = "deserialize_present")])]
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpstreamPaths {
     /// A pattern over the URLs of the repositories the entry is for.
-    pub url: Parsed<gr_repo_url::Pattern>,
+    #[serde(deserialize_with = "gr_serde_parsed::value")]
+    pub url: gr_repo_url::Pattern,
 
     /// What kind of upstream they are on.
     pub mode: UpstreamMode,
 
-    /// Whether the case of their paths counts; it doesn't if absent.
-    pub case: Option<Case>,
+    /// Whether the case of their paths counts; it doesn't unless the entry says so.
+    #[serde(default)]
+    pub case: Case,
 
-    /// Whether `x` and `x.git` are different repositories among them; they aren't if absent.
-    pub git_suffix: Option<GitSuffix>,
+    /// Whether `x` and `x.git` are different repositories among them; they aren't unless the
+    /// entry says so.
+    #[serde(default)]
+    pub git_suffix: GitSuffix,
 }
 
 /// What kind of upstream repositories are on.
@@ -242,10 +222,11 @@ pub enum UpstreamMode {
 #[serde(rename_all = "lowercase")]
 pub enum GitSuffix {
     /// It does: `x` and `x.git` can be different repositories.
-    #[default]
     Significant,
 
-    /// It doesn't: they are the same repository.
+    /// It doesn't: they are the same repository. On a forge they are one, and a git server
+    /// over a file system serves `x.git` when asked for an `x` that isn't there.
+    #[default]
     Ignored,
 }
 
@@ -258,25 +239,6 @@ pub type FileConfig<Inclusion = repositories::RepositoriesInclude> =
 /// The access rules of a configuration and of the files it includes, in the order they are
 /// looked at, each with where it was written.
 pub type Rules = Vec<Sourced<repositories::Repository>>;
-
-/// The named lists of upstream credentials, each tried in order.
-pub type UpstreamCredentials =
-    std::collections::BTreeMap<Parsed<credential::Name>, Vec<Credential>>;
-
-/// An upstream credential: `agent`, or `key_file` with an optional `passphrase_env`.
-#[serde_with::apply(Option => #[serde(default, deserialize_with = "deserialize_present")])]
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Credential {
-    /// `*` for any key in the agent, or the `SHA256:` fingerprint of one key.
-    pub agent: Option<String>,
-
-    /// A private key file.
-    pub key_file: Option<PathText>,
-
-    /// The environment variable that holds the key file's passphrase.
-    pub passphrase_env: Option<Parsed<gr_ssh_client_core::EnvVarName>>,
-}
 
 /// Where the paths a configuration names lead.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,24 +261,6 @@ impl Bases {
         };
         self.dir.join(expanded)
     }
-}
-
-/// What may be pushed, under the names rules refer to it by: lists of entries, as a rule's
-/// `push` is one.
-pub type PushPresets = std::collections::BTreeMap<String, Vec<repositories::PushEntry>>;
-
-/// The identities, each with its public keys, in OpenSSH form.
-pub type Identities = std::collections::BTreeMap<Parsed<gr_policy::IdentityName>, Vec<Parsed<Key>>>;
-
-/// A rewrite from request paths to upstream URLs.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Rewrite {
-    /// The request path: `/name`, `/prefix/*`, or `/*`.
-    pub path: String,
-
-    /// A repository URL, or for a wildcard path a URL whose path is `*` or ends in `/*`.
-    pub url: String,
 }
 
 /// A public key, as a line in OpenSSH form says one, with its comment.
@@ -344,18 +288,6 @@ impl std::str::FromStr for Key {
             .map(Self)
             .map_err(KeyError)
     }
-}
-
-/// What is known of upstream hosts, by host, or host and port, as repository URLs spell it.
-pub type Hosts = std::collections::BTreeMap<String, Host>;
-
-/// What the reflector knows about one upstream host.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Host {
-    /// The host's SSH host keys, in OpenSSH form.
-    #[serde(default)]
-    pub keys: Vec<Parsed<Key>>,
 }
 
 /// Where an entry of `repositories`, such as an access rule, was written.
@@ -534,15 +466,37 @@ pub enum Warning {
     UnusedCredential(credential::Name),
 }
 
-/// Where the control API's socket is.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(untagged, expecting = "true, false, or a path, which isn't empty")]
+/// Where the control API's socket is, if the API is served.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(from = "ControlSocketForms")]
 pub enum ControlSocket {
-    /// `true` for the place a client looks in without being told, `false` for nowhere.
-    Default(bool),
+    /// Nowhere: the API isn't served.
+    #[default]
+    Nowhere,
+
+    /// In the place a client looks in without being told.
+    Default,
 
     /// At this path.
     Path(PathText),
+}
+
+/// The forms `control_socket` is written in: `true` for the default place and `false` for
+/// nowhere, or text, which is a path.
+type ControlSocketForms =
+    gr_serde_shaped::Shaped<bool, PathText, gr_serde_shaped::No, gr_serde_shaped::No>;
+
+impl From<ControlSocketForms> for ControlSocket {
+    fn from(read: ControlSocketForms) -> Self {
+        match read {
+            gr_serde_shaped::Shaped::Flag(false) => Self::Nowhere,
+            gr_serde_shaped::Shaped::Flag(true) => Self::Default,
+            gr_serde_shaped::Shaped::Text(path) => Self::Path(path),
+            gr_serde_shaped::Shaped::List(never) | gr_serde_shaped::Shaped::Table(never) => {
+                match never {}
+            }
+        }
+    }
 }
 
 /// A path as a file says one: text, and not none of it. Where it leads is not said yet: a
@@ -626,21 +580,20 @@ impl Config {
         if !self.identities.is_empty() && access.is_empty() {
             warnings.push(Warning::NoAccessRules);
         }
-        for (Parsed(identity), keys) in &self.identities {
+        for (identity, keys) in self.identities.iter() {
             if keys.is_empty() {
                 warnings.push(Warning::IdentityWithoutKeys(identity.clone()));
             }
-            let named = |rule: &Sourced<repositories::Repository>| {
-                rule.value.identities.iter().any(|name| name.0 == *identity)
-            };
+            let named =
+                |rule: &Sourced<repositories::Repository>| rule.value.identities.contains(identity);
             if !access.is_empty() && !access.iter().any(named) {
                 warnings.push(Warning::UnusedIdentity(identity.clone()));
             }
         }
-        for Parsed(name) in self.upstream_credentials.keys() {
+        for name in self.upstream_credentials.keys() {
             if !access
                 .iter()
-                .any(|rule| rule.value.upstream_credential.0 == *name)
+                .any(|rule| rule.value.upstream_credential == *name)
             {
                 warnings.push(Warning::UnusedCredential(name.clone()));
             }

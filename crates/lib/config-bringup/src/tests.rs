@@ -89,9 +89,9 @@ enum TryParseError {
     #[error(transparent)]
     Text(#[from] gr_config_loader::TextError),
 
-    /// What is made of it is wrong.
+    /// A rule of it names what it doesn't have.
     #[error(transparent)]
-    Check(#[from] crate::CheckError),
+    Check(#[from] Box<gr_policy_bringup::Error>),
 }
 
 /// Where the paths of a test configuration lead.
@@ -138,15 +138,13 @@ fn full_config() {
     let path = |text: &str| gr_config::PathText::try_from(text.to_owned()).unwrap();
     assert_eq!(
         c.control_socket,
-        Some(gr_config::ControlSocket::Path(path("control.sock")))
+        gr_config::ControlSocket::Path(path("control.sock"))
     );
-    // `true` is the default place, and `false` is none, as leaving the key out is.
+    // `true` is the default place, and `false` is nowhere, as leaving the key out is.
     let with = |value: &str| parse(&full().replace("\"control.sock\"", value)).control_socket;
-    assert_eq!(with("true"), Some(gr_config::ControlSocket::Default(true)));
-    assert_eq!(
-        with("false"),
-        Some(gr_config::ControlSocket::Default(false))
-    );
+    assert_eq!(with("true"), gr_config::ControlSocket::Default);
+    assert_eq!(with("false"), gr_config::ControlSocket::Nowhere);
+    assert_eq!(parse("").control_socket, gr_config::ControlSocket::Nowhere);
     assert_eq!(c.agent, Some(gr_config::Agent::Path(path("agent.sock"))));
     assert_eq!(c.identities.len(), 3);
     assert_eq!(c.upstream_credentials.len(), 3);
@@ -173,7 +171,7 @@ fn full_config() {
             .key_data()
             .clone()
     };
-    let pinned_keys = gr_ssh_server_bringup::pinned_host_keys(&c).unwrap();
+    let pinned_keys = gr_ssh_server_bringup::pinned_host_keys(&c);
     let pinned = |url| {
         gr_repo_url::HostSelector::lookup(&pinned_keys, &address(url)).map(|keys| keys.to_vec())
     };
@@ -218,7 +216,7 @@ fn full_config() {
         "/srv/team/x"
     );
 
-    let lists = gr_ssh_client_bringup::credential_lists(&c, &bases()).unwrap();
+    let lists = gr_ssh_client_bringup::credential_lists(&c, &bases());
     let dep = &lists[&"dep".parse().unwrap()];
     assert_eq!(
         dep.as_slice(),
@@ -653,23 +651,15 @@ fn rules_share_what_may_be_pushed_through_presets() {
         r#"["refs/tags/*", { preset = "nope" }]"#,
         "repositories[1]: push[1]: there is no push preset \"nope\"",
     );
-    fails(
-        "branches-only = []",
-        named,
-        "push_presets.branches-only is empty",
-    );
+    fails("branches-only = []", named, "branches-only = []");
     fails(
         r#"branches-only = ["refs/heads/*", { refs = [] }]"#,
         named,
-        "push_presets.branches-only[1]: refs is empty",
+        "refs: failed to construct non-empty value",
     );
     // A preset is made of entries of its own.
     let nested = format!("{branches_only}\nother = [{{ preset = \"branches-only\" }}]");
-    fails(
-        &nested,
-        named,
-        "push_presets.other[0]: a preset's entries name no other preset",
-    );
+    fails(&nested, named, "a preset's entries name no other preset");
     // A preset whose entries are all read-only lets nothing through, as a list of them.
     fails(
         r#"branches-only = [{ refs = ["refs/heads/*"], readonly = true }]"#,
@@ -803,10 +793,6 @@ fn rejects_bad_configs() {
             "url = \"git@h.example:x/y\"",
             "urls = [\"git@h.example:x/y\", \"nope\"]",
         ),
-        rule("").replace(
-            "url = \"git@h.example:x/y\"",
-            "urls = \"git@h.example:x/y\"",
-        ),
         // What a push may change.
         rule("push = []"),
         rule("push = [\"\"]"),
@@ -837,12 +823,15 @@ fn rejects_bad_configs() {
 fn credential_errors_name_the_entry() {
     let text = "[upstream_credentials]\nx = [{ agent = \"*\" }, { agent = \"nope\" }]";
     let error = try_parse(text).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "upstream_credentials.x[1]: `agent` must be \"*\" or a \"SHA256:...\" fingerprint, not \"nope\""
+    let error = error.to_string();
+    let expected = "\n`agent` must be \"*\" or a \"SHA256:...\" fingerprint, not \"nope\"";
+    assert!(
+        error.contains(": upstream_credentials.x[1]: ") && error.contains(expected),
+        "{error}"
     );
+    // A list has a credential.
     let error = try_parse("[upstream_credentials]\nx = []").unwrap_err();
-    assert_eq!(error.to_string(), "upstream_credentials.x is empty");
+    assert!(error.to_string().contains("2 | x = []"), "{error}");
 }
 
 #[test]
@@ -854,9 +843,11 @@ fn host_errors_name_the_entry() {
         "{error}"
     );
     let error = try_parse("[hosts.h]\n[hosts.H]").unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "hosts.\"h\": h has another entry, spelled differently"
+    assert!(
+        error
+            .to_string()
+            .contains("\nhosts.\"h\": h has another entry, spelled differently"),
+        "{error}"
     );
 }
 
@@ -867,6 +858,7 @@ fn an_empty_path_is_none() {
     for text in [
         "audit_log = \"\"",
         "known_hosts = \"\"",
+        "control_socket = \"\"",
         "agent = \"\"",
         "host_keys = [\"k\", \"\"]",
     ] {
@@ -876,12 +868,6 @@ fn an_empty_path_is_none() {
             "{text}: {error}"
         );
     }
-    // The control socket is a path or a yes or no, and what is neither is told so.
-    let error = try_parse("control_socket = \"\"").unwrap_err().to_string();
-    assert!(
-        error.contains("true, false, or a path, which isn't empty"),
-        "{error}"
-    );
     let credential = "[upstream_credentials]\nme = [{ key_file = \"\" }]";
     let error = try_parse(credential).unwrap_err().to_string();
     assert!(
@@ -917,9 +903,11 @@ fn error_messages_name_the_entry() {
         url = "git@github.com:org"
     "#};
     let error = try_parse(text).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "rewrites[1]: path ends in `*`, so url must too, as in `git@github.com:*`"
+    let error = error.to_string();
+    assert!(
+        error.contains(": rewrites[1]: ")
+            && error.contains("\npath ends in `*`, so url must too, as in `git@github.com:*`"),
+        "{error}"
     );
 }
 

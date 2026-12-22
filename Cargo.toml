@@ -35,6 +35,10 @@ gr-nonzero-duration = { path = "crates/lib/nonzero-duration" }
 gr-policy = { path = "crates/lib/policy" }
 gr-policy-bringup = { path = "crates/lib/policy-bringup" }
 gr-repo-url = { path = "crates/lib/repo-url" }
+gr-serde-keyed = { path = "crates/lib/serde-keyed" }
+gr-serde-one-or-many = { path = "crates/lib/serde-one-or-many" }
+gr-serde-parsed = { path = "crates/lib/serde-parsed" }
+gr-serde-shaped = { path = "crates/lib/serde-shaped" }
 gr-service-bringup = { path = "crates/lib/service-bringup" }
 gr-service-definition = { path = "crates/lib/service-definition" }
 gr-shutdown-signals = { path = "crates/lib/shutdown-signals" }
@@ -92,6 +96,7 @@ same-file = "1"
 schemars = "1"
 serde = "1"
 serde-saphyr = { version = "3", default-features = false }
+serde-valuable = "0.8"
 serde_json = "1"
 serde_path_to_error = "0.1"
 serde_with = { version = "3", default-features = false, features = ["macros"] }

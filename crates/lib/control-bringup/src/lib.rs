@@ -151,9 +151,7 @@ pub fn settings<Credential>(
             url: url.to_string(),
         },
     };
-    let keys = |keys: &[gr_config::Parsed<gr_config::Key>]| {
-        keys.iter().map(|key| shown_key(&key.0)).collect()
-    };
+    let keys = |keys: &[ssh_key::PublicKey]| keys.iter().map(shown_key).collect();
     gr_control_state::Settings {
         config_file: config_path.display().to_string(),
         identities: config
@@ -166,12 +164,7 @@ pub fn settings<Credential>(
         hosts: config
             .hosts
             .iter()
-            .map(|(host, of)| {
-                let host_keys = gr_control_state::Host {
-                    keys: keys(&of.keys),
-                };
-                (host.clone(), host_keys)
-            })
+            .map(|(host, of)| (host.to_string(), gr_control_state::Host { keys: keys(of) }))
             .collect(),
         upstream_paths: config
             .upstream_paths
@@ -225,11 +218,11 @@ fn shown_upstream_paths(paths: &gr_config::UpstreamPaths) -> gr_control_state::U
             gr_config::UpstreamMode::Forge => gr_control_state::UpstreamMode::Forge,
             gr_config::UpstreamMode::Filesystem => gr_control_state::UpstreamMode::Filesystem,
         },
-        case: paths.case.map(|case| match case {
+        case: Some(match paths.case {
             gr_config::Case::Sensitive => gr_control_state::Case::Sensitive,
             gr_config::Case::Insensitive => gr_control_state::Case::Insensitive,
         }),
-        git_suffix: paths.git_suffix.map(|git_suffix| match git_suffix {
+        git_suffix: Some(match paths.git_suffix {
             gr_config::GitSuffix::Significant => gr_control_state::GitSuffix::Significant,
             gr_config::GitSuffix::Ignored => gr_control_state::GitSuffix::Ignored,
         }),
@@ -238,15 +231,28 @@ fn shown_upstream_paths(paths: &gr_config::UpstreamPaths) -> gr_control_state::U
 
 /// `credential`, one of a list, as the state shows one: a key file where `bases` say it is.
 fn shown_credential(
-    credential: &gr_config::Credential,
+    credential: &gr_ssh_client_core::Credential<gr_config::PathText>,
     bases: &gr_config::Bases,
 ) -> gr_control_state::Credential {
-    let key_file = credential.key_file.as_ref();
-    let passphrase_env = credential.passphrase_env.as_ref();
-    gr_control_state::Credential {
-        agent: credential.agent.clone(),
-        key_file: key_file.map(|path| bases.resolve(path).display().to_string()),
-        passphrase_env: passphrase_env.map(|name| name.0.as_str().to_owned()),
+    match credential {
+        gr_ssh_client_core::Credential::Agent(key) => gr_control_state::Credential {
+            agent: Some(match key {
+                gr_ssh_client_core::AgentKeySelector::Any => "*".to_owned(),
+                gr_ssh_client_core::AgentKeySelector::Fingerprint(fingerprint) => {
+                    fingerprint.to_string()
+                }
+            }),
+            key_file: None,
+            passphrase_env: None,
+        },
+        gr_ssh_client_core::Credential::KeyFile(key_file) => gr_control_state::Credential {
+            agent: None,
+            key_file: Some(bases.resolve(&key_file.path).display().to_string()),
+            passphrase_env: key_file
+                .passphrase_env
+                .as_ref()
+                .map(|name| name.as_str().to_owned()),
+        },
     }
 }
 
@@ -379,9 +385,15 @@ mod tests {
             paths.git_suffix,
             Some(gr_control_state::GitSuffix::Significant)
         );
-        // What an entry leaves out is left out.
-        assert_eq!(settings.upstream_paths[1].case, None);
-        assert_eq!(settings.upstream_paths[1].git_suffix, None);
+        // What an entry leaves out is shown as what holds for it.
+        assert_eq!(
+            settings.upstream_paths[1].case,
+            Some(gr_control_state::Case::Insensitive)
+        );
+        assert_eq!(
+            settings.upstream_paths[1].git_suffix,
+            Some(gr_control_state::GitSuffix::Ignored)
+        );
         let list = &settings.upstream_credentials["me"];
         assert_eq!(list[0].agent.as_deref(), Some("*"));
         // A path is shown whole.

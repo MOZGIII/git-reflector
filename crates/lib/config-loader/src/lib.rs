@@ -44,6 +44,47 @@ pub enum ParseError {
     /// It isn't YAML of the configuration's shape.
     #[error(transparent)]
     Yaml(Box<serde_saphyr::Error>),
+
+    /// What is wrong is at a key of the file.
+    #[error("{at}: {error}")]
+    At {
+        /// The key, with the keys and the places in lists that lead to it, as in
+        /// `repositories[2].urls[1]`.
+        at: String,
+
+        /// What is wrong there, as the format's parser says it, with where it is in the text.
+        error: Box<ParseError>,
+    },
+}
+
+thread_local! {
+    /// The key at which the text this thread read last was wrong, if it was wrong at one.
+    ///
+    /// A parser is handed a type to read and gives back what it read or its own error, and
+    /// takes nothing else along: this is how the key gets out from under it, with the error
+    /// left as the parser made it, which is how it has its place in the text.
+    static WRONG_AT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A value that is read with the key it goes wrong at kept track of.
+struct Tracked<Value>(Value);
+
+impl<'de, Value: serde::Deserialize<'de>> serde::Deserialize<'de> for Tracked<Value> {
+    fn deserialize<Deserializer: serde::Deserializer<'de>>(
+        deserializer: Deserializer,
+    ) -> Result<Self, Deserializer::Error> {
+        let read = serde_path_to_error::deserialize(deserializer);
+        let (at, read) = match read {
+            Ok(value) => (None, Ok(Self(value))),
+            Err(error) => {
+                let at = error.path().to_string();
+                // What is wrong with the whole of the text is at no key.
+                ((at != ".").then_some(at), Err(error.into_inner()))
+            }
+        };
+        WRONG_AT.set(at);
+        read
+    }
 }
 
 impl Format {
@@ -68,7 +109,8 @@ impl Format {
         self,
         text: &str,
     ) -> Result<Parsed, ParseError> {
-        match self {
+        WRONG_AT.set(None);
+        let read: Result<Tracked<Parsed>, ParseError> = match self {
             Self::Jsonc => {
                 let root = jsonc_parser::cst::CstRootNode::parse(text, &jsonc_options())
                     .map_err(ParseError::Jsonc)?;
@@ -80,7 +122,15 @@ impl Format {
             }
             Self::Toml => toml::from_str(text).map_err(|e| ParseError::Toml(Box::new(e))),
             Self::Yaml => serde_saphyr::from_str(text).map_err(|e| ParseError::Yaml(Box::new(e))),
-        }
+        };
+        read.map(|read| read.0)
+            .map_err(|error| match WRONG_AT.take() {
+                Some(at) => ParseError::At {
+                    at,
+                    error: Box::new(error),
+                },
+                None => error,
+            })
     }
 }
 
@@ -176,11 +226,11 @@ pub fn control_socket(
     loaded: &Loaded,
 ) -> Result<Option<std::path::PathBuf>, NoDefaultControlSocketError> {
     match &loaded.config.control_socket {
-        None | Some(gr_config::ControlSocket::Default(false)) => Ok(None),
-        Some(gr_config::ControlSocket::Default(true)) => default_control_socket()
+        gr_config::ControlSocket::Nowhere => Ok(None),
+        gr_config::ControlSocket::Default => default_control_socket()
             .map(Some)
             .ok_or(NoDefaultControlSocketError),
-        Some(gr_config::ControlSocket::Path(path)) => Ok(Some(loaded.bases.resolve(path))),
+        gr_config::ControlSocket::Path(path) => Ok(Some(loaded.bases.resolve(path))),
     }
 }
 

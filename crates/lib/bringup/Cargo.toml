@@ -20,6 +20,7 @@ gr-control-unknown-keys = { workspace = true }
 gr-metrics-bringup = { workspace = true }
 gr-metrics-prometheus = { workspace = true }
 gr-nonzero-duration = { workspace = true }
+gr-policy-bringup = { workspace = true }
 gr-shutdown-signals = { workspace = true }
 gr-socket-activation = { workspace = true }
 gr-ssh-client-bringup = { workspace = true }

@@ -155,7 +155,7 @@ impl Node {
                     });
                     Slot::Wanted
                 };
-                let (first, later) = include.include.files().split_first();
+                let (first, later) = include.include.0.split_first();
                 let first = want((0, first));
                 let later = later
                     .iter()

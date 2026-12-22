@@ -77,137 +77,52 @@ pub enum ReadKeyFileError {
     Decode(russh::keys::Error),
 }
 
-/// What is wrong with the lists of upstream credentials.
-#[derive(Debug, thiserror::Error)]
-pub enum CredentialsError {
-    /// A list has no credentials.
-    #[error("upstream_credentials.{0} is empty")]
-    Empty(gr_config::credential::Name),
-
-    /// An entry of a list is invalid.
-    #[error("upstream_credentials.{name}[{index}]: {error}")]
-    Entry {
-        /// The list's name.
-        name: gr_config::credential::Name,
-
-        /// The entry's place in the list, counted from 0.
-        index: usize,
-
-        /// What is wrong with it.
-        error: CredentialError,
-    },
-}
-
-/// Why a credential entry is invalid.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum CredentialError {
-    /// Both or neither of `agent` and `key_file` are set.
-    #[error("set exactly one of `agent` or `key_file`")]
-    NotExactlyOneKind,
-
-    /// `passphrase_env` is set next to `agent`.
-    #[error("`passphrase_env` only goes with `key_file`")]
-    PassphraseWithoutKeyFile,
-
-    /// `agent` is neither `*` nor a fingerprint.
-    #[error("`agent` must be \"*\" or a \"SHA256:...\" fingerprint, not {0:?}")]
-    Fingerprint(String),
-}
-
 /// The lists of upstream credentials `config` has, by their names, each a list to log in
 /// with in order, with the key files it names where `bases` say they are.
 pub fn credential_lists(
     config: &gr_config::Config,
     bases: &gr_config::Bases,
-) -> Result<
-    std::collections::BTreeMap<gr_config::credential::Name, Vec1<gr_ssh_client_core::Credential>>,
-    CredentialsError,
-> {
-    let mut lists = std::collections::BTreeMap::new();
-    for (gr_config::Parsed(name), entries) in &config.upstream_credentials {
-        let mut list = Vec::new();
-        for (index, entry) in entries.iter().enumerate() {
-            list.push(
-                credential(entry, bases).map_err(|error| CredentialsError::Entry {
-                    name: name.clone(),
-                    index,
-                    error,
-                })?,
-            );
+) -> std::collections::BTreeMap<gr_config::credential::Name, Vec1<gr_ssh_client_core::Credential>> {
+    let resolved = |credential: &gr_ssh_client_core::Credential<_>| match credential {
+        gr_ssh_client_core::Credential::Agent(key) => {
+            gr_ssh_client_core::Credential::Agent(key.clone())
         }
-        let list = Vec1::try_from(list).map_err(|_| CredentialsError::Empty(name.clone()))?;
-        lists.insert(name.clone(), list);
-    }
-    Ok(lists)
-}
-
-/// The credential an entry says, with a key file where `bases` say it is.
-fn credential(
-    entry: &gr_config::Credential,
-    bases: &gr_config::Bases,
-) -> Result<gr_ssh_client_core::Credential, CredentialError> {
-    match (&entry.agent, &entry.key_file) {
-        (Some(agent), None) => {
-            if entry.passphrase_env.is_some() {
-                return Err(CredentialError::PassphraseWithoutKeyFile);
-            }
-            let key = if agent == "*" {
-                gr_ssh_client_core::AgentKeySelector::Any
-            } else {
-                // Only SHA-256 fingerprints: they are what `ssh-add -l` prints by default.
-                let fingerprint = agent
-                    .parse::<ssh_key::Fingerprint>()
-                    .ok()
-                    .filter(|fingerprint| fingerprint.is_sha256())
-                    .ok_or_else(|| CredentialError::Fingerprint(agent.clone()))?;
-                gr_ssh_client_core::AgentKeySelector::Fingerprint(fingerprint)
-            };
-            Ok(gr_ssh_client_core::Credential::Agent(key))
+        gr_ssh_client_core::Credential::KeyFile(key_file) => {
+            gr_ssh_client_core::Credential::KeyFile(gr_ssh_client_core::KeyFile {
+                path: bases.resolve(&key_file.path),
+                passphrase_env: key_file.passphrase_env.clone(),
+            })
         }
-        (None, Some(path)) => Ok(gr_ssh_client_core::Credential::KeyFile(key_file(
-            path,
-            entry.passphrase_env.as_ref(),
-            bases,
-        ))),
-        _ => Err(CredentialError::NotExactlyOneKind),
-    }
+    };
+    let lists = config.upstream_credentials.iter().map(|(name, list)| {
+        let (first, later) = list.split_first();
+        let list = Vec1::from_head_and_tail(resolved(first), later.iter().map(resolved));
+        (name.clone(), list)
+    });
+    lists.collect()
 }
 
-/// The key file at `path`, which is where `bases` say it is.
-fn key_file(
-    path: &gr_config::PathText,
-    passphrase_env: Option<&gr_config::Parsed<gr_ssh_client_core::EnvVarName>>,
+/// The key files `config` names, each with the list and the place in it that names it.
+fn key_files(
+    config: &gr_config::Config,
     bases: &gr_config::Bases,
-) -> gr_ssh_client_core::KeyFile {
-    gr_ssh_client_core::KeyFile {
-        path: bases.resolve(path),
-        passphrase_env: passphrase_env.map(|name| name.0.clone()),
-    }
-}
-
-/// The key files `config` names, each with the list and the place in it that names it. An
-/// entry that names one is taken as one that does, whatever else it says.
-fn key_files<'a>(
-    config: &'a gr_config::Config,
-    bases: &'a gr_config::Bases,
-) -> impl Iterator<
-    Item = (
-        &'a gr_config::credential::Name,
-        usize,
-        gr_ssh_client_core::KeyFile,
-    ),
-> {
-    config
-        .upstream_credentials
-        .iter()
-        .flat_map(move |(name, entries)| {
-            let listed = entries.iter().enumerate();
-            listed.filter_map(move |(index, entry)| {
-                let path = entry.key_file.as_ref()?;
-                let key_file = key_file(path, entry.passphrase_env.as_ref(), bases);
-                Some((&name.0, index, key_file))
+) -> Vec<(
+    gr_config::credential::Name,
+    usize,
+    gr_ssh_client_core::KeyFile,
+)> {
+    let lists = credential_lists(config, bases).into_iter();
+    lists
+        .flat_map(|(name, list)| {
+            let listed = list.into_iter().enumerate();
+            listed.filter_map(move |(index, credential)| match credential {
+                gr_ssh_client_core::Credential::KeyFile(key_file) => {
+                    Some((name.clone(), index, key_file))
+                }
+                gr_ssh_client_core::Credential::Agent(_) => None,
             })
         })
+        .collect()
 }
 
 /// The paths of the files [`read_files`] reads for `config`, whose paths lead where `bases`
@@ -216,7 +131,9 @@ pub fn file_paths(
     config: &gr_config::Config,
     bases: &gr_config::Bases,
 ) -> std::collections::HashSet<std::path::PathBuf> {
-    let key_files = key_files(config, bases).map(|(_, _, key_file)| key_file.path);
+    let key_files = key_files(config, bases)
+        .into_iter()
+        .map(|(_, _, key_file)| key_file.path);
     let known_hosts = config.known_hosts.as_ref().map(|path| bases.resolve(path));
     key_files.chain(known_hosts).collect()
 }
@@ -242,7 +159,7 @@ pub fn read_files(
             Err(error) => {
                 failed.insert(key_file.path.clone());
                 warnings.push(ReadFilesWarning::KeyFile {
-                    name: name.clone(),
+                    name,
                     index,
                     path: key_file.path,
                     error,

@@ -74,7 +74,7 @@ fn included_files_are_wanted_together_and_taken_in_any_order() {
         for entry in entries.by_ref() {
             match entry {
                 gr_config::repositories::RepositoryEntry::Rule(rule) => {
-                    urls.push(rule.url.as_ref().unwrap().to_string())
+                    urls.push(rule.urls.first().to_string())
                 }
                 gr_config::repositories::RepositoryEntry::Include(included) => {
                     // What is after the entry is looked at after what it includes.

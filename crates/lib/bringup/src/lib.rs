@@ -20,9 +20,9 @@ pub enum LoadError {
     #[error(transparent)]
     Config(#[from] gr_config_loader::LoadError),
 
-    /// The configuration gives the server nothing to work from.
+    /// A rule of the configuration names what the configuration doesn't have.
     #[error(transparent)]
-    Params(#[from] gr_ssh_server_bringup::ParamsError),
+    Policy(#[from] gr_policy_bringup::Error),
 
     /// A file the configuration names couldn't be read.
     #[error(transparent)]
@@ -198,7 +198,7 @@ impl ConfigReload {
             .identities
             .values()
             .flatten()
-            .map(|key| key.0.fingerprint(ssh_key::HashAlg::Sha256))
+            .map(|key| key.fingerprint(ssh_key::HashAlg::Sha256))
             .collect();
         control.unknown_keys.forget_known(&known);
         let settings = settings(self.config_path.as_path(), &loaded, &self.params.borrow());

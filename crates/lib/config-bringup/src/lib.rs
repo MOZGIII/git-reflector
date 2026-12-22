@@ -12,51 +12,29 @@ pub struct Checked {
     pub policy: gr_policy::Policy<gr_config::credential::Name>,
 }
 
-/// What is wrong with what a configuration says, as the server would find it.
-#[derive(Debug, thiserror::Error)]
-pub enum CheckError {
-    /// A rule of it names what it doesn't have, or a rewrite or a preset of it is wrong.
-    #[error(transparent)]
-    Policy(Box<gr_policy_bringup::Error>),
-
-    /// A list of upstream credentials is wrong.
-    #[error(transparent)]
-    Credentials(Box<gr_ssh_client_bringup::CredentialsError>),
-
-    /// What it says of an upstream host is wrong.
-    #[error(transparent)]
-    Hosts(Box<gr_ssh_server_bringup::HostsError>),
-}
-
 /// Why a configuration isn't one to go by.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
-    /// It couldn't be read.
+    /// It couldn't be read, or what a key of it says is wrong.
     #[error(transparent)]
     Config(#[from] gr_config_loader::LoadError),
 
-    /// What it says is wrong.
+    /// A rule of it names what it doesn't have.
     #[error("{}: {error}", path.display())]
     Invalid {
         /// The configuration file.
         path: std::path::PathBuf,
 
         /// What is wrong.
-        error: CheckError,
+        error: Box<gr_policy_bringup::Error>,
     },
 }
 
-/// Makes of `loaded` what the server makes of it: the policy, which is kept, and the
-/// credential lists and the pinned host keys, which are thrown away. A configuration the
-/// server wouldn't take is not one to go by.
-pub fn check(loaded: gr_config_loader::Loaded) -> Result<Checked, CheckError> {
+/// Makes the policy of `loaded`, as the server does: a configuration whose rules name what
+/// it doesn't have is not one to go by.
+pub fn check(loaded: gr_config_loader::Loaded) -> Result<Checked, Box<gr_policy_bringup::Error>> {
     let config = &loaded.config;
-    let policy = gr_policy_bringup::policy(config, gr_policy_bringup::by_name(config))
-        .map_err(|error| CheckError::Policy(Box::new(error)))?;
-    gr_ssh_client_bringup::credential_lists(config, &loaded.bases)
-        .map_err(|error| CheckError::Credentials(Box::new(error)))?;
-    gr_ssh_server_bringup::pinned_host_keys(config)
-        .map_err(|error| CheckError::Hosts(Box::new(error)))?;
+    let policy = gr_policy_bringup::policy(config, gr_policy_bringup::by_name(config))?;
     Ok(Checked { loaded, policy })
 }
 

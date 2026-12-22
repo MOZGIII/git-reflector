@@ -21,9 +21,12 @@ On top of the guide:
   `-control-http-types`, don't touch the file system, the
   clock, the environment or the network; the code that uses them does, and passes in what they
   need.
-- The configuration stops at the bringups. `gr-config` holds the configuration as its file
-  says it, each key read as the thing it says, and nothing made of it: there is no second,
-  resolved configuration. A `-bringup` crate takes the parts it needs and makes its own
+- The configuration stops at the bringups. `gr-config` holds the configuration: one value to a
+  key, the same however a file spells it, and one that is right on its own. The ways a key can
+  be written stay inside the small type that reads it, built of the `gr-serde-*` crates: a
+  value read by the form it has (`-shaped`), a table told from another by a key (`-keyed`),
+  one value or a list (`-one-or-many`), text read as what it says (`-parsed`). Nothing made of
+  a configuration is kept in it: a `-bringup` crate takes the parts it needs and makes its own
   runtime value of them, as `gr-policy-bringup` makes the policy, looking up what the rules
   name, and `gr-ssh-server-bringup` the server's parameters. Putting included files into a
   configuration is `gr-config-build`'s, which reads nothing, and reading the files is

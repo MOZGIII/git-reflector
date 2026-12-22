@@ -1,0 +1,17 @@
+[package]
+name = "gr-serde-keyed"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+serde-valuable = { workspace = true }
+serde_path_to_error = { workspace = true }
+
+[dev-dependencies]
+serde = { workspace = true, features = ["derive"] }
+toml = { workspace = true }
+
+[lints]
+workspace = true

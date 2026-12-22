@@ -12,10 +12,10 @@ pub fn params(
     bases: &gr_config::Bases,
     key_files: gr_ssh_client::KeyFiles,
     known_hosts: Option<std::sync::Arc<gr_ssh_client::KnownHosts>>,
-) -> Result<gr_ssh_server::Params, ParamsError> {
+) -> Result<gr_ssh_server::Params, gr_policy_bringup::Error> {
     // One chain for every rule that names it.
     let chains: std::collections::BTreeMap<_, _> =
-        gr_ssh_client_bringup::credential_lists(config, bases)?
+        gr_ssh_client_bringup::credential_lists(config, bases)
             .into_iter()
             .map(|(name, credentials)| {
                 let chain = gr_ssh_server::CredentialChain {
@@ -26,7 +26,7 @@ pub fn params(
             })
             .collect();
     let policy = gr_policy_bringup::policy(config, |name| chains.get(name).cloned())?;
-    let pinned_host_keys = pinned_host_keys(config)?;
+    let pinned_host_keys = pinned_host_keys(config);
     Ok(gr_ssh_server::Params {
         policy,
         key_exchange: match config.key_exchange {
@@ -48,79 +48,16 @@ pub fn params(
     })
 }
 
-/// Why a configuration gives the server nothing to work from.
-#[derive(Debug, thiserror::Error)]
-pub enum ParamsError {
-    /// A rule of it names what it doesn't have.
-    #[error(transparent)]
-    Policy(#[from] gr_policy_bringup::Error),
-
-    /// What it says of an upstream host is wrong.
-    #[error(transparent)]
-    Hosts(#[from] HostsError),
-
-    /// A list of upstream credentials is wrong.
-    #[error(transparent)]
-    Credentials(#[from] gr_ssh_client_bringup::CredentialsError),
-}
-
-/// What is wrong with an entry of `hosts`.
-#[derive(Debug, thiserror::Error)]
-pub enum HostsError {
-    /// The host, or its port, is invalid.
-    #[error("hosts.{name:?}: {error}")]
-    Host {
-        /// The entry's name.
-        name: String,
-
-        /// What is wrong with it.
-        error: gr_repo_url::host_selector::ParseError,
-    },
-
-    /// Two entries are for the same host and port, spelled differently.
-    #[error("hosts.{name:?}: {selector} has another entry, spelled differently")]
-    Duplicate {
-        /// The name of the entry that comes second.
-        name: String,
-
-        /// The host, or host and port, both are for.
-        selector: gr_repo_url::HostSelector,
-    },
-}
-
 /// The SSH host keys `config` pins for upstream hosts, by host, or host and port. A host with
 /// no keys said is one nothing is pinned for.
 pub fn pinned_host_keys(
     config: &gr_config::Config,
-) -> Result<
-    std::collections::HashMap<gr_repo_url::HostSelector, Vec1<ssh_key::public::KeyData>>,
-    HostsError,
-> {
-    let mut seen = std::collections::HashSet::new();
-    let mut pinned = std::collections::HashMap::new();
-    for (name, host) in &config.hosts {
-        let name = || name.clone();
-        let selector: gr_repo_url::HostSelector =
-            name().parse().map_err(|error| HostsError::Host {
-                name: name(),
-                error,
-            })?;
-        if !seen.insert(selector.clone()) {
-            return Err(HostsError::Duplicate {
-                name: name(),
-                selector,
-            });
-        }
-        let keys: Vec<_> = host
-            .keys
-            .iter()
-            .map(|key| key.0.key_data().clone())
-            .collect();
-        if let Ok(keys) = Vec1::try_from(keys) {
-            pinned.insert(selector, keys);
-        }
-    }
-    Ok(pinned)
+) -> std::collections::HashMap<gr_repo_url::HostSelector, Vec1<ssh_key::public::KeyData>> {
+    let pinned = config.hosts.iter().filter_map(|(host, keys)| {
+        let keys: Vec<_> = keys.iter().map(|key| key.key_data().clone()).collect();
+        Some((host.clone(), Vec1::try_from(keys).ok()?))
+    });
+    pinned.collect()
 }
 
 /// Where the agent `agent` names is, with paths leading where `bases` say.
