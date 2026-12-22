@@ -24,7 +24,7 @@ listen = "0.0.0.0:2200"
 audit_log = "audit.jsonl"
 metrics_listen = "127.0.0.1:9464"
 control_socket = "control.sock"
-agent = "pageant"
+agent = "agent.sock"
 
 [identities]
 alice = ["{CLIENT_KEY_1}"]
@@ -121,7 +121,12 @@ fn full_config() {
     let with = |value: &str| parse(&full().replace("\"control.sock\"", value)).control_socket;
     assert_eq!(with("true"), Some(crate::ControlSocket::Default));
     assert_eq!(with("false"), None);
-    assert_eq!(c.agent, Some(gr_ssh_client_core::AgentLocation::Pageant));
+    assert_eq!(
+        c.agent,
+        Some(gr_ssh_client_core::AgentLocation::Path(
+            base().join("agent.sock")
+        ))
+    );
     assert_eq!(c.identities.len(), 3);
     assert_eq!(c.credentials.len(), 3);
     assert_eq!(c.policy.rewrites.len(), 3);
@@ -395,6 +400,36 @@ fn host_errors_name_the_entry() {
         error.to_string(),
         "hosts.\"h\": h has another entry, spelled differently"
     );
+}
+
+#[test]
+fn an_empty_path_is_none() {
+    // Joined to the configuration's directory, an empty path would be the directory itself.
+    for (text, message) in [
+        ("audit_log = \"\"", "audit_log: the path is empty"),
+        ("known_hosts = \"\"", "known_hosts: the path is empty"),
+        ("control_socket = \"\"", "control_socket: the path is empty"),
+        ("agent = \"\"", "agent: the path is empty"),
+        ("host_keys = [\"k\", \"\"]", "host_keys: the path is empty"),
+    ] {
+        let error = try_parse(text).unwrap_err();
+        assert_eq!(error.to_string(), message, "{text}");
+    }
+    let credential = "[upstream_credentials]\nme = [{ key_file = \"\" }]";
+    let error = try_parse(credential).unwrap_err().to_string();
+    assert!(error.ends_with("`key_file`: the path is empty"), "{error}");
+}
+
+#[test]
+fn pageant_is_an_agent_on_windows_only() {
+    let parsed = try_parse("agent = \"pageant\"");
+    if cfg!(windows) {
+        let agent = parsed.unwrap().agent;
+        assert_eq!(agent, Some(gr_ssh_client_core::AgentLocation::Pageant));
+    } else {
+        let error = parsed.unwrap_err().to_string();
+        assert_eq!(error, "agent: Pageant is an agent on Windows only");
+    }
 }
 
 #[test]

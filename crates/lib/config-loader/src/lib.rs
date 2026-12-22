@@ -210,6 +210,18 @@ pub enum LoadError {
 /// Why a configuration file's text is invalid.
 #[derive(Debug, thiserror::Error)]
 pub enum TextError {
+    /// The text isn't a configuration as one is written.
+    #[error(transparent)]
+    Parse(#[from] ParseTextError),
+
+    /// The configuration in the text is invalid.
+    #[error(transparent)]
+    Check(#[from] CheckFileError),
+}
+
+/// Why a configuration file's text isn't a configuration as one is written.
+#[derive(Debug, thiserror::Error)]
+pub enum ParseTextError {
     /// The file's extension names no format.
     #[error(
         "{}: unknown configuration format; name the file *.json, *.jsonc, *.toml, *.yaml or *.yml",
@@ -229,16 +241,35 @@ pub enum TextError {
         /// What is wrong with it.
         error: ParseError,
     },
+}
 
-    /// The configuration in the text is invalid.
-    #[error("{}: {error}", path.display())]
-    Check {
+/// The configuration a file holds is invalid.
+#[derive(Debug, thiserror::Error)]
+#[error("{}: {error}", path.display())]
+pub struct CheckFileError {
+    /// The file.
+    pub path: std::path::PathBuf,
+
+    /// What is wrong with it.
+    pub error: Box<gr_config::CheckError>,
+}
+
+/// Why a configuration file couldn't be read as it is written.
+#[derive(Debug, thiserror::Error)]
+pub enum ReadError {
+    /// The file couldn't be read.
+    #[error("reading {}: {error}", path.display())]
+    Read {
         /// The file.
         path: std::path::PathBuf,
 
-        /// What is wrong with it.
-        error: Box<gr_config::CheckError>,
+        /// Why.
+        error: std::io::Error,
     },
+
+    /// What the file holds isn't a configuration as one is written.
+    #[error(transparent)]
+    Parse(#[from] ParseTextError),
 }
 
 /// Reads the configuration file at `path` in the format its extension names, and checks it.
@@ -254,13 +285,13 @@ pub fn load(path: &std::path::Path) -> Result<gr_config::Config, LoadError> {
 /// Checks `text` as the content of the configuration file at `path`: in the format its
 /// extension names, with relative paths relative to its directory.
 pub fn load_text(path: &std::path::Path, text: &str) -> Result<gr_config::Config, TextError> {
-    check(path, parse_text(path, text)?)
+    Ok(check(path, parse_text(path, text)?)?)
 }
 
 /// Reads the configuration file at `path` as it is written, in the format its extension
 /// names, without checking it.
-pub fn read(path: &std::path::Path) -> Result<gr_config::file::Config, LoadError> {
-    let text = std::fs::read_to_string(path).map_err(|error| LoadError::Read {
+pub fn read(path: &std::path::Path) -> Result<gr_config::file::Config, ReadError> {
+    let text = std::fs::read_to_string(path).map_err(|error| ReadError::Read {
         path: path.to_owned(),
         error,
     })?;
@@ -272,11 +303,11 @@ pub fn read(path: &std::path::Path) -> Result<gr_config::file::Config, LoadError
 pub fn parse_text(
     path: &std::path::Path,
     text: &str,
-) -> Result<gr_config::file::Config, TextError> {
-    let format = Format::from_path(path).ok_or_else(|| TextError::UnknownFormat {
+) -> Result<gr_config::file::Config, ParseTextError> {
+    let format = Format::from_path(path).ok_or_else(|| ParseTextError::UnknownFormat {
         path: path.to_owned(),
     })?;
-    format.parse(text).map_err(|error| TextError::Parse {
+    format.parse(text).map_err(|error| ParseTextError::Parse {
         path: path.to_owned(),
         error,
     })
@@ -287,13 +318,13 @@ pub fn parse_text(
 pub fn check(
     path: &std::path::Path,
     file: gr_config::file::Config,
-) -> Result<gr_config::Config, TextError> {
+) -> Result<gr_config::Config, CheckFileError> {
     let home = dirs::home_dir();
     let bases = gr_config::PathBases {
         dir: path.parent().unwrap_or_else(|| std::path::Path::new("")),
         home: home.as_deref(),
     };
-    gr_config::Config::check(file, bases).map_err(|error| TextError::Check {
+    gr_config::Config::check(file, bases).map_err(|error| CheckFileError {
         path: path.to_owned(),
         error: Box::new(error),
     })

@@ -165,9 +165,10 @@ pub fn add_identity_key_to_file(
     let mut old = String::new();
     std::io::Read::read_to_string(&mut &lock, &mut old).map_err(io)?;
     let format = crate::Format::from_path(config_path).ok_or_else(|| {
-        AddToFileError::Config(crate::TextError::UnknownFormat {
+        let unknown = crate::ParseTextError::UnknownFormat {
             path: config_path.to_owned(),
-        })
+        };
+        AddToFileError::Config(unknown.into())
     })?;
     let config = crate::load_text(config_path, &old).map_err(AddToFileError::Config)?;
     match config.policy.identify(key.key_data()) {

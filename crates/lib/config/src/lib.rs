@@ -144,6 +144,17 @@ pub enum CheckError {
     #[error("host_keys is empty; the reflector needs a host key")]
     NoHostKeys,
 
+    /// A key that takes a path has an empty one.
+    #[error("{key}: the path is empty")]
+    EmptyPath {
+        /// The key.
+        key: &'static str,
+    },
+
+    /// `agent` names Pageant, which there is none of on this platform.
+    #[error("agent: Pageant is an agent on Windows only")]
+    PageantElsewhere,
+
     /// A limit is larger than the reflector supports.
     #[error(transparent)]
     Limit(#[from] LimitError),
@@ -370,15 +381,29 @@ pub struct PathBases<'a> {
     pub home: Option<&'a std::path::Path>,
 }
 
+/// What turns an empty path under `key` into the error that names the key.
+fn empty(key: &'static str) -> impl Fn(EmptyPathError) -> CheckError {
+    move |EmptyPathError| CheckError::EmptyPath { key }
+}
+
+/// A path the configuration names is empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the path is empty")]
+pub struct EmptyPathError;
+
 impl PathBases<'_> {
     /// Expands a leading `~/` to the home directory, and resolves a relative path against the
     /// directory.
-    fn resolve(&self, path: &str) -> std::path::PathBuf {
+    /// An empty path is none: joined to the directory it would be the directory itself.
+    fn resolve(&self, path: &str) -> Result<std::path::PathBuf, EmptyPathError> {
+        if path.is_empty() {
+            return Err(EmptyPathError);
+        }
         let expanded = match (path.strip_prefix("~/"), self.home) {
             (Some(rest), Some(home)) => home.join(rest),
             _ => std::path::PathBuf::from(path),
         };
-        self.dir.join(expanded)
+        Ok(self.dir.join(expanded))
     }
 }
 
@@ -479,8 +504,8 @@ impl Config {
         let host_keys = raw
             .host_keys
             .iter()
-            .map(|path| bases.resolve(path))
-            .collect::<Vec<_>>()
+            .map(|path| bases.resolve(path).map_err(empty("host_keys")))
+            .collect::<Result<Vec<_>, _>>()?
             .try_into()
             .map_err(|_| CheckError::NoHostKeys)?;
 
@@ -488,20 +513,35 @@ impl Config {
             listen: raw.listen,
             limits: Limits::from_file(raw.limits)?,
             host_keys,
-            audit_log: raw.audit_log.map(|p| bases.resolve(&p)),
+            audit_log: raw
+                .audit_log
+                .map(|path| bases.resolve(&path).map_err(empty("audit_log")))
+                .transpose()?,
             metrics_listen: raw.metrics_listen,
             control_socket: match raw.control_socket {
                 None | Some(file::ControlSocket::Default(false)) => None,
                 Some(file::ControlSocket::Default(true)) => Some(ControlSocket::Default),
                 Some(file::ControlSocket::Path(path)) => {
-                    Some(ControlSocket::Path(bases.resolve(&path)))
+                    let path = bases.resolve(&path).map_err(empty("control_socket"))?;
+                    Some(ControlSocket::Path(path))
                 }
             },
-            known_hosts: raw.known_hosts.map(|p| bases.resolve(&p)),
-            agent: raw.agent.map(|agent| match agent.as_str() {
-                "pageant" => gr_ssh_client_core::AgentLocation::Pageant,
-                path => gr_ssh_client_core::AgentLocation::Path(bases.resolve(path)),
-            }),
+            known_hosts: raw
+                .known_hosts
+                .map(|path| bases.resolve(&path).map_err(empty("known_hosts")))
+                .transpose()?,
+            agent: raw
+                .agent
+                .map(|agent| match agent.as_str() {
+                    // Pageant is a Windows program: elsewhere there is none to ask.
+                    "pageant" if cfg!(windows) => Ok(gr_ssh_client_core::AgentLocation::Pageant),
+                    "pageant" => Err(CheckError::PageantElsewhere),
+                    path => {
+                        let path = bases.resolve(path).map_err(empty("agent"))?;
+                        Ok(gr_ssh_client_core::AgentLocation::Path(path))
+                    }
+                })
+                .transpose()?,
             key_exchange: match raw.key_exchange {
                 file::KeyExchange::PostQuantumFirst => {
                     gr_ssh_core::KeyExchangePolicy::PostQuantumFirst

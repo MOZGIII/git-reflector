@@ -18,9 +18,13 @@ pub struct Loaded {
 /// Why a configuration and the server's parameters under it couldn't be loaded.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
-    /// The configuration couldn't be loaded.
+    /// The configuration file couldn't be read as it is written.
     #[error(transparent)]
-    Config(#[from] gr_config_loader::LoadError),
+    Read(#[from] gr_config_loader::ReadError),
+
+    /// The configuration the file holds is invalid.
+    #[error(transparent)]
+    Check(#[from] gr_config_loader::CheckFileError),
 
     /// A file the configuration names couldn't be read.
     #[error(transparent)]
@@ -43,8 +47,7 @@ pub enum LoadWarning {
 /// and makes the server's parameters from them.
 pub fn load(config_path: &std::path::Path) -> Result<(Loaded, Vec<LoadWarning>), LoadError> {
     let file = gr_config_loader::read(config_path)?;
-    let config = gr_config_loader::check(config_path, file.clone())
-        .map_err(gr_config_loader::LoadError::from)?;
+    let config = gr_config_loader::check(config_path, file.clone())?;
     let config_warnings = config.warnings();
     let (files, file_warnings) = gr_ssh_client_bringup::read_files(&config)?;
     let warnings = config_warnings

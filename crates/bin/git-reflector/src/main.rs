@@ -428,10 +428,6 @@ enum ClientGitConfigCommandError {
     #[error(transparent)]
     Config(#[from] gr_config_loader::LoadError),
 
-    /// The host for clients is invalid.
-    #[error(transparent)]
-    Host(#[from] gr_repo_url::address::ParseHostError),
-
     /// The configuration listens on every address, so it doesn't say which one clients use.
     #[error("the reflector listens on {0}; pass --host with the address clients reach it at")]
     HostNeeded(std::net::IpAddr),
@@ -759,7 +755,7 @@ fn parse_reflector_host(
     s: &str,
 ) -> Result<gr_repo_url::address::Host, gr_repo_url::address::ParseHostError> {
     match s.parse::<std::net::Ipv6Addr>() {
-        Ok(ip) => format!("[{ip}]").parse(),
+        Ok(ip) => Ok(std::net::IpAddr::V6(ip).into()),
         Err(_) => s.parse(),
     }
 }
@@ -859,10 +855,7 @@ fn print_client_git_config(
             if ip.is_unspecified() {
                 return Err(ClientGitConfigCommandError::HostNeeded(ip));
             }
-            match ip {
-                std::net::IpAddr::V4(ip) => ip.to_string().parse()?,
-                std::net::IpAddr::V6(ip) => format!("[{ip}]").parse()?,
-            }
+            ip.into()
         }
     };
     let port = match port {

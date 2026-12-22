@@ -76,6 +76,16 @@ impl Host {
 #[error("invalid host {0:?}")]
 pub struct ParseHostError(pub String);
 
+/// An address is a host as it is: an IPv6 one in its brackets.
+impl From<std::net::IpAddr> for Host {
+    fn from(ip: std::net::IpAddr) -> Self {
+        match ip {
+            std::net::IpAddr::V4(ip) => Self(ip.to_string()),
+            std::net::IpAddr::V6(ip) => Self(format!("[{ip}]")),
+        }
+    }
+}
+
 impl std::str::FromStr for Host {
     type Err = ParseHostError;
 
@@ -255,6 +265,19 @@ pub(crate) fn valid_segment(seg: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_address_is_a_host_as_one_is_parsed() {
+        for ip in ["192.0.2.7", "2001:db8::1", "::1"] {
+            let ip: std::net::IpAddr = ip.parse().unwrap();
+            let spelled = match ip {
+                std::net::IpAddr::V4(ip) => ip.to_string(),
+                std::net::IpAddr::V6(ip) => format!("[{ip}]"),
+            };
+            let host = super::Host::from(ip);
+            assert_eq!(host, spelled.parse::<super::Host>().unwrap(), "{ip}");
+        }
+    }
+
     /// The address of the URL `s`, which the test expects to be valid.
     fn address(s: &str) -> crate::Address {
         s.parse::<crate::Url>().unwrap().address

@@ -269,9 +269,9 @@ fn loads_by_extension() {
     std::fs::write(&unknown, toml_text()).unwrap();
     assert!(matches!(
         super::load(&unknown),
-        Err(super::LoadError::Text(
-            super::TextError::UnknownFormat { .. }
-        ))
+        Err(super::LoadError::Text(super::TextError::Parse(
+            super::ParseTextError::UnknownFormat { .. }
+        )))
     ));
 
     // The extension decides the format, so TOML in a .json file is an error.
@@ -279,7 +279,9 @@ fn loads_by_extension() {
     std::fs::write(&wrong, toml_text()).unwrap();
     assert!(matches!(
         super::load(&wrong),
-        Err(super::LoadError::Text(super::TextError::Parse { .. }))
+        Err(super::LoadError::Text(super::TextError::Parse(
+            super::ParseTextError::Parse { .. }
+        )))
     ));
     std::fs::remove_dir_all(&dir).unwrap();
 }

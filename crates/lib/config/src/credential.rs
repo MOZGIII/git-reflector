@@ -74,6 +74,10 @@ pub enum ParseError {
     #[error("`passphrase_env`: {0}")]
     EnvName(#[from] gr_ssh_client_core::ParseEnvVarNameError),
 
+    /// `key_file` is empty.
+    #[error("`key_file`: {0}")]
+    KeyFile(#[from] crate::EmptyPathError),
+
     /// `agent` is neither `*` nor a fingerprint.
     #[error("`agent` must be \"*\" or a \"SHA256:...\" fingerprint, not {0:?}")]
     Fingerprint(String),
@@ -109,7 +113,7 @@ pub(crate) fn parse(
                 .transpose()?;
             Ok(gr_ssh_client_core::Credential::KeyFile(
                 gr_ssh_client_core::KeyFile {
-                    path: bases.resolve(&path),
+                    path: bases.resolve(&path)?,
                     passphrase_env,
                 },
             ))
