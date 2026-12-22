@@ -11,20 +11,16 @@ pub struct Loaded {
     /// What the server works from under it, with the files it names read in.
     pub params: gr_ssh_server::Params,
 
-    /// The configuration file as it is written, which the state shows the settings from.
-    pub file: gr_config::file::Config,
+    /// The files the configuration file includes, by their whole paths.
+    pub included_files: Vec<std::path::PathBuf>,
 }
 
 /// Why a configuration and the server's parameters under it couldn't be loaded.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
-    /// The configuration file couldn't be read as it is written.
+    /// The configuration couldn't be read, or what its files hold is invalid.
     #[error(transparent)]
-    Read(#[from] gr_config_loader::ReadError),
-
-    /// The configuration the file holds is invalid.
-    #[error(transparent)]
-    Check(#[from] gr_config_loader::CheckFileError),
+    Config(#[from] gr_config_loader::LoadError),
 
     /// A file the configuration names couldn't be read.
     #[error(transparent)]
@@ -46,8 +42,11 @@ pub enum LoadWarning {
 /// Reads the configuration at `config_path` and the key files and `known_hosts` file it names,
 /// and makes the server's parameters from them.
 pub fn load(config_path: &std::path::Path) -> Result<(Loaded, Vec<LoadWarning>), LoadError> {
-    let file = gr_config_loader::read(config_path)?;
-    let config = gr_config_loader::check(config_path, file.clone())?;
+    let built = gr_config_loader::load_whole(config_path)?;
+    let gr_config_build::Built {
+        config,
+        included_files,
+    } = built;
     let config_warnings = config.warnings();
     let (files, file_warnings) = gr_ssh_client_bringup::read_files(&config)?;
     let warnings = config_warnings
@@ -60,7 +59,7 @@ pub fn load(config_path: &std::path::Path) -> Result<(Loaded, Vec<LoadWarning>),
         Loaded {
             config,
             params,
-            file,
+            included_files,
         },
         warnings,
     ))
@@ -74,6 +73,9 @@ struct ConfigReload {
 
     /// The configuration in use.
     config: tokio::sync::watch::Sender<std::sync::Arc<gr_config::Config>>,
+
+    /// The files the configuration in use includes.
+    included_files: tokio::sync::watch::Sender<Vec<std::path::PathBuf>>,
 
     /// Where the server gets its parameters.
     params: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Params>>,
@@ -114,8 +116,11 @@ enum ApplyError {
 
 impl gr_config_reload::Reload for ConfigReload {
     fn files(&self) -> std::collections::HashSet<std::path::PathBuf> {
-        let mut files = gr_ssh_client_bringup::file_paths(&self.config.borrow());
+        let config = self.config.borrow();
+        let mut files = gr_ssh_client_bringup::file_paths(&config);
         files.insert(self.config_path.as_path().to_owned());
+        // A change to a file the configuration includes is a change to the configuration.
+        files.extend(self.included_files.borrow().iter().cloned());
         files
     }
 
@@ -147,7 +152,7 @@ impl ConfigReload {
         let Loaded {
             config: new,
             params,
-            file,
+            included_files,
         } = loaded;
         for warning in warnings {
             tracing::warn!("{warning}");
@@ -176,29 +181,26 @@ impl ConfigReload {
         self.audit_path.send_replace(new.audit_log.clone());
         self.params.send_replace(std::sync::Arc::new(params));
         self.config.send_replace(std::sync::Arc::new(new));
-        self.show_settings(&file);
+        self.included_files.send_replace(included_files);
+        self.show_settings();
         Ok(())
     }
 
-    /// Puts the settings that `file` has in the state, if there is one.
-    fn show_settings(&self, file: &gr_config::file::Config) {
+    /// Puts the settings of the configuration in use in the state, if there is one.
+    fn show_settings(&self) {
         let Some(control) = &self.control else {
             return;
         };
+        let config = self.config.borrow();
         // A key that belongs to an identity now is no longer one to decide about.
-        let known = file
+        let known = config
             .identities
             .values()
             .flatten()
-            .filter_map(|line| ssh_key::PublicKey::from_openssh(line.trim()).ok())
             .map(|key| key.fingerprint(ssh_key::HashAlg::Sha256))
             .collect();
         control.unknown_keys.forget_known(&known);
-        let settings = gr_control_bringup::settings(
-            self.config_path.as_path(),
-            file,
-            &self.config.borrow().policy.access,
-        );
+        let settings = gr_control_bringup::settings(self.config_path.as_path(), &config);
         control.store.set_settings(settings);
     }
 
@@ -334,7 +336,7 @@ pub async fn start(
     let Loaded {
         config,
         params,
-        file,
+        included_files,
     } = loaded;
     // Nothing runs yet, so generating a key here holds nothing up.
     let host_keys = gr_ssh_server_bringup::host_keys::load_or_create(&config.host_keys)?;
@@ -374,7 +376,7 @@ pub async fn start(
         (None, None) => None,
     };
     let control_parts = || gr_control_bringup::Parts {
-        settings: gr_control_bringup::settings(config_path.as_path(), &file, &config.policy.access),
+        settings: gr_control_bringup::settings(config_path.as_path(), &config),
         metrics: gr_control_http::Metrics {
             content_type: gr_metrics_prometheus::CONTENT_TYPE,
             render: std::sync::Arc::new({
@@ -468,9 +470,11 @@ pub async fn start(
         }
     };
     let (config, _) = tokio::sync::watch::channel(std::sync::Arc::new(config));
+    let (included_files, _) = tokio::sync::watch::channel(included_files);
     let reload = ConfigReload {
         config_path,
         config,
+        included_files,
         params: server.params,
         audit_path: audit_log.path,
         metrics: reload_metrics,

@@ -171,7 +171,7 @@ pub fn add_identity_key_to_file(
         AddToFileError::Config(unknown.into())
     })?;
     let config = crate::load_text(config_path, &old).map_err(AddToFileError::Config)?;
-    match config.policy.identify(key.key_data()) {
+    match config.policy().identify(key.key_data()) {
         Some(owner) if owner == identity => return Ok(KeyAddition::AlreadyThere),
         Some(owner) => return Err(AddToFileError::KeyTaken(owner.clone())),
         None => {}
@@ -201,7 +201,9 @@ mod tests {
 
     /// The keys `text` lists for `identity`.
     fn keys(format: crate::Format, text: &str, identity: &str) -> Vec<String> {
-        format.parse(text).unwrap().identities[identity].clone()
+        let file = format.parse(text).unwrap();
+        let keys = file.identities[&identity.parse().unwrap()].iter();
+        keys.map(|key| key.to_openssh().unwrap()).collect()
     }
 
     #[test]
@@ -212,7 +214,7 @@ mod tests {
 
             [identities]
             # who
-            alice = ["ssh-ed25519 AAAA alice"]
+            alice = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf alice"]
         "#};
         let new = add(crate::Format::Toml, text, "alice");
         assert!(
@@ -220,7 +222,10 @@ mod tests {
         );
         assert_eq!(
             keys(crate::Format::Toml, &new, "alice"),
-            ["ssh-ed25519 AAAA alice", KEY]
+            [
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf alice",
+                KEY
+            ]
         );
 
         let new = add(crate::Format::Toml, text, "bob");
@@ -242,7 +247,7 @@ mod tests {
               "listen": "127.0.0.1:2222", // here
               "identities": {
                 // who
-                "alice": ["ssh-ed25519 AAAA alice"],
+                "alice": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf alice"],
               },
             }
         "#};
@@ -252,7 +257,10 @@ mod tests {
         );
         assert_eq!(
             keys(crate::Format::Jsonc, &new, "alice"),
-            ["ssh-ed25519 AAAA alice", KEY]
+            [
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf alice",
+                KEY
+            ]
         );
 
         let new = add(crate::Format::Jsonc, text, "bob");

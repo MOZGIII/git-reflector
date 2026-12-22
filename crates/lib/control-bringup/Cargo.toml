@@ -15,15 +15,19 @@ gr-control-transfers = { workspace = true }
 gr-control-unknown-keys = { workspace = true }
 gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
+gr-repo-url = { workspace = true }
+gr-ssh-client-core = { workspace = true }
 
 rand = { workspace = true }
+ssh-key = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
-gr-ssh-client-core = { workspace = true }
+gr-config-build = { workspace = true }
 
+indoc = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 toml = { workspace = true }
 

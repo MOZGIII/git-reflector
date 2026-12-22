@@ -111,8 +111,8 @@ repositories:
 }
 
 /// Bases that resolve relative paths against `/etc/x`, with no home directory.
-fn bases() -> gr_config::PathBases<'static> {
-    gr_config::PathBases {
+fn bases() -> gr_config_build::PathBases<'static> {
+    gr_config_build::PathBases {
         dir: std::path::Path::new("/etc/x"),
         home: None,
     }
@@ -131,8 +131,9 @@ fn every_format_reads_the_same_configuration() {
             .unwrap_or_else(|e| panic!("{format:?}: {e}"));
         assert_eq!(file, expected, "{format:?}");
     }
-    let config = gr_config::Config::check(expected, bases()).unwrap();
-    assert_eq!(config.policy.access.len(), 1);
+    let build = gr_config_build::Build::start(expected, "config".into(), "config".into());
+    let config = build.finish(bases()).unwrap().config;
+    assert_eq!(config.repositories.len(), 1);
 }
 
 #[test]
@@ -245,6 +246,225 @@ fn locates_files_in_order() {
                 .collect(),
         })
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn rules_of_included_files_go_where_the_entry_that_names_them_is() {
+    let dir = temp_dir("include");
+    std::fs::create_dir_all(dir.join("teams")).unwrap();
+    let rule = |repository: &str| {
+        format!(
+            "[[repositories]]\nidentities = [\"alice\"]\nurl = \"git@github.com:org/{repository}\"\n\
+             upstream_credential = \"me\"\n"
+        )
+    };
+    let config = |entries: &str| {
+        format!(
+            "[identities]\nalice = [\"{KEY}\"]\n[upstream_credentials]\nme = [{{ agent = \"*\" }}]\n\
+             [[upstream_paths]]\nurl = \"git@github.com:**\"\nmode = \"forge\"\n{entries}"
+        )
+    };
+    // One file, and then two in a list, in the three formats, between rules of its own.
+    let entries = format!(
+        "{}[[repositories]]\ninclude = \"teams/a.toml\"\n{}\
+         [[repositories]]\ninclude = [\"teams/b.yaml\", \"c.jsonc\"]\n{}",
+        rule("first"),
+        rule("middle"),
+        rule("last")
+    );
+    let path = dir.join("config.toml");
+    std::fs::write(&path, config(&entries)).unwrap();
+    std::fs::write(
+        dir.join("teams/a.toml"),
+        format!("{}{}", rule("a1"), rule("a2")),
+    )
+    .unwrap();
+    let yaml = "repositories:\n  - identities: [alice]\n    url: \"git@github.com:org/b1\"\n    \
+                upstream_credential: me\n";
+    std::fs::write(dir.join("teams/b.yaml"), yaml).unwrap();
+    let jsonc = r#"{ "repositories": [ // one rule
+        { "identities": ["alice"], "url": "git@github.com:org/c1", "upstream_credential": "me" },
+    ] }"#;
+    std::fs::write(dir.join("c.jsonc"), jsonc).unwrap();
+
+    let built = super::load_whole(&path).unwrap();
+    let loaded = &built.config;
+    let urls: Vec<String> = loaded
+        .repositories
+        .iter()
+        .map(|rule| rule.value.urls.first().to_string())
+        .collect();
+    let names: Vec<&str> = urls
+        .iter()
+        .map(|url| url.rsplit('/').next().unwrap())
+        .collect();
+    assert_eq!(names, ["first", "a1", "a2", "middle", "b1", "c1", "last"]);
+    assert_eq!(
+        built.included_files,
+        [
+            dir.join("teams/a.toml"),
+            dir.join("teams/b.yaml"),
+            dir.join("c.jsonc")
+        ]
+    );
+    // Each rule is known by where it is written.
+    let origins: Vec<String> = loaded
+        .repositories
+        .iter()
+        .map(|rule| rule.origin.to_string())
+        .collect();
+    assert_eq!(origins[0], "repositories[0]");
+    assert_eq!(
+        origins[2],
+        format!(
+            "repositories[1] of {}, which repositories[1] includes",
+            dir.join("teams/a.toml").display()
+        )
+    );
+    assert_eq!(origins[6], "repositories[4]");
+    // Read as it is written, the file has what it includes with it.
+    assert!(super::load_whole(&path).is_ok());
+
+    let fails = |entries: &str, says: &str| {
+        std::fs::write(&path, config(entries)).unwrap();
+        let error = super::load(&path).unwrap_err().to_string();
+        assert!(error.contains(says), "{error}");
+    };
+    fails(
+        "[[repositories]]\ninclude = \"teams/none.toml\"\n",
+        "teams/none.toml",
+    );
+    fails(
+        "[[repositories]]\ninclude = \"\"\n",
+        "include: the path is empty",
+    );
+    fails(
+        "[[repositories]]\ninclude = []\n",
+        "holds a file there, or a list of files that isn't empty",
+    );
+    fails(
+        "[[repositories]]\ninclude = \"c.jsonc\"\nidentities = [\"alice\"]\n",
+        "an entry with `include` holds a file there",
+    );
+    fails(
+        "[[repositories]]\ninclude = \"teams/a.ini\"\n",
+        "teams/a.ini",
+    );
+    // A rule of an included file that is wrong is named by its file.
+    std::fs::write(
+        dir.join("teams/a.toml"),
+        rule("a1").replace("\"me\"", "\"nope\""),
+    )
+    .unwrap();
+    fails(
+        "[[repositories]]\ninclude = \"teams/a.toml\"\n",
+        "a.toml, which repositories[0] includes: unknown upstream_credential \"nope\"",
+    );
+    // An included file holds rules and nothing else.
+    std::fs::write(dir.join("teams/a.toml"), "[identities]\nbob = []\n").unwrap();
+    fails(
+        "[[repositories]]\ninclude = \"teams/a.toml\"\n",
+        "unknown field `identities`",
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn included_files_include_others_to_a_depth() {
+    let dir = temp_dir("nested");
+    std::fs::create_dir_all(dir.join("teams/more")).unwrap();
+    let rule = |repository: &str| {
+        format!(
+            "[[repositories]]\nidentities = [\"alice\"]\nurl = \"git@github.com:org/{repository}\"\n\
+             upstream_credential = \"me\"\n"
+        )
+    };
+    let include = |file: &str| format!("[[repositories]]\ninclude = \"{file}\"\n");
+    let path = dir.join("config.toml");
+    let config = format!(
+        "[identities]\nalice = [\"{KEY}\"]\n[upstream_credentials]\nme = [{{ agent = \"*\" }}]\n\
+         [[upstream_paths]]\nurl = \"git@github.com:**\"\nmode = \"forge\"\n{}{}{}",
+        rule("first"),
+        include("teams/a.toml"),
+        rule("last")
+    );
+    std::fs::write(&path, config).unwrap();
+    // A file's includes are relative to that file, and its rules stay where its entry is.
+    let a = format!("{}{}{}", rule("a1"), include("more/b.toml"), rule("a2"));
+    std::fs::write(dir.join("teams/a.toml"), a).unwrap();
+    std::fs::write(dir.join("teams/more/b.toml"), rule("b1")).unwrap();
+    let built = super::load_whole(&path).unwrap();
+    let loaded = &built.config;
+    let names: Vec<String> = loaded
+        .repositories
+        .iter()
+        .map(|rule| rule.value.urls.first().to_string())
+        .map(|url| url.rsplit('/').next().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["first", "a1", "b1", "a2", "last"]);
+    assert_eq!(
+        built.included_files,
+        [dir.join("teams/a.toml"), dir.join("teams/more/b.toml")]
+    );
+    // A rule is known by the file it is written in, however far in that is.
+    assert_eq!(
+        loaded.repositories[2].origin.to_string(),
+        format!(
+            "repositories[0] of {}, which repositories[1] includes",
+            dir.join("teams/more/b.toml").display()
+        )
+    );
+    // And a rule that is wrong there is named so.
+    std::fs::write(
+        dir.join("teams/more/b.toml"),
+        rule("b1").replace("\"me\"", "\"nope\""),
+    )
+    .unwrap();
+    let error = super::load(&path).unwrap_err().to_string();
+    assert!(
+        error.contains("b.toml, which repositories[1] includes: unknown upstream_credential"),
+        "{error}"
+    );
+
+    // A file that includes itself, by whatever path and through whatever others, is refused,
+    // and the files that lead there are named.
+    std::fs::write(dir.join("teams/more/b.toml"), include("../a.toml")).unwrap();
+    let error = super::load(&path).unwrap_err().to_string();
+    assert!(error.contains("a file includes itself: "), "{error}");
+    assert!(
+        error.contains("a.toml includes ") && error.ends_with("teams/more/../a.toml"),
+        "{error}"
+    );
+    std::fs::write(dir.join("teams/a.toml"), include("../config.toml")).unwrap();
+    let error = super::load(&path).unwrap_err().to_string();
+    assert!(error.contains("a file includes itself: "), "{error}");
+
+    // Includes go so many files deep and no deeper.
+    let chain = |files: usize| {
+        for file in 1..=files {
+            let next = if file == files {
+                rule("deepest")
+            } else {
+                include(&format!("{}.toml", file + 1))
+            };
+            std::fs::write(dir.join(format!("{file}.toml")), next).unwrap();
+        }
+        let config = format!(
+            "[identities]\nalice = [\"{KEY}\"]\n[upstream_credentials]\nme = [{{ agent = \"*\" }}]\n\
+             [[upstream_paths]]\nurl = \"git@github.com:**\"\nmode = \"forge\"\n{}",
+            include("1.toml")
+        );
+        std::fs::write(&path, config).unwrap();
+        super::load_whole(&path)
+    };
+    let deepest = chain(gr_config_build::MAX_DEPTH).unwrap();
+    assert_eq!(deepest.config.repositories.len(), 1);
+    assert_eq!(deepest.included_files.len(), gr_config_build::MAX_DEPTH);
+    let error = chain(gr_config_build::MAX_DEPTH + 1)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("and these go deeper: "), "{error}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

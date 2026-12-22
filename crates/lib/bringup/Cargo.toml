@@ -8,6 +8,7 @@ publish = false
 gr-absolute-path = { workspace = true }
 gr-audit-log-bringup = { workspace = true }
 gr-config = { workspace = true }
+gr-config-build = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-config-reload = { workspace = true }
 gr-config-reload-bringup = { workspace = true }

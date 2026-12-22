@@ -177,6 +177,9 @@ branches-only = [
 # upstream_credential = "me"
 # push.preset = "branches-only"
 #
+# [[repositories]]                     # the rules of other files, which go where this entry is
+# include = "team-a.toml"              # or a list: ["team-a.toml", "team-b.yaml"]
+#
 # [[repositories]]                     # read-only
 # identities = ["dev-box"]
 # url = "git@github.com:myorg/*"

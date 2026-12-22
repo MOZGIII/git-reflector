@@ -118,13 +118,12 @@ pub fn start_on(listener: gr_control_socket::Listener, version: &str, parts: Par
     }
 }
 
-/// The settings that `file`, the configuration file at `config_path` as it is written, has.
-/// The access rules are shown as `access` has them, the rules the file's were checked into:
-/// the state shows the reading of them that is in use, and has no reading of its own.
+/// The settings the reflector runs by, as the state shows them: what `config`, the
+/// configuration made of the file at `config_path`, holds. The state shows what is in use, and
+/// has no reading of the file of its own.
 pub fn settings(
     config_path: &std::path::Path,
-    file: &gr_config::file::Config,
-    access: &[gr_policy::access::Rule<std::sync::Arc<gr_config::credential::Chain>>],
+    config: &gr_config::Config,
 ) -> gr_control_state::Settings {
     let rule = |rule: &gr_policy::access::Rule<std::sync::Arc<gr_config::credential::Chain>>| {
         gr_control_state::RepositoryRule {
@@ -136,29 +135,58 @@ pub fn settings(
             confirm: rule.confirm.then_some(true),
         }
     };
-    let rewrite = |rewrite: &gr_config::file::Rewrite| gr_control_state::Rewrite {
-        path: rewrite.path.clone(),
-        url: rewrite.url.clone(),
+    // A rewrite is shown as a file would say it.
+    let rewrite = |rewrite: &gr_policy::Rewrite| match rewrite {
+        gr_policy::Rewrite::Exact { path, url } => gr_control_state::Rewrite {
+            path: format!("/{path}"),
+            url: url.to_string(),
+        },
+        gr_policy::Rewrite::Prefix { path, url } => gr_control_state::Rewrite {
+            path: path
+                .as_ref()
+                .map_or_else(|| "/*".to_owned(), |path| format!("/{path}/*")),
+            url: url.to_string(),
+        },
     };
-    let hosts = file.hosts.iter();
-    let lists = file.upstream_credentials.iter();
+    let keys = |keys: &[ssh_key::PublicKey]| keys.iter().map(shown_key).collect();
     gr_control_state::Settings {
         config_file: config_path.display().to_string(),
-        identities: file.identities.clone(),
-        repositories: access.iter().map(rule).collect(),
-        rewrites: file.rewrites.iter().map(rewrite).collect(),
-        hosts: hosts
-            .map(|(name, host)| (name.clone(), shown_host(host)))
+        identities: config
+            .identities
+            .iter()
+            .map(|(name, of)| (name.to_string(), keys(of)))
             .collect(),
-        upstream_paths: file
+        repositories: config
+            .repositories
+            .iter()
+            .map(|sourced| rule(&sourced.value))
+            .collect(),
+        rewrites: config.rewrites.iter().map(rewrite).collect(),
+        hosts: config
+            .hosts
+            .iter()
+            .map(|(host, of)| (host.to_string(), gr_control_state::Host { keys: keys(of) }))
+            .collect(),
+        upstream_paths: config
             .upstream_paths
             .iter()
             .map(shown_upstream_paths)
             .collect(),
-        upstream_credentials: lists
-            .map(|(name, list)| (name.clone(), list.iter().map(shown_credential).collect()))
+        upstream_credentials: config
+            .upstream_credentials
+            .iter()
+            .map(|(name, chain)| {
+                let list = chain.credentials.iter().map(shown_credential).collect();
+                (name.to_string(), list)
+            })
             .collect(),
     }
+}
+
+/// `key` as the state shows one: in OpenSSH form, with its comment.
+fn shown_key(key: &ssh_key::PublicKey) -> String {
+    key.to_openssh()
+        .unwrap_or_else(|_| key.fingerprint(ssh_key::HashAlg::Sha256).to_string())
 }
 
 /// What a rule lets a push do, as the state shows it: every entry in full.
@@ -181,38 +209,51 @@ fn shown_push(push: gr_policy::access::Pushing<'_>) -> Vec<gr_control_state::Pus
     shown.collect()
 }
 
-/// `host`, a configuration file's entry, as the state shows one.
-fn shown_host(host: &gr_config::file::Host) -> gr_control_state::Host {
-    gr_control_state::Host {
-        keys: host.keys.clone(),
-    }
-}
-
-/// `paths`, a configuration file's entry, as the state shows one.
-fn shown_upstream_paths(paths: &gr_config::file::UpstreamPaths) -> gr_control_state::UpstreamPaths {
+/// `paths`, an entry of `upstream_paths`, as the state shows one: with what it says of case
+/// and of the `.git` suffix, said in the file or not.
+fn shown_upstream_paths(paths: &gr_policy::UpstreamPaths) -> gr_control_state::UpstreamPaths {
     gr_control_state::UpstreamPaths {
-        url: paths.url.clone(),
-        mode: match paths.mode {
-            gr_config::file::UpstreamMode::Forge => gr_control_state::UpstreamMode::Forge,
-            gr_config::file::UpstreamMode::Filesystem => gr_control_state::UpstreamMode::Filesystem,
+        url: paths.url.to_string(),
+        mode: match paths.options.leading_slash {
+            gr_repo_url::pattern::LeadingSlash::Ignored => gr_control_state::UpstreamMode::Forge,
+            gr_repo_url::pattern::LeadingSlash::Significant => {
+                gr_control_state::UpstreamMode::Filesystem
+            }
         },
-        case: paths.case.map(|case| match case {
-            gr_config::file::Case::Sensitive => gr_control_state::Case::Sensitive,
-            gr_config::file::Case::Insensitive => gr_control_state::Case::Insensitive,
+        case: Some(match paths.options.case {
+            gr_repo_url::glob::Case::Sensitive => gr_control_state::Case::Sensitive,
+            gr_repo_url::glob::Case::Insensitive => gr_control_state::Case::Insensitive,
         }),
-        git_suffix: paths.git_suffix.map(|git_suffix| match git_suffix {
-            gr_config::file::GitSuffix::Significant => gr_control_state::GitSuffix::Significant,
-            gr_config::file::GitSuffix::Ignored => gr_control_state::GitSuffix::Ignored,
+        git_suffix: Some(match paths.options.git_suffix {
+            gr_repo_url::pattern::GitSuffix::Significant => {
+                gr_control_state::GitSuffix::Significant
+            }
+            gr_repo_url::pattern::GitSuffix::Ignored => gr_control_state::GitSuffix::Ignored,
         }),
     }
 }
 
-/// `credential`, a configuration file's entry, as the state shows one.
-fn shown_credential(credential: &gr_config::file::Credential) -> gr_control_state::Credential {
-    gr_control_state::Credential {
-        agent: credential.agent.clone(),
-        key_file: credential.key_file.clone(),
-        passphrase_env: credential.passphrase_env.clone(),
+/// `credential`, one of a list, as the state shows one.
+fn shown_credential(credential: &gr_ssh_client_core::Credential) -> gr_control_state::Credential {
+    match credential {
+        gr_ssh_client_core::Credential::Agent(key) => gr_control_state::Credential {
+            agent: Some(match key {
+                gr_ssh_client_core::AgentKeySelector::Any => "*".to_owned(),
+                gr_ssh_client_core::AgentKeySelector::Fingerprint(fingerprint) => {
+                    fingerprint.to_string()
+                }
+            }),
+            key_file: None,
+            passphrase_env: None,
+        },
+        gr_ssh_client_core::Credential::KeyFile(key_file) => gr_control_state::Credential {
+            agent: None,
+            key_file: Some(key_file.path.display().to_string()),
+            passphrase_env: key_file
+                .passphrase_env
+                .as_ref()
+                .map(|name| name.as_str().to_owned()),
+        },
     }
 }
 
@@ -247,18 +288,25 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A client key.
+    const CLIENT_KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl alice";
+
+    /// A host key.
+    const HOST_KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf host";
+
     #[test]
-    fn the_view_is_what_the_file_says() {
-        let file: gr_config::file::Config = toml::from_str(
-            r#"
+    fn the_view_is_what_the_reflector_runs_by() {
+        let text = indoc::formatdoc! {r#"
             [identities]
-            alice = ["ssh-ed25519 AAAA alice"]
+            alice = ["{CLIENT_KEY}"]
 
             [upstream_credentials]
-            me = [{ agent = "*" }, { key_file = "k", passphrase_env = "P" }]
+            me = [{{ agent = "*" }}, {{ key_file = "k", passphrase_env = "P" }}]
 
             [hosts."git.example"]
-            keys = ["ssh-ed25519 AAAA host"]
+            keys = ["{HOST_KEY}"]
 
             [[upstream_paths]]
             url = "git@git.example:**"
@@ -271,71 +319,32 @@ mod tests {
             mode = "forge"
 
             [[rewrites]]
-            path = "/gh/*"
+            path = "gh/*"
             url = "git@github.com:*"
 
             [[repositories]]
             identities = ["alice"]
-            url = "git@github.com:org/*"
+            urls = ["git@github.com:org/*", "git@github.com:other/repo"]
             upstream_credential = "me"
             fetch = false
             push = [
               "refs/heads/agent/*",
-              { refs = ["refs/heads/main"], create = false, delete = false },
-              { refs = ["refs/tags/*"], write = false },
-              { refs = ["refs/heads/release/*"], readonly = true },
+              {{ refs = ["refs/heads/main"], create = false, delete = false }},
+              {{ refs = ["refs/tags/*"], write = false }},
+              {{ refs = ["refs/heads/release/*"], readonly = true }},
             ]
             confirm = true
-            "#,
-        )
-        .unwrap();
-        // The rules are shown as the checked ones have them, and the file's own aren't read.
-        let refs = |glob: &str| {
-            let globs = vec![glob.parse().unwrap()].try_into().unwrap();
-            gr_policy::access::RefFilter::Matching(globs)
+        "#};
+        let file: gr_config::written::Config = toml::from_str(&text).unwrap();
+        let build = gr_config_build::Build::start(file, "config".into(), "config".into());
+        let bases = gr_config_build::PathBases {
+            dir: std::path::Path::new("/etc/gr"),
+            home: None,
         };
-        let checked = gr_policy::access::PushRules(
-            vec![
-                gr_policy::access::PushRule::anything(refs("refs/heads/agent/*")),
-                gr_policy::access::PushRule {
-                    refs: refs("refs/heads/main"),
-                    pushes: gr_policy::access::Pushes::Allowed(
-                        gr_policy::access::Changes::new(false, true, false).unwrap(),
-                    ),
-                },
-                gr_policy::access::PushRule {
-                    refs: refs("refs/tags/*"),
-                    pushes: gr_policy::access::Pushes::Allowed(
-                        gr_policy::access::Changes::new(false, false, true).unwrap(),
-                    ),
-                },
-                gr_policy::access::PushRule::refusing(refs("refs/heads/release/*")),
-            ]
-            .try_into()
-            .unwrap(),
-        );
-        let access = [gr_policy::access::Rule {
-            identities: vec!["alice".parse().unwrap()].try_into().unwrap(),
-            urls: vec![
-                "git@github.com:org/*".parse().unwrap(),
-                "git@github.com:other/repo".parse().unwrap(),
-            ]
-            .try_into()
-            .unwrap(),
-            allows: gr_policy::access::Allows::Push(checked),
-            upstream_credential: std::sync::Arc::new(gr_config::credential::Chain {
-                name: "me".parse().unwrap(),
-                credentials: vec![gr_ssh_client_core::Credential::Agent(
-                    gr_ssh_client_core::AgentKeySelector::Any,
-                )]
-                .try_into()
-                .unwrap(),
-            }),
-            confirm: true,
-        }];
-        let settings = super::settings(std::path::Path::new("/etc/gr/config.toml"), &file, &access);
+        let config = build.finish(bases).unwrap().config;
+        let settings = super::settings(std::path::Path::new("/etc/gr/config.toml"), &config);
         assert_eq!(settings.config_file, "/etc/gr/config.toml");
-        assert_eq!(settings.identities["alice"], ["ssh-ed25519 AAAA alice"]);
+        assert_eq!(settings.identities["alice"], [CLIENT_KEY]);
         let rule = &settings.repositories[0];
         assert!(!rule.fetch);
         assert_eq!(rule.confirm, Some(true));
@@ -362,11 +371,10 @@ mod tests {
                 push("refs/heads/release/*", false, false, false),
             ]
         );
+        // A rewrite is shown as a file would say it, however the file did.
         assert_eq!(settings.rewrites[0].path, "/gh/*");
-        assert_eq!(
-            settings.hosts["git.example"].keys,
-            ["ssh-ed25519 AAAA host"]
-        );
+        assert_eq!(settings.rewrites[0].url, "git@github.com:*");
+        assert_eq!(settings.hosts["git.example"].keys, [HOST_KEY]);
         let paths = &settings.upstream_paths[0];
         assert_eq!(paths.url, "git@git.example:**");
         assert_eq!(paths.mode, gr_control_state::UpstreamMode::Filesystem);
@@ -375,10 +383,19 @@ mod tests {
             paths.git_suffix,
             Some(gr_control_state::GitSuffix::Significant)
         );
-        assert_eq!(settings.upstream_paths[1].case, None);
-        assert_eq!(settings.upstream_paths[1].git_suffix, None);
+        // What an entry leaves out is shown as what holds for it.
+        assert_eq!(
+            settings.upstream_paths[1].case,
+            Some(gr_control_state::Case::Insensitive)
+        );
+        assert_eq!(
+            settings.upstream_paths[1].git_suffix,
+            Some(gr_control_state::GitSuffix::Ignored)
+        );
         let list = &settings.upstream_credentials["me"];
         assert_eq!(list[0].agent.as_deref(), Some("*"));
+        // A path is shown whole.
+        assert_eq!(list[1].key_file.as_deref(), Some("/etc/gr/k"));
         assert_eq!(list[1].passphrase_env.as_deref(), Some("P"));
     }
 }

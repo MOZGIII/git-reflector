@@ -114,9 +114,12 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
     .unwrap();
     // The test kit's standard configuration, with the files a real one names before it.
     // What alice asks of `/up/confirmed` is to be confirmed; the rest isn't.
-    let confirmed = "[[repositories]]\nidentities = [\"alice\"]\nurl = \"{upstream}/srv/confirmed\"\n\
+    // Before both comes what another file holds, in another format: nothing at first.
+    let confirmed = "[[repositories]]\ninclude = \"more.yaml\"\n\
+                     [[repositories]]\nidentities = [\"alice\"]\nurl = \"{upstream}/srv/confirmed\"\n\
                      upstream_credential = \"up\"\nconfirm = true\n";
     let rules = gr_testkit::Scenario::config(&upstream, &alice_key, confirmed);
+    std::fs::write(dir.join("more.yaml"), "repositories: []\n").unwrap();
     let config = |audit_log: &str| {
         // The test talks to the control API over a Unix socket, so it asks for one only there.
         let control = if cfg!(unix) {
@@ -174,6 +177,33 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         .await
         .expect("the reload never moved the audit log");
     wait_for_text(&dir.join("audit-2.jsonl"), "\"decision\":\"allow\"").await;
+
+    // A change to a file the configuration includes is picked up too: the rule it now holds
+    // comes before the one that let alice fetch, and takes fetching from one repository.
+    let held_back = "git-upload-pack '/up/held-back'";
+    let output = alice.run(held_back, b"").await;
+    assert_eq!(output.exit_status, Some(0), "{output:?}");
+    let more = format!(
+        "repositories:\n  - identities: [alice]\n    \
+         url: \"ssh://git@127.0.0.1:{}/srv/held-back\"\n    \
+         upstream_credential: up\n    fetch: false\n    push: true\n",
+        upstream.addr.port()
+    );
+    std::fs::write(dir.join("more.yaml"), more).unwrap();
+    let refused = async {
+        loop {
+            let output = alice.run(held_back, b"").await;
+            if output.stderr_text().contains("write-only access") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), refused)
+        .await
+        .expect("the change to the included file was never picked up");
+    let output = alice.run(fetch, b"").await;
+    assert_eq!(output.exit_status, Some(0), "{output:?}");
 
     // The metrics the configuration asks for are served, with what happened so far.
     let metrics_addr = started.metrics_listener.as_ref().unwrap().addr;
@@ -241,9 +271,11 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         let at_first = settings(&socket).await;
         assert_eq!(at_first["config_file"], config_path.display().to_string());
         assert_eq!(at_first["identities"]["alice"].as_array().unwrap().len(), 1);
-        assert_eq!(at_first["repositories"].as_array().unwrap().len(), 2);
-        assert_eq!(at_first["repositories"][0]["confirm"], true);
-        assert!(at_first["repositories"][1].get("confirm").is_none());
+        // The rule the included file came to hold is among them, where it is included: first.
+        assert_eq!(at_first["repositories"].as_array().unwrap().len(), 3);
+        assert_eq!(at_first["repositories"][0]["fetch"], false);
+        assert_eq!(at_first["repositories"][1]["confirm"], true);
+        assert!(at_first["repositories"][2].get("confirm").is_none());
         assert_eq!(at_first["rewrites"].as_array().unwrap().len(), 1);
         assert_eq!(
             at_first["upstream_credentials"]["up"]

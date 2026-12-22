@@ -13,21 +13,30 @@ pub fn params(
 ) -> gr_ssh_server::Params {
     // One chain for every rule that names it, as in the configuration.
     let chains: std::collections::BTreeMap<_, _> = config
-        .credentials
+        .upstream_credentials
         .iter()
         .map(|(name, chain)| (name, std::sync::Arc::new(server_chain(chain))))
         .collect();
-    let policy = config.policy.map_credentials(|chain| {
+    let policy = config.policy().map_credentials(|chain| {
         let shared = chains.get(&chain.name).map(std::sync::Arc::clone);
         // A rule's chain is one of the configuration's; a chain from elsewhere stands alone.
         shared.unwrap_or_else(|| std::sync::Arc::new(server_chain(chain)))
     });
+    // A host with no keys said is one nothing is pinned for.
+    let pinned_host_keys = config
+        .hosts
+        .iter()
+        .filter_map(|(host, keys)| {
+            let keys: Vec<_> = keys.iter().map(|key| key.key_data().clone()).collect();
+            Some((host.clone(), Vec1::try_from(keys).ok()?))
+        })
+        .collect();
     gr_ssh_server::Params {
         policy,
         key_exchange: config.key_exchange,
-        pinned_host_keys: config.upstream_host_keys.clone(),
+        pinned_host_keys,
         known_hosts,
-        agent: config.agent.clone(),
+        agent: config.agent.clone().map(Into::into),
         key_files,
         upstream_timeout: config.limits.upstream_timeout,
     }

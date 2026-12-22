@@ -7,11 +7,13 @@ publish = false
 [dependencies]
 gr-atomic-file = { workspace = true }
 gr-config = { workspace = true }
+gr-config-build = { workspace = true }
 gr-policy = { workspace = true }
 
 dirs = { workspace = true }
 dunce = { workspace = true }
 jsonc-parser = { workspace = true, features = ["cst", "serde"] }
+serde = { workspace = true }
 serde-saphyr = { workspace = true, features = ["deserialize"] }
 ssh-key = { workspace = true }
 strum = { workspace = true }

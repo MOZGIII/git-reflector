@@ -21,6 +21,12 @@ On top of the guide:
   `-control-http-types`, don't touch the file system, the
   clock, the environment or the network; the code that uses them does, and passes in what they
   need.
+- A model and what works on it are crates of their own. `gr-config` holds the configuration:
+  one shape for it as a file says it and as the reflector runs by it, and how each key is read.
+  It holds nothing of how the second is made of the first: that is `gr-config-build`, which is
+  given the file, says which other files it wants and gives the configuration, and reads
+  nothing. Reading the files is `gr-config-loader`. A crate that only uses a configuration
+  depends on the model alone.
 - Setup lives in bringup crates. A `-bringup` crate takes configuration types, makes the runtime
   values and spawns the tasks; `gr-bringup` chains the others in startup order. The
   crates that do the work, such as `gr-ssh-server` and `gr-ssh-client`, hold no setup and don't

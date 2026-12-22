@@ -79,7 +79,7 @@ pub enum ReadKeyFileError {
 /// `known_hosts` file if it names one.
 pub fn file_paths(config: &gr_config::Config) -> std::collections::HashSet<std::path::PathBuf> {
     let key_files = config
-        .credentials
+        .upstream_credentials
         .values()
         .flat_map(|chain| chain.credentials.iter())
         .filter_map(|credential| match credential {
@@ -97,7 +97,7 @@ pub fn read_files(
 
     let mut key_files = gr_ssh_client::KeyFiles::new();
     let mut failed = std::collections::HashSet::new();
-    for (name, chain) in &config.credentials {
+    for (name, chain) in &config.upstream_credentials {
         for (index, credential) in chain.credentials.iter().enumerate() {
             let gr_ssh_client_core::Credential::KeyFile(key_file) = credential else {
                 continue;

@@ -821,10 +821,10 @@ fn validate(
     println!(
         "ok: {} identities, {} upstream credentials, {} hosts, {} rewrites, {} repository rules",
         config.identities.len(),
-        config.credentials.len(),
-        config.upstream_host_keys.len(),
-        config.policy.rewrites.len(),
-        config.policy.access.len(),
+        config.upstream_credentials.len(),
+        config.hosts.len(),
+        config.rewrites.len(),
+        config.repositories.len(),
     );
     for warning in warnings {
         println!("warning: {warning}");
@@ -885,10 +885,10 @@ fn check_policy(
     pushed: Option<&PushedRef>,
 ) -> Result<std::process::ExitCode, CheckCommandError> {
     let config = gr_config_loader::load(config_path)?;
-    if !config.identities.contains(identity) {
+    if !config.identities.contains_key(identity) {
         return Err(CheckCommandError::UnknownIdentity(identity.clone()));
     }
-    let policy = &config.policy;
+    let policy = &config.policy();
     let decision = (|| match operation {
         Operation::Read => {
             let (repo, grant) = policy.decide_read(identity, path)?;
@@ -923,8 +923,14 @@ fn check_policy(
         Ok((repo, index, rule)) => {
             println!("ALLOW {identity} {operation} {}", repo.exact_spelling());
             let urls: Vec<String> = rule.urls.iter().map(ToString::to_string).collect();
+            // The rule by where it is written, which for one of an included file is not its
+            // place among all the rules.
+            let origin = config.repositories.get(index).map_or_else(
+                || format!("repositories[{index}]"),
+                |rule| rule.origin.to_string(),
+            );
             println!(
-                "  repositories[{index}]: {}, upstream_credential = {}",
+                "  {origin}: {}, upstream_credential = {}",
                 urls.join(", "),
                 rule.upstream_credential.name
             );
@@ -1024,7 +1030,7 @@ fn print_client_git_config(
     println!(
         "# The client must also trust the reflector's host keys: see `git-reflector host-key`."
     );
-    let rules = gr_client_git_config::instead_of_rules(&config.policy, &base, https);
+    let rules = gr_client_git_config::instead_of_rules(&config.policy(), &base, https);
     for left_out in &rules.left_out {
         println!("# {left_out}");
     }
@@ -1104,7 +1110,7 @@ fn print_agent_keys(
     // The configuration may name the agent; without one, the default agent will do. One that
     // is there and doesn't load is an error: the default agent may not be the one it names.
     let agent = match config_path {
-        Some(path) => gr_config_loader::load(path)?.agent,
+        Some(path) => gr_config_loader::load(path)?.agent.map(Into::into),
         None => None,
     };
     let runtime = tokio::runtime::Runtime::new().map_err(AgentKeysCommandError::Runtime)?;

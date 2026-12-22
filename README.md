@@ -176,6 +176,23 @@ list, `push = ["refs/tags/*", { preset = "branches-only" }]`, the preset's entri
 entry's place, so what comes before them in the list is looked at first. A preset is made of
 entries of its own and names no other. The starter configuration has `branches-only`.
 
+Rules can be kept in other files, which an entry of `repositories` includes:
+
+```toml
+[[repositories]]
+include = "team-a.toml"                 # or a list: ["team-a.toml", "team-b.yaml"]
+```
+
+The rules of an included file go where the entry is, in the file's order, so what is before
+the entry is looked at first and what is after it last. An included file holds `repositories`
+and nothing else: its rules name the identities, credentials and push presets of the
+configuration file. It can include files in turn, eight files deep at most, and a file that
+comes to include itself is refused, with the files that lead there named. A path is relative
+to the file that names it, a file's format is the one its extension names, whichever the
+including file's is, and a change to any of them is picked up as a change to the configuration
+is. `check-policy` names a rule by the file it is written in; the audit log has its place
+among all the rules, in the order they are looked at.
+
 A repository URL is `user@host:path` or `ssh://user@host[:port]/path`; `git+ssh://` and
 `ssh+git://` are read as `ssh://`. In a pattern, `*` in the place of the user matches any
 user: `*@github.com:myorg/*`. The host and the port are always as written.
