@@ -24,6 +24,11 @@ pub use self::unknown_keys::UnknownKeys;
 const AUTH_REJECTION_TIME: gr_nonzero_duration::NonZeroDuration =
     gr_nonzero_duration::NonZeroDuration::from_millis(500).unwrap();
 
+/// How long what a server that is told to stop now cuts off gets to wind down, all of it
+/// together.
+const CUT_OFF_GRACE: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_secs(2).unwrap();
+
 /// How long a session gets to say goodbye: to send its disconnect, and then to end. A client
 /// that stopped reading never lets the disconnect through, so its connection is dropped then.
 const GOODBYE_GRACE: gr_nonzero_duration::NonZeroDuration =
@@ -112,12 +117,26 @@ pub struct ShutdownTokens {
 
     /// Cancelled to stop now, cutting off transfers in progress.
     pub abort: tokio_util::sync::CancellationToken,
+
+    /// By when everything that is cut off is gone, once it is: set by whatever is cut off
+    /// first.
+    cut_off_by: std::sync::Arc<std::sync::OnceLock<tokio::time::Instant>>,
 }
 
 impl ShutdownTokens {
     /// Whether the server is stopping, gracefully or not.
     pub fn is_stopping(&self) -> bool {
         self.drain.is_cancelled() || self.abort.is_cancelled()
+    }
+
+    /// By when what `abort` cuts off is gone. Everything that is cut off, requests and the
+    /// sessions they are on, winds down within one grace period that starts with the first:
+    /// a server that is told to stop now waits that long once, and not once for each thing a
+    /// client that stopped reading holds up.
+    fn cut_off_by(&self) -> tokio::time::Instant {
+        *self
+            .cut_off_by
+            .get_or_init(|| tokio::time::Instant::now() + CUT_OFF_GRACE.get())
     }
 
     /// Resolves once the server is to stop, gracefully or not.
@@ -299,6 +318,7 @@ async fn serve_connection<Log: gr_audit_log::Log>(
     }
     let peer = connection.peer;
     let metrics = std::sync::Arc::clone(&connection.metrics);
+    let shutdown = connection.shutdown.clone();
     let started = tokio::select! {
         started = russh::server::run_stream(config, stream, connection) => started,
         // Dropping the half-set-up session closes the stream.
@@ -339,7 +359,14 @@ async fn serve_connection<Log: gr_audit_log::Log>(
             end(reason).await;
             session.await
         };
-        tokio::time::timeout(GOODBYE_GRACE.get(), said).await.ok()
+        // A session of a server that is cut off has what is left of that one grace period.
+        let by = tokio::time::Instant::now() + GOODBYE_GRACE.get();
+        let by = if shutdown.abort.is_cancelled() {
+            by.min(shutdown.cut_off_by())
+        } else {
+            by
+        };
+        tokio::time::timeout_at(by, said).await.ok()
     };
     let logged_in = tokio::select! {
         result = &mut session => Err(Some(result)),

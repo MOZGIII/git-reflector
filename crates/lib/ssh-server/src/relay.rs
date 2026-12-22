@@ -292,7 +292,7 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
         },
         identity: identity.as_ref(),
         started: std::time::Instant::now(),
-        server_abort: &shutdown.abort,
+        shutdown: &shutdown,
         // Cancelled with the server's own signal, or alone.
         terminate: shutdown.abort.child_token(),
         transfer: None,
@@ -558,8 +558,8 @@ struct Records<'a, Log> {
     /// When the request came in.
     started: std::time::Instant,
 
-    /// Cancelled to cut every request off, as the server stops.
-    server_abort: &'a tokio_util::sync::CancellationToken,
+    /// How the server is told to stop: its `abort` cuts every request off.
+    shutdown: &'a crate::ShutdownTokens,
 
     /// Cancelled to cut this request off, with the others or alone.
     terminate: tokio_util::sync::CancellationToken,
@@ -604,7 +604,7 @@ impl<Log: gr_audit_log::Log> Records<'_, Log> {
 
     /// Whether the request was cut off on its own, and not with the server.
     fn terminated_alone(&self) -> bool {
-        self.terminate.is_cancelled() && !self.server_abort.is_cancelled()
+        self.terminate.is_cancelled() && !self.shutdown.abort.is_cancelled()
     }
 
     /// Why the request is cut off, once its `terminate` is cancelled.
@@ -878,7 +878,13 @@ async fn relay<Log: gr_audit_log::Log>(
         () = abort.cancelled() => {
             // A request that is cut off gets one grace period for all of its winding down,
             // not one for each last message: whoever cut it off waits for no client.
-            wind_down = WindDown::Until(tokio::time::Instant::now() + CLOSE_GRACE.get());
+            // Cut off with the server, it is the server's one grace period, which the session
+            // then has what is left of.
+            wind_down = WindDown::Until(if records.shutdown.abort.is_cancelled() {
+                records.shutdown.cut_off_by()
+            } else {
+                tokio::time::Instant::now() + CLOSE_GRACE.get()
+            });
             // Nothing more goes either way; a push cut off mid-pack leaves the upstream
             // without the update.
             wind_down.wait(up_tx.close()).await;

@@ -1137,10 +1137,15 @@ async fn a_hard_stop_ends_a_transfer_whose_client_stopped_reading() {
     // The client reads nothing from here on.
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     let mut reflector = scenario.reflector;
+    let started = std::time::Instant::now();
     assert!(
         reflector.abort_within(gr_testkit::WAIT_TIMEOUT.get()).await,
         "the reflector didn't stop"
     );
+    // The request and the session it is on wind down within one grace period, of two
+    // seconds, and not one after the other.
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(3), "{took:?}");
     let entry = reflector.audit.wait_for(0).await;
     assert!(
         matches!(&entry.outcome, gr_audit_log::Outcome::Error { reason, .. } if reason.contains("cut off")),
