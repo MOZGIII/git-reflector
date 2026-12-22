@@ -11,6 +11,10 @@
 //! and take their time. Without it, or where there is no Docker, each test says so and passes.
 //! What they test is the workspace's debug build of the binary, which they build anew first,
 //! or the binary `GIT_REFLECTOR_BIN` names.
+//!
+//! A test that can't run in a container, and changes the machine it runs on instead, is asked
+//! for apart from the rest and from every other such test, with a word of its own: see
+//! [`alters_host`].
 
 mod container;
 mod process;
@@ -76,6 +80,25 @@ pub fn flag(name: &'static str) -> bool {
         Ok(on) => on.unwrap_or(false),
         Err(error) => panic!("{name} is to be `true` or `false`: {error}"),
     }
+}
+
+/// Whether a test that changes the machine it runs on was asked for, which it is with the
+/// environment variable `asked_with` set to `true`; says that it wasn't otherwise, for the test
+/// to pass on.
+///
+/// Such a test installs or starts something on the host itself, where no container can stand
+/// in for it, such as a service of the logged-in user. Each has a variable of its own, named
+/// after what it does, as in `GR_E2E_LAUNCHD_SERVICE`: `GR_E2E=true` asks for none of them, and
+/// asking for one asks for no other, so nobody gets their machine changed in a way they didn't
+/// name.
+pub fn alters_host(asked_with: &'static str) -> bool {
+    let asked = flag(asked_with);
+    if !asked {
+        eprintln!(
+            "skipped: this test changes the machine it runs on, and runs with {asked_with}=true"
+        );
+    }
+    asked
 }
 
 /// Waits for `done` to say yes, for [`WAIT`] at most. Returns whether it did.

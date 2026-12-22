@@ -68,6 +68,11 @@ Changes to the server, the upstream client, the configuration, the command line,
 algorithms or keys, the service commands, or how the reflector stops on a signal also need the
 end-to-end tests: `GR_E2E=true cargo test` (Docker required). They run on the host and what they
 test runs in Docker, each test in a throwaway container of its own, so one runs by its name. A
-new scenario is a test in `crates/lib/e2e/tests`. Changes to the service commands also need,
-where a Mac is at hand, the service test against a real launchd, run on the Mac:
-`test/service-macos.sh`.
+new scenario is a test in `crates/lib/e2e/tests`.
+
+An end-to-end test that can't run in a container, and changes the machine it runs on instead,
+never runs on `GR_E2E=true`. Each such test has an environment variable of its own, named after
+what it does, and starts with `gr_e2e::alters_host("GR_E2E_…")`: asking for one asks for no
+other. The ones there are so far are the service tests against a real launchd, which changes
+to the service commands also need where a Mac is at hand: `GR_E2E_LAUNCHD_SERVICE=true cargo
+test`, on the Mac.

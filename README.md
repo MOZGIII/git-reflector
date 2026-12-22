@@ -474,11 +474,15 @@ to be one that runs on Debian. They are in `crates/lib/e2e/tests`:
   stopped starts it, and an install without the option goes back. Its containers boot systemd,
   for which they get `CAP_SYS_ADMIN` and no AppArmor profile.
 
-`test/service-macos.sh [binary]` is the service test against a real launchd, and runs on a Mac,
-as the user who is logged in, with a binary built there. It installs that user's launch agent
-under the reflector's own name, so it refuses to run where one is installed already, keeps its
-configuration and its control socket in a directory of its own under `/tmp`, and takes away
-what it put in place when it ends.
+A test that can't run in a container changes the machine it runs on, and is asked for by
+itself, with a variable of its own: `GR_E2E=true` asks for none of them, and asking for one asks
+for no other. There is one set: `launchd`, the service tests against a real launchd, for a Mac,
+asked for with `GR_E2E_LAUNCHD_SERVICE=true`. They install the launch agent of the user who is
+logged in, under the reflector's own name, so they refuse to run where one is installed
+already, keep their configuration and their control socket in a directory of their own under
+`/tmp`, run one at a time, and each takes away what it put in place when it ends. They cover
+what `service` covers for systemd: install, status, restart, a clean stop, socket activation
+and uninstall.
 
 ## Scope and limits
 
