@@ -75,6 +75,14 @@ impl Path {
         self.0.split('/')
     }
 
+    /// What follows the segments of `prefix` in this path, if it starts with them and goes on.
+    pub fn strip_prefix(&self, prefix: &Self) -> Option<Self> {
+        // The `/` after the prefix keeps it to whole segments, and what is left of a checked
+        // path after one is a run of its segments, so it is a path whenever it isn't empty.
+        let rest = self.0.strip_prefix(&prefix.0)?.strip_prefix('/')?;
+        (!rest.is_empty()).then(|| Self(rest.to_owned()))
+    }
+
     /// The segments of `self`, then those of `rest`.
     pub fn join(&self, rest: &Self) -> Self {
         Self(format!("{}/{}", self.0, rest.0))
@@ -144,6 +152,19 @@ mod tests {
     /// Parses `s`, which the test expects to be valid.
     fn url(s: &str) -> crate::Url {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn a_path_less_its_first_segments() {
+        let path = |s: &str| s.parse::<super::Path>().unwrap();
+        let rest = |whole: &str, prefix: &str| path(whole).strip_prefix(&path(prefix));
+        assert_eq!(rest("a/b/c", "a"), Some(path("b/c")));
+        assert_eq!(rest("a/b/c", "a/b"), Some(path("c")));
+        // Whole segments only, and something has to be left.
+        assert_eq!(rest("ab/c", "a"), None);
+        assert_eq!(rest("a/b", "a/b"), None);
+        assert_eq!(rest("a/b", "b"), None);
+        assert_eq!(rest("a", "a/b"), None);
     }
 
     #[test]

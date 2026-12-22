@@ -41,7 +41,6 @@ pub(crate) fn resolve(
     request: &crate::RequestPath,
 ) -> Result<gr_repo_url::Url, ResolveError> {
     let (path, git_suffix) = (request.path(), request.git_suffix());
-    let segments: Vec<&str> = path.segments().collect();
     rewrites
         .iter()
         .find_map(|rewrite| match rewrite {
@@ -53,14 +52,10 @@ pub(crate) fn resolve(
                 path: rewrite_path,
                 url,
             } => {
-                let prefix: Vec<&str> = rewrite_path
-                    .as_ref()
-                    .map(|p| p.segments().collect())
-                    .unwrap_or_default();
-                let rest = segments.strip_prefix(prefix.as_slice())?;
-                // `rest` is a run of segments `path` already checked, so it parses whenever it
-                // isn't empty.
-                let rest: gr_repo_url::url::Path = rest.join("/").parse().ok()?;
+                let rest = match rewrite_path {
+                    Some(prefix) => path.strip_prefix(prefix)?,
+                    None => path.clone(),
+                };
                 Some(url.join(&rest, git_suffix))
             }
         })
