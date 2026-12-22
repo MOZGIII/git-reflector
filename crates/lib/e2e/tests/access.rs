@@ -341,6 +341,49 @@ fn a_signed_push_goes_by_the_rules_too() {
 }
 
 #[test]
+fn on_the_host_the_upstreams_keys_reach_the_worlds_repositories_and_nothing_else() {
+    let Some(world) = gr_e2e::World::start() else {
+        return;
+    };
+    if !world.is_host() {
+        eprintln!(
+            "skipped: in a container the upstream has a user of its own, with nothing but the \
+             world's repositories to reach"
+        );
+        return;
+    }
+    // On the host the upstream logs its keys in as the user who runs the tests, so what the
+    // keys get is held to git, for the repositories of this world.
+    let backend = world.in_repository("myorg/backend", "");
+    let backend = backend.trim_end_matches('/');
+    let refs = world
+        .upstream_ssh("deploy", &[&format!("git-upload-pack '{backend}'")])
+        .run();
+    assert!(refs.stdout.contains("refs/heads/main"), "{}", refs.text());
+    let refused = "only git, for the repositories of this test";
+    let elsewhere = format!("git-upload-pack '{}'", world.at("seed"));
+    let climbing = format!("git-upload-pack '{backend}/../../../seed'");
+    for (what, command) in [
+        ("a repository that isn't the world's", elsewhere.as_str()),
+        ("a path that climbs out of the world's", climbing.as_str()),
+        (
+            "a repository somewhere else on the host",
+            "git-upload-pack '/tmp'",
+        ),
+        ("another command", "cat /etc/hostname"),
+        ("a command after git's", "git-upload-pack '/tmp'; id"),
+    ] {
+        world
+            .upstream_ssh("deploy", &[command])
+            .denied(what, refused);
+    }
+    world.upstream_ssh("deploy", &[]).denied("a shell", refused);
+    world
+        .upstream_ssh("alice", &["git-upload-pack '/tmp'"])
+        .denied("a key the upstream doesn't let in", "Permission denied");
+}
+
+#[test]
 fn nothing_but_git_is_served() {
     let Some(world) = gr_e2e::World::start() else {
         return;
@@ -368,11 +411,10 @@ fn nothing_but_git_is_served() {
         "port forwarding",
         ["prohibited", "failed"],
     );
+    // With the same options as every other client, so with nothing of the user's.
     let sftp = format!(
-        "echo ls | sftp -b - -i {key} -o IdentitiesOnly=yes -o UserKnownHostsFile={known} \
-         -o BatchMode=yes -P {port} git@127.0.0.1",
-        key = world.at("alice"),
-        known = world.at("client_known_hosts"),
+        "echo ls | sftp -b - {options} -P {port} git@127.0.0.1",
+        options = world.ssh_options("alice").join(" "),
         port = reflector.port,
     );
     fails_saying(

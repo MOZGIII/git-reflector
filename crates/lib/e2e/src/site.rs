@@ -6,9 +6,15 @@ pub enum Place {
     /// In this container, by `docker exec`.
     Container(String),
 
-    /// On the host, as a process of the test program's own, with this directory to keep
-    /// what it needs in.
-    Host(String),
+    /// On the host, as a process of the test program's own.
+    Host {
+        /// A directory to keep what running programs there needs in.
+        scratch: String,
+
+        /// The directory the programs have as their home, in place of the user's own; none
+        /// for the programs of a test that is about the user's own home.
+        home: Option<String>,
+    },
 }
 
 impl Place {
@@ -16,7 +22,7 @@ impl Place {
     pub fn scratch(&self) -> &str {
         match self {
             Self::Container(_) => "/tmp",
-            Self::Host(dir) => dir,
+            Self::Host { scratch, .. } => scratch,
         }
     }
 }
@@ -41,9 +47,28 @@ impl Site {
         }
     }
 
+    /// The host itself as a site for a test that is about the user's own home, and so runs
+    /// its programs with that home: one that can't run in a container. The directory `scratch`
+    /// there is for what running programs needs.
+    pub fn host(scratch: &str) -> Self {
+        Self::new(Place::Host {
+            scratch: scratch.to_owned(),
+            home: None,
+        })
+    }
+
+    /// The host itself as a site whose programs have the directory `dir` for everything of
+    /// theirs, their home included, and nothing of the user's.
+    pub(crate) fn host_in(dir: &str) -> Self {
+        Self::new(Place::Host {
+            scratch: dir.to_owned(),
+            home: Some(format!("{dir}/home")),
+        })
+    }
+
     /// Whether the site is the host itself.
     pub fn is_host(&self) -> bool {
-        matches!(self.place, Place::Host(_))
+        matches!(self.place, Place::Host { .. })
     }
 
     /// The next number of what is started at the site.
@@ -62,17 +87,22 @@ impl Site {
         self.program("bash").args(["-c", script])
     }
 
-    /// `script`, to be run by `bash` at the site and ended if it takes longer than `seconds`.
+    /// `script`, to be run by `bash` at the site and ended, with everything it started, if it
+    /// takes longer than `seconds`.
     pub fn sh_within(&self, seconds: u32, script: &str) -> crate::Run {
-        // `timeout` isn't everywhere; perl is, and its alarm outlives the `exec`.
-        self.program("perl").args([
-            "-e",
-            "alarm shift; exec @ARGV or die",
-            &seconds.to_string(),
-            "bash",
-            "-c",
-            script,
-        ])
+        // `timeout` isn't everywhere, and perl is. The script runs in a process group of its
+        // own, which is what is ended.
+        let limited = indoc::indoc! {r#"
+            my $seconds = shift;
+            my $pid = fork;
+            if (!$pid) { setpgrp(0, 0); exec @ARGV or die }
+            $SIG{ALRM} = sub { kill "KILL", -$pid; exit 124 };
+            alarm $seconds;
+            waitpid $pid, 0;
+            exit($? >> 8 || ($? & 127 ? 1 : 0));
+        "#};
+        self.program("perl")
+            .args(["-e", limited, &seconds.to_string(), "bash", "-c", script])
     }
 
     /// Writes `text` to the file at `path` at the site.

@@ -1,18 +1,32 @@
 #!/usr/bin/env bash
-# Sets a world up on the host itself, in the directory $W and nowhere else, as the user who
-# runs it and without root: the upstream's repositories and its sshd, on port $PORT of
-# 127.0.0.1, the agent with two keys, one the upstream lets in and one it doesn't know, and the
-# clients' keys. The sshd lets in only the keys made here, each for git and nothing else. It
-# prints the two fingerprints, the first of the key the upstream lets in.
+# Makes the files of a world on the host itself, in the directory $W and nowhere else, as the
+# user who runs it and without root: the upstream's repositories, the configuration of its
+# sshd, for port $PORT of 127.0.0.1, and the keys of the upstream, the agent and the clients.
+# It starts nothing: the world starts the sshd and the agent, and ends them. It prints two
+# fingerprints: of the agent's key that the upstream lets in, and of the one it doesn't know.
 set -eu
 cd "$W"
 for key in up_hostkey host_key_in_agent other_agent_key deploy alice bob rogue; do
   ssh-keygen -q -t ed25519 -N '' -C "$key" -f "$key"
 done
-# Whoever logs in with one of these keys gets git and nothing else, as a user whose shell is
-# git-shell would. The variable is for sshd to fill in.
-# shellcheck disable=SC2016
-only_git='command="git-shell -c \"$SSH_ORIGINAL_COMMAND\"",restrict'
+
+# Whoever logs in with one of the keys the upstream lets in gets git, for the repositories of
+# this world, and nothing else: no other command, and no other repository of the user's.
+cat > only-git <<END
+#!/bin/sh
+case "\$SSH_ORIGINAL_COMMAND" in
+  *..*|*"'"*"'"*"'"*) allowed=no ;;
+  "git-upload-pack '$W/git/"*"'"|"git-receive-pack '$W/git/"*"'"|"git-upload-archive '$W/git/"*"'") allowed=yes ;;
+  *) allowed=no ;;
+esac
+if [ "\$allowed" != yes ]; then
+  echo "only git, for the repositories of this test, is served here" >&2
+  exit 1
+fi
+exec git-shell -c "\$SSH_ORIGINAL_COMMAND"
+END
+chmod 700 only-git
+only_git="command=\"$W/only-git\",restrict"
 { echo "$only_git $(cat host_key_in_agent.pub)"; echo "$only_git $(cat deploy.pub)"; } > authorized_keys
 chmod 600 authorized_keys
 
@@ -31,27 +45,27 @@ HOOK
 chmod 755 "$W/git/myorg/backend.git/hooks/pre-receive"
 
 # Nothing of the system's sshd is used or changed: this one has its own configuration, host
-# key and list of keys, all in $W, and its process id there, for the world to end it by.
+# key and list of keys, all in $W, which is its user's alone.
 cat > up_sshd <<END
 Port $PORT
 ListenAddress 127.0.0.1
 HostKey $W/up_hostkey
-PidFile $W/up_sshd.pid
+PidFile none
 AuthorizedKeysFile $W/authorized_keys
 StrictModes no
 UsePAM no
+PubkeyAuthentication yes
 PasswordAuthentication no
 KbdInteractiveAuthentication no
+HostbasedAuthentication no
 AllowUsers $(id -un)
+AllowTcpForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTunnel no
 AcceptEnv GIT_PROTOCOL
 LogLevel ERROR
 END
-sshd=$(command -v sshd || echo /usr/sbin/sshd)
-"$sshd" -f "$W/up_sshd" -E "$W/up_sshd.log"
-
-eval "$(ssh-agent -s -a "$W/agent.sock")" >/dev/null
-echo "$SSH_AGENT_PID" > agent.pid
-ssh-add -q other_agent_key host_key_in_agent
 mkdir -p reflector home-alice home-bob home-rogue
 echo "[127.0.0.1]:$PORT $(cut -d' ' -f1,2 up_hostkey.pub)" > reflector/known_hosts
 ssh-keygen -lf host_key_in_agent.pub | cut -d' ' -f2

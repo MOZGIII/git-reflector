@@ -118,14 +118,25 @@ impl Run {
                 command.arg(container).args(&self.args);
                 command
             }
-            crate::site::Place::Host(_) => {
+            crate::site::Place::Host { home, .. } => {
                 let (program, args) = self.args.split_first().expect("a program to run");
                 let mut command = std::process::Command::new(program);
                 command.args(args);
-                // Nothing of the user's own reaches what the tests run: not their agent, and
-                // not their settings for git.
-                for theirs in ["SSH_AUTH_SOCK", "GIT_CONFIG_COUNT", "XDG_CONFIG_HOME"] {
-                    command.env_remove(theirs);
+                // Of the environment the tests were started in, a program gets what it takes
+                // to run at all, and nothing else: not the user's agent, and not their
+                // settings for git, or anything else that says where to find what is theirs.
+                command.env_clear();
+                for kept in ["PATH", "USER", "LOGNAME", "TMPDIR"] {
+                    if let Ok(Some(value)) = envfury::maybe::<String>(kept) {
+                        command.env(kept, value);
+                    }
+                }
+                let home = match home {
+                    Some(home) => Some(home.clone()),
+                    None => envfury::maybe::<String>("HOME").ok().flatten(),
+                };
+                if let Some(home) = home {
+                    command.env("HOME", home);
                 }
                 command.envs(self.env.iter().map(|(key, value)| (key, value)));
                 command

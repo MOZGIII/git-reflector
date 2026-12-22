@@ -59,13 +59,8 @@ const SETUP: &str = include_str!("world-setup.sh");
 /// Sets the same up on the host, in the directory `$W` and nowhere else.
 const HOST_SETUP: &str = include_str!("host-world-setup.sh");
 
-/// Ends what a world on the host started, and takes its directory away.
-const HOST_TEARDOWN: &str = indoc::indoc! {r#"
-    for started in "$0/up_sshd.pid" "$0/agent.pid"; do
-      [ -s "$started" ] && kill "$(cat "$started")" 2>/dev/null
-    done
-    rm -rf "$0"
-"#};
+/// Stands by a world on the host, and takes it away if its test goes without doing so.
+const HOST_WATCH: &str = include_str!("host-world-watch.sh");
 
 /// Numbers the worlds this test program has on the host, for their directories.
 static HOST_WORLDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -105,6 +100,9 @@ pub struct World {
 
     /// The fingerprint of the agent's key that the upstream doesn't know.
     pub other_agent_key: String,
+
+    /// Whether the world's first reflector is still to be started.
+    first_reflector: std::sync::atomic::AtomicBool,
 }
 
 /// Where a world is.
@@ -114,20 +112,59 @@ enum Home {
     Container(Container),
 
     /// On the host, in the world's directory.
-    Host(Site),
+    Host(HostWorld),
 }
 
-impl Drop for World {
+/// What a world on the host has there: its directory, and the programs it started. They go
+/// with it: the programs are ended, and the directory is taken away.
+#[derive(Debug)]
+struct HostWorld {
+    /// The host as a place programs run in, with the world's directory for all of theirs.
+    site: Site,
+
+    /// The world's directory.
+    dir: String,
+
+    /// The upstream's `sshd` and the agent.
+    daemons: Vec<Held>,
+}
+
+impl Drop for HostWorld {
     fn drop(&mut self) {
-        // A container goes by itself. On the host, what the world started is ended and its
-        // directory taken away.
-        if let Home::Host(site) = &self.home {
-            let _ = site
-                .program("sh")
-                .args(["-c", HOST_TEARDOWN, &self.dir])
-                .run();
+        for daemon in &mut self.daemons {
+            daemon.kill();
         }
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+/// Which of the end-to-end tests were asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// None.
+    Nothing,
+
+    /// Those that run in Docker.
+    InDocker,
+
+    /// Those that need a world and nothing else, with it on the host.
+    OnHost,
+}
+
+/// Which of the end-to-end tests were asked for, as the environment said when it was first
+/// looked at.
+#[track_caller]
+pub(crate) fn asked() -> Asked {
+    static ASKED: std::sync::OnceLock<Asked> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| match (flag(IN_DOCKER), flag(ON_HOST)) {
+        (true, true) => panic!(
+            "{IN_DOCKER} and {ON_HOST} are both on: the tests run in Docker or on the host, and \
+             it has to be said which"
+        ),
+        (true, false) => Asked::InDocker,
+        (false, true) => Asked::OnHost,
+        (false, false) => Asked::Nothing,
+    })
 }
 
 /// A world is a site, with more in it: what a test does at a site, it does in a world.
@@ -137,15 +174,26 @@ impl std::ops::Deref for World {
     fn deref(&self) -> &Site {
         match &self.home {
             Home::Container(container) => container,
-            Home::Host(site) => site,
+            Home::Host(host) => &host.site,
         }
     }
 }
 
-/// A port on 127.0.0.1 of the host that nothing listens on right now.
+/// A port on 127.0.0.1 of the host that nothing listens on right now, and that no world of
+/// this test program was given before.
 fn free_port() -> u16 {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("binding a free port");
-    listener.local_addr().expect("the port's address").port()
+    static GIVEN: std::sync::Mutex<std::collections::BTreeSet<u16>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut given = GIVEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    loop {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("binding a free port");
+        let port = listener.local_addr().expect("the port's address").port();
+        if given.insert(port) {
+            return port;
+        }
+    }
 }
 
 /// Whether the environment variable `name`, a switch, is on: `true` is, and `false` or none
@@ -202,14 +250,10 @@ impl World {
     /// Docker is there, or on the host with `GR_E2E_ON_HOST=true`. Says why not otherwise, for
     /// a test to pass on.
     pub fn start() -> Option<Self> {
-        match (flag(IN_DOCKER), flag(ON_HOST)) {
-            (true, true) => panic!(
-                "{IN_DOCKER} and {ON_HOST} are both on: the tests run in Docker or on the host, \
-                 and it has to be said which"
-            ),
-            (false, true) => Some(Self::on_host()),
+        match asked() {
+            Asked::OnHost => Some(Self::on_host()),
             // Says so itself where it has nothing to run in.
-            (_, false) => Self::in_container(),
+            Asked::InDocker | Asked::Nothing => Self::in_container(),
         }
     }
 
@@ -228,6 +272,7 @@ impl World {
             metrics_port: 9464,
             agent_key: fingerprints.next().expect("a fingerprint").to_owned(),
             other_agent_key: fingerprints.next().expect("a fingerprint").to_owned(),
+            first_reflector: std::sync::atomic::AtomicBool::new(true),
             home: Home::Container(container),
         })
     }
@@ -237,43 +282,99 @@ impl World {
         let bin = host_bin().canonicalize().expect("the binary's path");
         let number = HOST_WORLDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // A short path: the agent's and the control API's sockets go under it, and a socket's
-        // path has to fit in about a hundred bytes. Whole, with symlinks followed, as the
-        // reflector names its files.
+        // path has to fit in about a hundred bytes.
         let dir = format!("/tmp/gr-e2e-{}-{number}", std::process::id());
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("making the world's directory");
+        // Made here, for the user alone, and never taken over: a directory of that name that
+        // is there already is somebody else's, and the keys the upstream lets in go in it.
+        #[cfg_attr(
+            not(unix),
+            expect(unused_mut, reason = "only Unix has a mode to make it with")
+        )]
+        let mut made = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
+        if let Err(error) = made.create(&dir) {
+            panic!("making the world's directory {dir}, which is to be new: {error}");
+        }
+        // Whole, with symlinks followed, as the reflector names its files.
         let dir = std::path::Path::new(&dir)
             .canonicalize()
             .expect("the world's directory")
             .display()
             .to_string();
-        let site = Site::new(site::Place::Host(dir.clone()));
+        // From here on the directory, and what is started in it, goes with this.
+        let mut host = HostWorld {
+            site: Site::host_in(&dir),
+            dir: dir.clone(),
+            daemons: Vec::new(),
+        };
+        std::fs::create_dir(format!("{dir}/home")).expect("making the programs' home");
+        let site = &host.site;
         let user = site
             .program("id")
             .arg("-un")
             .ok("asking who runs the tests");
-        // From here on the world takes away what the setup started, however it goes.
-        let mut world = Self {
+        let upstream_port = free_port();
+        let fingerprints = site
+            .sh(HOST_SETUP)
+            .env("W", &dir)
+            .env("PORT", &upstream_port.to_string())
+            .ok("setting the world up on the host");
+        let mut fingerprints = fingerprints.lines();
+        let agent_key = fingerprints.next().expect("a fingerprint").to_owned();
+        let other_agent_key = fingerprints.next().expect("a fingerprint").to_owned();
+
+        // The upstream's sshd and the agent run as programs of the test's own, not as daemons
+        // of their own: what ends the test from a terminal ends them with it.
+        let sshd = site
+            .sh("exec \"$(command -v sshd || echo /usr/sbin/sshd)\" -D -e -f \"$0\"")
+            .arg(format!("{dir}/up_sshd"))
+            .hold();
+        let agent_socket = format!("{dir}/agent.sock");
+        let agent = site
+            .program("ssh-agent")
+            .args(["-D", "-a", &agent_socket])
+            .hold();
+        // And if the test is killed outright, what stands by takes the world away.
+        site.program("sh")
+            .args([
+                "-c",
+                "\"$@\" </dev/null >/dev/null 2>&1 &",
+                "sh",
+                "sh",
+                "-c",
+                HOST_WATCH,
+            ])
+            .args(["sh", &std::process::id().to_string(), &dir])
+            .ok("starting what stands by the world");
+        host.daemons.extend([sshd, agent]);
+        let site = &host.site;
+        assert!(
+            wait_for(|| site.listens(upstream_port)),
+            "the upstream's sshd didn't come up:\n{}",
+            host.daemons[0].stderr()
+        );
+        assert!(
+            wait_for(|| site.test(&format!("-S {agent_socket}"))),
+            "the agent didn't come up"
+        );
+        site.sh("cd \"$0\" && ssh-add -q other_agent_key host_key_in_agent")
+            .arg(&dir)
+            .env("SSH_AUTH_SOCK", &agent_socket)
+            .ok("giving the agent its keys");
+        Self {
             repositories: format!("{dir}/git"),
             bin: bin.display().to_string(),
             upstream_user: user.trim().to_owned(),
-            upstream_port: free_port(),
+            upstream_port,
             listen_port: free_port(),
             metrics_port: free_port(),
-            agent_key: String::new(),
-            other_agent_key: String::new(),
-            home: Home::Host(site),
+            agent_key,
+            other_agent_key,
+            first_reflector: std::sync::atomic::AtomicBool::new(true),
+            home: Home::Host(host),
             dir,
-        };
-        let fingerprints = world
-            .sh(HOST_SETUP)
-            .env("W", &world.dir)
-            .env("PORT", &world.upstream_port.to_string())
-            .ok("setting the world up on the host");
-        let mut fingerprints = fingerprints.lines();
-        world.agent_key = fingerprints.next().expect("a fingerprint").to_owned();
-        world.other_agent_key = fingerprints.next().expect("a fingerprint").to_owned();
-        world
+        }
     }
 
     /// The path in the world of `name` in the directory the test's files are in.
@@ -295,19 +396,19 @@ impl World {
         format!("{}/{name}.git/{file}", self.repositories)
     }
 
-    /// A port on 127.0.0.1 of the world that nothing listens on, for what the test starts
-    /// next.
-    pub(crate) fn port(&self) -> u16 {
-        match &self.home {
+    /// A port on 127.0.0.1 of the world for the reflector the test starts next: the one the
+    /// configuration the tests start from names for the world's first, and one nothing
+    /// listens on for each after it.
+    pub(crate) fn reflector_port(&self) -> u16 {
+        let first = self
+            .first_reflector
+            .swap(false, std::sync::atomic::Ordering::Relaxed);
+        match (&self.home, first) {
+            (_, true) => self.listen_port,
             // A container has its ports to itself.
-            Home::Container(container) => 2223 + container.next(),
-            Home::Host(_) => free_port(),
+            (Home::Container(container), false) => 2223 + container.next(),
+            (Home::Host(_), false) => free_port(),
         }
-    }
-
-    /// The port the configuration the tests start from has the reflector listen on.
-    pub(crate) fn listen_port(&self) -> u16 {
-        self.listen_port
     }
 
     /// The binary under test, as the world has it.
@@ -474,13 +575,15 @@ impl World {
 
     /// The options every client `ssh` runs with as `who`: that key and no other, and the
     /// reflectors' host keys.
-    fn ssh_options(&self, who: &str) -> Vec<String> {
+    pub fn ssh_options(&self, who: &str) -> Vec<String> {
         vec![
             // Nothing of the user's own: not their settings for ssh, and not their agent.
             "-F".to_owned(),
             "/dev/null".to_owned(),
             "-o".to_owned(),
             "IdentityAgent=none".to_owned(),
+            "-o".to_owned(),
+            "GlobalKnownHostsFile=/dev/null".to_owned(),
             "-i".to_owned(),
             self.at(who),
             "-o".to_owned(),
@@ -522,6 +625,37 @@ impl World {
             .args(args.iter().filter(|arg| arg.starts_with('-')))
             .arg("git@127.0.0.1")
             .args(args.iter().filter(|arg| !arg.starts_with('-')))
+    }
+
+    /// Stock `ssh` straight to the upstream, not through a reflector, logging in with the key
+    /// `key` and asking for `command`, or for a shell if there is none.
+    pub fn upstream_ssh(&self, key: &str, command: &[&str]) -> Run {
+        self.program("ssh")
+            .args([
+                "-F",
+                "/dev/null",
+                "-o",
+                "IdentityAgent=none",
+                "-o",
+                "IdentitiesOnly=yes",
+            ])
+            .args([
+                "-o",
+                "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "BatchMode=yes",
+            ])
+            .arg("-o")
+            .arg(format!(
+                "UserKnownHostsFile={}",
+                self.at("reflector/known_hosts")
+            ))
+            .arg("-i")
+            .arg(self.at(key))
+            .arg("-p")
+            .arg(self.upstream_port.to_string())
+            .arg(format!("{}@127.0.0.1", self.upstream_user))
+            .args(command)
     }
 
     /// A bare `git-upload-pack` of `path` on `reflector` as `who`. With nothing on its input

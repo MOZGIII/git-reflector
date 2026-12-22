@@ -157,7 +157,7 @@ impl Container {
     /// the tests were asked for and Docker is there; says why not otherwise, for a test to
     /// pass on.
     pub fn start(image: &Image, options: &[&str], command: &[&str]) -> Option<Self> {
-        if !crate::flag(crate::IN_DOCKER) {
+        if crate::asked() != crate::Asked::InDocker {
             eprintln!("skipped: the end-to-end tests run with GR_E2E=true, in Docker");
             return None;
         }
