@@ -219,7 +219,6 @@ pub struct Settings {
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
-#[serde(deny_unknown_fields)]
 pub struct Host {
     /// Whether repository paths match regardless of case there; they don't if absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -271,7 +270,6 @@ pub enum Significance {
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
-#[serde(deny_unknown_fields)]
 pub struct Credential {
     /// `*` for any key in the agent, or the `SHA256:` fingerprint of one key.
     #[serde(default, skip_serializing_if = "Option::is_none")]

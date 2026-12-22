@@ -332,8 +332,7 @@
               "null"
             ]
           }
-        },
-        "additionalProperties": false
+        }
       },
       "Ending": {
         "description": "How a transfer ended.",
@@ -528,8 +527,7 @@
               }
             ]
           }
-        },
-        "additionalProperties": false
+        }
       },
       "InstanceId": {
         "description": "Names one run of the reflector. Revisions and transfer names of two runs have nothing to do\nwith each other, so a client that sees another instance drops what it held.",

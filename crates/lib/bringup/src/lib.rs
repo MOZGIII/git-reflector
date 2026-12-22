@@ -185,7 +185,7 @@ impl ConfigReload {
                 .collect();
             unknown_keys.forget_known(&known);
         }
-        let settings = gr_control_settings::view(&self.config_path, file);
+        let settings = gr_control_bringup::settings(&self.config_path, file);
         if let Err(error) = state.apply(gr_control_state::Change::SettingsChanged { settings }) {
             tracing::error!("the settings didn't fit the state: {error}");
         }

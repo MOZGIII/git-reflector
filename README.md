@@ -38,7 +38,8 @@ git clone ssh://git@gw:2222/github/myorg/backend
   between reloads.
 - **Audit log.** One JSON line per request.
 - **Metrics.** For Prometheus, on a listener of its own, off unless asked for.
-- **Control API.** What it is doing now, and ending a transfer, over HTTP on a local socket.
+- **Control API.** What it is doing now, ending a transfer, and confirming requests that a rule
+  wants confirmed, over HTTP on a local socket.
 
 ## Quick start
 

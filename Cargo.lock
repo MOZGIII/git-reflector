@@ -1007,7 +1007,6 @@ dependencies = [
  "gr-config-reload",
  "gr-config-reload-bringup",
  "gr-control-bringup",
- "gr-control-settings",
  "gr-control-socket",
  "gr-control-state",
  "gr-control-store",
@@ -1108,6 +1107,7 @@ dependencies = [
 name = "gr-control-bringup"
 version = "0.1.0"
 dependencies = [
+ "gr-config",
  "gr-control-http",
  "gr-control-prompts",
  "gr-control-socket",
@@ -1120,6 +1120,7 @@ dependencies = [
  "rand",
  "thiserror",
  "tokio",
+ "toml",
  "tracing",
 ]
 
@@ -1187,15 +1188,6 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "gr-control-settings"
-version = "0.1.0"
-dependencies = [
- "gr-config",
- "gr-control-state",
- "toml",
 ]
 
 [[package]]

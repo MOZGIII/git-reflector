@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+gr-config = { workspace = true }
 gr-control-http = { workspace = true }
 gr-control-prompts = { workspace = true }
 gr-control-socket = { workspace = true }
@@ -19,6 +20,9 @@ rand = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
 tracing = { workspace = true }
+
+[dev-dependencies]
+toml = { workspace = true }
 
 [lints]
 workspace = true
