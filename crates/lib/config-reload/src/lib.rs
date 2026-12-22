@@ -89,6 +89,10 @@ pub async fn on_changes<Reload: self::Reload>(reload: std::sync::Arc<Reload>) {
     };
     let mut watched_dirs: std::collections::HashSet<std::path::PathBuf> =
         std::collections::HashSet::new();
+    // What the files were when what is in use was read from them. An event is a reason to
+    // look, and no more: some systems report what happened shortly before a watch was set,
+    // which is no change to what was read.
+    let mut loaded = WatchedFiles::of(reload.files()).states();
     loop {
         let files = WatchedFiles::of(reload.files());
         // Every directory is watched afresh: one deleted and made again, or renamed, is another
@@ -144,10 +148,18 @@ pub async fn on_changes<Reload: self::Reload>(reload: std::sync::Arc<Reload>) {
                 },
             }
         }
+        let before = WatchedFiles::of(reload.files());
+        if before.states() == loaded {
+            tracing::debug!("the configuration is as it was read: not reloading it");
+            continue;
+        }
         tracing::info!("the configuration changed: reloading it");
+        // As the files were when the load began: what changes while it reads them is a change
+        // to look at the next time.
+        loaded = before.states();
         // Where the files led when the load began: if a swap lands while it reads them, what it
         // read may already be old, so the files are read again.
-        let before = WatchedFiles::of(reload.files()).resolved;
+        let before = before.resolved;
         reload.reload().await;
         let after = WatchedFiles::of(reload.files()).resolved;
         if before
@@ -157,6 +169,38 @@ pub async fn on_changes<Reload: self::Reload>(reload: std::sync::Arc<Reload>) {
             tracing::info!("the configuration changed while it was read: reloading it again");
             reload.reload().await;
         }
+    }
+}
+
+/// What tells one state of a file from another without reading it: a file that was written,
+/// replaced, or made readable or unreadable has another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stamp {
+    /// When it was last written.
+    modified: Option<std::time::SystemTime>,
+
+    /// How long it is.
+    len: u64,
+
+    /// Which file it is, and who may read it, where the system says.
+    #[cfg(unix)]
+    identity: (u64, u64, u32),
+}
+
+impl Stamp {
+    /// The stamp of the file at `path`, symlinks followed, if there is one.
+    fn of(path: &std::path::Path) -> Option<Self> {
+        let found = std::fs::metadata(path).ok()?;
+        Some(Self {
+            modified: found.modified().ok(),
+            len: found.len(),
+            #[cfg(unix)]
+            identity: (
+                std::os::unix::fs::MetadataExt::dev(&found),
+                std::os::unix::fs::MetadataExt::ino(&found),
+                std::os::unix::fs::MetadataExt::mode(&found),
+            ),
+        })
     }
 }
 
@@ -178,6 +222,17 @@ impl WatchedFiles {
             })
             .collect();
         Self { resolved }
+    }
+
+    /// Where each file leads and what it is now, by the path it is named by.
+    fn states(
+        &self,
+    ) -> std::collections::HashMap<std::path::PathBuf, (Option<std::path::PathBuf>, Option<Stamp>)>
+    {
+        self.resolved
+            .iter()
+            .map(|(path, target)| (path.clone(), (target.clone(), Stamp::of(path))))
+            .collect()
     }
 
     /// The files by both their names: as named, and as resolved.
@@ -301,10 +356,6 @@ mod tests {
 
     /// Watches the file at `config_path`, and returns what sees each reload.
     async fn watch(config_path: &std::path::Path) -> tokio::sync::watch::Receiver<Option<u16>> {
-        // On macOS, FSEvents also reports changes made shortly before a watch was set, and a
-        // test's own setup would then count as a change. The wait lets them pass first.
-        #[cfg(target_os = "macos")]
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         let (ports, reloads) = tokio::sync::watch::channel(None);
         let reload = std::sync::Arc::new(FileReload {
             path: config_path.to_owned(),
