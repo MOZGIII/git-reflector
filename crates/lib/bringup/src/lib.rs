@@ -186,14 +186,11 @@ impl ConfigReload {
             .values()
             .flatten()
             .filter_map(|line| ssh_key::PublicKey::from_openssh(line.trim()).ok())
-            .map(|key| key.fingerprint(ssh_key::HashAlg::Sha256).to_string())
+            .map(|key| key.fingerprint(ssh_key::HashAlg::Sha256))
             .collect();
         control.unknown_keys.forget_known(&known);
         let settings = gr_control_bringup::settings(&self.config_path, file);
-        let change = gr_control_state::Change::SettingsChanged { settings };
-        if let Err(error) = control.store.apply(change) {
-            tracing::error!("the settings didn't fit the state: {error}");
-        }
+        control.store.set_settings(settings);
     }
 
     /// Counts a reload that ended now as `outcome` says.

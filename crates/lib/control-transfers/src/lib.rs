@@ -115,10 +115,9 @@ impl gr_ssh_server::Activity for Transfers {
         Box::new(Running {
             shared,
             id,
-            progress: std::sync::Mutex::new(Progress {
+            progress: std::sync::Mutex::new(Progress::Running {
                 relayed: gr_control_state::RelayedBytes::default(),
                 told_at: std::time::Instant::now(),
-                ended: false,
             }),
         })
     }
@@ -139,15 +138,18 @@ struct Running {
 
 /// How far a transfer is, and how much of that the state has.
 #[derive(Debug)]
-struct Progress {
-    /// What has gone either way.
-    relayed: gr_control_state::RelayedBytes,
+enum Progress {
+    /// The transfer goes on.
+    Running {
+        /// What has gone either way.
+        relayed: gr_control_state::RelayedBytes,
 
-    /// When the state last got `relayed`.
-    told_at: std::time::Instant,
+        /// When the state last got `relayed`.
+        told_at: std::time::Instant,
+    },
 
-    /// Whether the transfer has ended, and the state lost it.
-    ended: bool,
+    /// The transfer has ended, and the state lost it.
+    Ended,
 }
 
 impl Running {
@@ -161,13 +163,14 @@ impl Running {
     /// Ends the transfer as `ending` says, unless it has ended already.
     fn end(&self, ending: gr_control_state::Ending) {
         let mut progress = self.progress();
-        if std::mem::replace(&mut progress.ended, true) {
+        let Progress::Running { relayed, .. } = std::mem::replace(&mut *progress, Progress::Ended)
+        else {
             return;
-        }
+        };
         self.shared.terminate().remove(&self.id);
         self.shared.apply(gr_control_state::Change::TransferEnded {
             id: self.id,
-            relayed: progress.relayed,
+            relayed,
             ending,
         });
     }
@@ -176,22 +179,20 @@ impl Running {
 impl gr_ssh_server::activity::RunningTransfer for Running {
     fn relayed(&self, direction: gr_ssh_server::metrics::Direction, bytes: u64) {
         let mut progress = self.progress();
-        if progress.ended {
+        let Progress::Running { relayed, told_at } = &mut *progress else {
             return;
-        }
+        };
         let count = match direction {
-            gr_ssh_server::metrics::Direction::ToUpstream => {
-                &mut progress.relayed.bytes_to_upstream
-            }
-            gr_ssh_server::metrics::Direction::ToClient => &mut progress.relayed.bytes_to_client,
+            gr_ssh_server::metrics::Direction::ToUpstream => &mut relayed.bytes_to_upstream,
+            gr_ssh_server::metrics::Direction::ToClient => &mut relayed.bytes_to_client,
         };
         *count = count.saturating_add(bytes);
-        if progress.told_at.elapsed() >= PROGRESS_INTERVAL.get() {
-            progress.told_at = std::time::Instant::now();
+        if told_at.elapsed() >= PROGRESS_INTERVAL.get() {
+            *told_at = std::time::Instant::now();
             self.shared
                 .apply(gr_control_state::Change::TransferProgressed {
                     id: self.id,
-                    relayed: progress.relayed,
+                    relayed: *relayed,
                 });
         }
     }

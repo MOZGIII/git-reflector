@@ -12,7 +12,6 @@ gr-config-reload = { workspace = true }
 gr-config-reload-bringup = { workspace = true }
 gr-control-bringup = { workspace = true }
 gr-control-socket = { workspace = true }
-gr-control-state = { workspace = true }
 gr-control-store = { workspace = true }
 gr-control-unknown-keys = { workspace = true }
 gr-metrics-bringup = { workspace = true }

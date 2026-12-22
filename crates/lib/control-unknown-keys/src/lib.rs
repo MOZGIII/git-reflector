@@ -7,7 +7,7 @@ mod tests;
 
 /// How many unknown keys are kept. Anyone who reaches the server can offer keys without end,
 /// and each one kept is in the state every follower holds.
-pub const KEPT_LIMIT: usize = 32;
+pub const KEPT_LIMIT: std::num::NonZeroUsize = std::num::NonZeroUsize::new(32).unwrap();
 
 /// How long a key's line may be for the key to be kept. The longest keys in use, RSA ones of
 /// 16384 bits, take under three thousand characters; what a stranger sends is otherwise only
@@ -37,7 +37,7 @@ pub struct UnknownKeys {
 #[derive(Debug, Default)]
 struct Kept {
     /// The keys, by fingerprint.
-    keys: std::collections::HashMap<String, Entry>,
+    keys: std::collections::HashMap<ssh_key::Fingerprint, Entry>,
 
     /// The name the next key gets.
     next_id: u64,
@@ -93,7 +93,7 @@ impl UnknownKeys {
         let fingerprint = kept
             .keys
             .iter()
-            .find_map(|(fingerprint, entry)| (entry.id == id).then(|| fingerprint.clone()))
+            .find_map(|(fingerprint, entry)| (entry.id == id).then_some(*fingerprint))
             .ok_or(ForgetError(id))?;
         kept.keys.remove(&fingerprint);
         self.apply(gr_control_state::Change::UnknownKeyForgotten { id });
@@ -101,13 +101,13 @@ impl UnknownKeys {
     }
 
     /// Stops keeping the keys whose fingerprints `known` holds: they belong to identities now.
-    pub fn forget_known(&self, known: &std::collections::HashSet<String>) {
+    pub fn forget_known(&self, known: &std::collections::HashSet<ssh_key::Fingerprint>) {
         let mut kept = self.kept();
         let ids: Vec<_> = kept
             .keys
             .iter()
             .filter(|(fingerprint, _)| known.contains(*fingerprint))
-            .map(|(fingerprint, entry)| (fingerprint.clone(), entry.id))
+            .map(|(fingerprint, entry)| (*fingerprint, entry.id))
             .collect();
         for (fingerprint, id) in ids {
             kept.keys.remove(&fingerprint);
@@ -127,10 +127,7 @@ impl gr_ssh_server::UnknownKeys for UnknownKeys {
             return;
         }
         let user: String = attempt.user.chars().take(USER_NAME_LIMIT).collect();
-        let fingerprint = attempt
-            .key
-            .fingerprint(ssh_key::HashAlg::Sha256)
-            .to_string();
+        let fingerprint = attempt.key.fingerprint(ssh_key::HashAlg::Sha256);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -153,12 +150,12 @@ impl gr_ssh_server::UnknownKeys for UnknownKeys {
         }
         // The one not seen for the longest makes room; among those seen in the same second,
         // the one that came first.
-        if kept.keys.len() >= KEPT_LIMIT {
+        if kept.keys.len() >= KEPT_LIMIT.get() {
             let oldest = kept
                 .keys
                 .iter()
                 .min_by_key(|(_, entry)| (entry.unknown_key.last_seen, entry.id))
-                .map(|(fingerprint, entry)| (fingerprint.clone(), entry.id));
+                .map(|(fingerprint, entry)| (*fingerprint, entry.id));
             if let Some((oldest, id)) = oldest {
                 kept.keys.remove(&oldest);
                 self.apply(gr_control_state::Change::UnknownKeyForgotten { id });
@@ -168,7 +165,7 @@ impl gr_ssh_server::UnknownKeys for UnknownKeys {
         kept.next_id = kept.next_id.saturating_add(1);
         let unknown_key = gr_control_state::UnknownKey {
             key: line,
-            fingerprint: fingerprint.clone(),
+            fingerprint: fingerprint.to_string(),
             attempts: 1,
             first_seen: now,
             last_seen: now,

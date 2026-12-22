@@ -121,7 +121,7 @@ async fn a_follower_too_far_behind_is_dropped_with_its_changes_in_order() {
     let mut slow = store.follow();
     let mut gone = store.follow();
     gone.changes.close();
-    for id in 0..=u64::try_from(super::FOLLOWER_QUEUE).unwrap() {
+    for id in 0..=u64::try_from(super::FOLLOWER_QUEUE.get()).unwrap() {
         store.apply(started(id)).unwrap();
     }
     // What the slow follower did get is whole and in order, and then its stream ends.
@@ -132,7 +132,7 @@ async fn a_follower_too_far_behind_is_dropped_with_its_changes_in_order() {
         revision = revised.revision;
         count += 1;
     }
-    assert_eq!(count, super::FOLLOWER_QUEUE);
+    assert_eq!(count, super::FOLLOWER_QUEUE.get());
     // The store goes on without either.
     assert_eq!(store.inner().followers.len(), 0);
     store.apply(ended(0)).unwrap();

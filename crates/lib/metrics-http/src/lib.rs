@@ -16,7 +16,7 @@ const HEAD_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
 #[derive(Clone)]
 pub struct Page {
     /// The `Content-Type` of what `render` returns.
-    pub content_type: &'static str,
+    pub content_type: hyper::header::HeaderValue,
 
     /// Renders the metrics as they are now.
     pub render: std::sync::Arc<dyn Fn() -> String + Send + Sync>,
@@ -35,7 +35,11 @@ type Body = http_body_util::Full<hyper::body::Bytes>;
 
 /// How many connections are served at once. A scraper needs one; whoever opens more than
 /// these waits to be accepted, and takes no more of the process's descriptors meanwhile.
-const CONNECTIONS_LIMIT: usize = 32;
+const CONNECTIONS_LIMIT: std::num::NonZeroUsize = std::num::NonZeroUsize::new(32).unwrap();
+
+/// How long the listener waits before it accepts again after accepting failed.
+const ACCEPT_RETRY: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_secs(1).unwrap();
 
 /// Serves `page` to the clients of `listener`, until the future is dropped; its connections
 /// end with it.
@@ -43,7 +47,7 @@ pub async fn serve(listener: tokio::net::TcpListener, page: Page) {
     let mut connections = tokio::task::JoinSet::new();
     loop {
         let accepted = tokio::select! {
-            accepted = listener.accept(), if connections.len() < CONNECTIONS_LIMIT => accepted,
+            accepted = listener.accept(), if connections.len() < CONNECTIONS_LIMIT.get() => accepted,
             // Collects the connections that ended, so the set doesn't grow with them.
             Some(_) = connections.join_next() => continue,
         };
@@ -51,7 +55,7 @@ pub async fn serve(listener: tokio::net::TcpListener, page: Page) {
             Ok((stream, _)) => stream,
             Err(error) => {
                 tracing::warn!("accepting a metrics connection: {error}");
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                tokio::time::sleep(ACCEPT_RETRY.get()).await;
                 continue;
             }
         };
@@ -95,9 +99,8 @@ fn respond(page: &Page, request: &hyper::Request<hyper::body::Incoming>) -> hype
         return response;
     }
     let mut response = hyper::Response::new(Body::from((page.render)()));
-    response.headers_mut().insert(
-        hyper::header::CONTENT_TYPE,
-        hyper::header::HeaderValue::from_static(page.content_type),
-    );
+    response
+        .headers_mut()
+        .insert(hyper::header::CONTENT_TYPE, page.content_type.clone());
     response
 }

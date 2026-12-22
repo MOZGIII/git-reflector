@@ -7,7 +7,9 @@ async fn start(text: &'static str) -> (std::net::SocketAddr, tokio::task::JoinHa
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let page = super::Page {
-        content_type: "text/plain; version=0.0.4; charset=utf-8",
+        content_type: hyper::header::HeaderValue::from_static(
+            "text/plain; version=0.0.4; charset=utf-8",
+        ),
         render: std::sync::Arc::new(move || text.to_owned()),
     };
     (addr, tokio::spawn(super::serve(listener, page)))
@@ -80,7 +82,7 @@ async fn only_so_many_connections_are_served_at_once() {
     // Connections that say nothing, as many as are served at once. Each has begun a request,
     // so that the server has it by the time the next one comes.
     let mut idle = Vec::new();
-    for _ in 0..super::CONNECTIONS_LIMIT {
+    for _ in 0..super::CONNECTIONS_LIMIT.get() {
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         stream.write_all(b"GET ").await.unwrap();
         idle.push(stream);

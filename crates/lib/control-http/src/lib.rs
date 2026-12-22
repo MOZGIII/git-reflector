@@ -28,7 +28,10 @@ pub struct Api {
 
 /// `GET` [`gr_control_http_types::METRICS_PATH`]: the metrics as they are now.
 async fn metrics(axum::extract::State(api): axum::extract::State<Api>) -> axum::response::Response {
-    let headers = [(axum::http::header::CONTENT_TYPE, api.metrics.content_type)];
+    let headers = [(
+        axum::http::header::CONTENT_TYPE,
+        api.metrics.content_type.clone(),
+    )];
     axum::response::IntoResponse::into_response((headers, (api.metrics.render)()))
 }
 

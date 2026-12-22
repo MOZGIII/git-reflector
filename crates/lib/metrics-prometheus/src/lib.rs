@@ -35,6 +35,17 @@ struct ServiceLabels {
     service: &'static str,
 }
 
+/// What became of a connection that came in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr, strum::VariantArray)]
+#[strum(serialize_all = "snake_case")]
+enum ConnectionResult {
+    /// It was taken.
+    Accepted,
+
+    /// It was turned away.
+    Refused,
+}
+
 /// The label of the counters that count by how something ended.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, prometheus_client::encoding::EncodeLabelSet)]
 struct ResultLabels {
@@ -144,8 +155,10 @@ impl Recorder {
 
         // A series whose labels are known ahead is there from the start, at zero: a counter
         // that appears with its first event has no increase for a query to see.
-        for result in ["accepted", "refused"] {
-            let _ = connections.get_or_create(&ResultLabels { result });
+        for result in <ConnectionResult as strum::VariantArray>::VARIANTS {
+            let _ = connections.get_or_create(&ResultLabels {
+                result: result.into(),
+            });
         }
         for result in <gr_ssh_server::metrics::LoginResult as strum::VariantArray>::VARIANTS {
             let _ = logins.get_or_create(&ResultLabels {
@@ -258,7 +271,9 @@ impl gr_ssh_server::Metrics for Recorder {
     fn connection_opened(&self) {
         self.connections_open.inc();
         self.connections
-            .get_or_create(&ResultLabels { result: "accepted" })
+            .get_or_create(&ResultLabels {
+                result: ConnectionResult::Accepted.into(),
+            })
             .inc();
     }
 
@@ -268,7 +283,9 @@ impl gr_ssh_server::Metrics for Recorder {
 
     fn connection_refused(&self) {
         self.connections
-            .get_or_create(&ResultLabels { result: "refused" })
+            .get_or_create(&ResultLabels {
+                result: ConnectionResult::Refused.into(),
+            })
             .inc();
     }
 

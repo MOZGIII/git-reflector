@@ -8,6 +8,10 @@ pub type ServerStream = tokio::net::UnixStream;
 /// A connection, as the connecting end has it.
 pub type ClientStream = tokio::net::UnixStream;
 
+/// How long the listener waits before it accepts again after accepting failed.
+const ACCEPT_RETRY: gr_nonzero_duration::NonZeroDuration =
+    gr_nonzero_duration::NonZeroDuration::from_secs(1).unwrap();
+
 /// A Unix socket that takes the connections of one user only.
 #[derive(Debug)]
 pub struct Listener {
@@ -83,7 +87,7 @@ impl Listener {
                 Ok((stream, _)) => stream,
                 Err(error) => {
                     tracing::warn!("accepting a control connection: {error}");
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    tokio::time::sleep(ACCEPT_RETRY.get()).await;
                     continue;
                 }
             };

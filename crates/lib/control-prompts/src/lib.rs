@@ -182,8 +182,8 @@ struct Open<'a> {
     /// The prompt's name.
     id: gr_control_state::PromptId,
 
-    /// What became of the prompt, once something did.
-    outcome: Option<gr_control_state::PromptOutcome>,
+    /// What became of the prompt: withdrawn, until something else did.
+    outcome: gr_control_state::PromptOutcome,
 }
 
 impl Drop for Open<'_> {
@@ -193,9 +193,7 @@ impl Drop for Open<'_> {
         self.shared.waiting().remove(&self.id);
         self.shared.apply(gr_control_state::Change::PromptClosed {
             id: self.id,
-            outcome: self
-                .outcome
-                .unwrap_or(gr_control_state::PromptOutcome::Withdrawn),
+            outcome: self.outcome,
         });
     }
 }
@@ -241,7 +239,7 @@ impl gr_ssh_server::Confirmations for Prompts {
             let mut open = Open {
                 shared,
                 id,
-                outcome: None,
+                outcome: gr_control_state::PromptOutcome::Withdrawn,
             };
             let mut answered = answered;
             let mut was_seen = was_seen;
@@ -293,7 +291,7 @@ impl gr_ssh_server::Confirmations for Prompts {
                     gr_ssh_server::confirmations::Answer::NobodyToAsk,
                 ),
             };
-            open.outcome = Some(outcome);
+            open.outcome = outcome;
             answer
         })
     }

@@ -1015,7 +1015,6 @@ dependencies = [
  "gr-config-reload-bringup",
  "gr-control-bringup",
  "gr-control-socket",
- "gr-control-state",
  "gr-control-store",
  "gr-control-unknown-keys",
  "gr-metrics-bringup",
@@ -1201,6 +1200,7 @@ dependencies = [
 name = "gr-control-socket"
 version = "0.1.0"
 dependencies = [
+ "gr-nonzero-duration",
  "gr-windows-sid",
  "interprocess",
  "thiserror",
@@ -1278,6 +1278,7 @@ version = "0.1.0"
 dependencies = [
  "gr-metrics-http",
  "gr-metrics-prometheus",
+ "hyper",
  "thiserror",
  "tokio",
  "tracing",

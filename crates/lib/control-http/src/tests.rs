@@ -40,7 +40,9 @@ impl Served {
                 gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap(),
             ),
             metrics: gr_metrics_http::Page {
-                content_type: "text/plain; version=0.0.4; charset=utf-8",
+                content_type: axum::http::HeaderValue::from_static(
+                    "text/plain; version=0.0.4; charset=utf-8",
+                ),
                 render: std::sync::Arc::new(|| "up{by=\"test\"} 1\n".to_owned()),
             },
             store,

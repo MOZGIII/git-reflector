@@ -91,10 +91,8 @@ pub fn start_on(listener: gr_control_socket::Listener, version: &str, parts: Par
         prompt_timeout,
     } = parts;
     let (store, transfers) = state();
-    // Before anything is served. Settings fit any state, so this can't fail on a new one.
-    if let Err(error) = store.apply(gr_control_state::Change::SettingsChanged { settings }) {
-        tracing::error!("the settings didn't fit the state: {error}");
-    }
+    // Before anything is served.
+    store.set_settings(settings);
     let unknown_keys = std::sync::Arc::new(gr_control_unknown_keys::UnknownKeys::new(
         std::sync::Arc::clone(&store),
     ));
@@ -202,7 +200,7 @@ mod tests {
         let parts = super::Parts {
             settings: settings.clone(),
             metrics: gr_metrics_http::Page {
-                content_type: "text/plain",
+                content_type: "text/plain".parse().unwrap(),
                 render: std::sync::Arc::new(String::new),
             },
             prompt_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap(),

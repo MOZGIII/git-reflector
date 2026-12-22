@@ -1,7 +1,7 @@
 //! An audit log kept in a file.
 
 /// How many entries may wait for the writer before requests wait for it in turn.
-const QUEUE_LEN: usize = 4096;
+const QUEUE_LEN: std::num::NonZeroUsize = std::num::NonZeroUsize::new(4096).unwrap();
 
 /// An audit log kept in the file at the path it is given, as that path is when each entry is
 /// appended; while there is no path, entries are dropped. Entries are written by the
@@ -27,7 +27,7 @@ pub struct Writer {
 pub fn channel(
     path: tokio::sync::watch::Receiver<Option<std::path::PathBuf>>,
 ) -> (Appender, Writer) {
-    let (sender, receiver) = tokio::sync::mpsc::channel(QUEUE_LEN);
+    let (sender, receiver) = tokio::sync::mpsc::channel(QUEUE_LEN.get());
     (Appender { path, sender }, Writer { receiver })
 }
 
