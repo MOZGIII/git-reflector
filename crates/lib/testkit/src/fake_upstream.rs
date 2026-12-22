@@ -70,6 +70,15 @@ impl RunningCommand {
         let _ = self.channel.close().await;
     }
 
+    /// Ends the command with exit status `status`, and closes its channel only `wait` after
+    /// it said so, as an upstream whose close is held up on the way does.
+    pub async fn exit_and_close_after(self, status: u32, wait: std::time::Duration) {
+        let _ = self.channel.exit_status(status).await;
+        let _ = self.channel.eof().await;
+        tokio::time::sleep(wait).await;
+        let _ = self.channel.close().await;
+    }
+
     /// Ends the command without an exit status, as an upstream that breaks down does.
     pub async fn close_without_status(self) {
         let _ = self.channel.close().await;

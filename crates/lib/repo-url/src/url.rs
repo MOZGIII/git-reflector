@@ -48,11 +48,19 @@ impl std::str::FromStr for Path {
 impl Path {
     /// Parses a path as a git remote spells it: an optional trailing `/`, then an optional
     /// `.git` suffix. Returns the path and whether the suffix was there.
+    ///
+    /// The suffix is one in any case, `.GIT` as much as `.git`: where a host takes paths
+    /// regardless of case, `x.GIT` is the repository `x.git` is, and a suffix that was read as
+    /// a part of the name would get it past a rule for `x`.
     pub fn parse_with_git_suffix(s: &str) -> Result<(Self, bool), ParsePathError> {
+        /// The suffix.
+        const SUFFIX: &str = ".git";
         let s = s.strip_suffix('/').unwrap_or(s);
-        let (s, git_suffix) = match s.strip_suffix(".git") {
-            Some(s) => (s, true),
-            None => (s, false),
+        // Split where the suffix would begin, if that is a place a string can be split at.
+        let split = s.len().checked_sub(SUFFIX.len());
+        let (s, git_suffix) = match split.and_then(|at| s.split_at_checked(at)) {
+            Some((rest, suffix)) if suffix.eq_ignore_ascii_case(SUFFIX) => (rest, true),
+            _ => (s, false),
         };
         Ok((s.parse()?, git_suffix))
     }
@@ -220,6 +228,21 @@ mod tests {
         ] {
             assert!(s.parse::<crate::Url>().is_err(), "{s}");
         }
+    }
+
+    #[test]
+    fn the_git_suffix_is_one_in_any_case() {
+        for spelling in ["x.git", "x.GIT", "x.Git", "x.git/", "x.gIt/"] {
+            let (path, git_suffix) = super::Path::parse_with_git_suffix(spelling).unwrap();
+            assert_eq!((path.as_str(), git_suffix), ("x", true), "{spelling}");
+        }
+        for spelling in ["x", "x.gitx", "xgit", "git", "é.gi"] {
+            let (path, git_suffix) = super::Path::parse_with_git_suffix(spelling)
+                .unwrap_or_else(|_| ("none".parse().unwrap(), false));
+            assert!(!git_suffix, "{spelling}: {path:?}");
+        }
+        // The upstream is asked for the suffix as git spells it.
+        assert_eq!(url("git@h.example:org/x.GIT").upstream_path(), "org/x.git");
     }
 
     #[test]

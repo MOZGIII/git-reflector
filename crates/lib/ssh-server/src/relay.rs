@@ -306,6 +306,14 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
         crate::refuse(&client, reason).await;
         return;
     }
+    // A key that was taken from its identity since the login runs nothing more.
+    if params.policy.identify(&key) != Some(&identity) {
+        let reason = format!("the key no longer logs in as {identity}");
+        let entry = received.denied(gr_audit_log::Reached::Command, reason.clone());
+        records.record(entry).await;
+        crate::refuse(&client, reason).await;
+        return;
+    }
     let mut params = params;
     match decide(&params.policy, &identity, &command) {
         Ok((mut plan, mut asked, mut rule)) => {
@@ -758,9 +766,11 @@ async fn relay<Log: gr_audit_log::Log>(
     // may still be running when the downward one ends the relay.
     let refs = std::sync::Mutex::new(Vec::new());
 
-    // Upstream to client, until the upstream closes.
+    // Upstream to client, until the upstream is done: it has closed, or it has said both that
+    // nothing more comes and how its command exited.
     let down = async {
         let mut status = None;
+        let mut upstream_eof = false;
         while let Some(msg) = up_rx.wait().await {
             match msg {
                 russh::ChannelMsg::Data { data } => {
@@ -774,10 +784,22 @@ async fn relay<Log: gr_audit_log::Log>(
                     // Lost stderr output is no reason to stop the transfer.
                     let _ = client_tx.extended_data_bytes(ext, data).await;
                 }
+                // The client isn't told that nothing more comes until it is told how the
+                // command exited: a client that has nothing more to send may close on the
+                // one without waiting for the other, and would take a finished request for
+                // a broken one. The exit status goes first, when the request is wound down.
                 russh::ChannelMsg::Eof => {
-                    let _ = client_tx.eof().await;
+                    upstream_eof = true;
+                    if status.is_some() {
+                        break;
+                    }
                 }
-                russh::ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+                russh::ChannelMsg::ExitStatus { exit_status } => {
+                    status = Some(exit_status);
+                    if upstream_eof {
+                        break;
+                    }
+                }
                 russh::ChannelMsg::Close => break,
                 _ => {}
             }

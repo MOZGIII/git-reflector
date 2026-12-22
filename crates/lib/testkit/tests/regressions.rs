@@ -832,6 +832,12 @@ async fn a_removed_key_runs_no_more_commands_on_an_open_connection() {
         "{output:?}"
     );
     assert!(scenario.upstream.commands().is_empty());
+    // It is a request like any other, with its line in the audit log.
+    let entry = scenario.reflector.audit.wait_for(0).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit_log::Outcome::Deny { reason, .. } if reason.contains("no longer logs in")),
+        "{entry:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1110,4 +1116,62 @@ async fn what_a_client_sends_while_it_waits_that_the_relay_has_no_use_for_is_dro
     scenario.reflector.prompts.answer(id, true).unwrap();
     let output = gr_testkit::client::collect_output(&mut channel).await;
     assert_eq!(output.exit_status, Some(0), "{output:?}");
+}
+
+/// An upstream `git-receive-pack` that takes a push, exits 0, and closes its channel late.
+async fn receive_pack_that_closes_late(mut running: gr_testkit::fake_upstream::RunningCommand) {
+    running
+        .send(gr_testkit::pkt::receive_pack_advertisement())
+        .await;
+    running.read_to_eof().await;
+    running
+        .exit_and_close_after(0, std::time::Duration::from_millis(500))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_hears_how_its_request_exited_before_it_hears_that_nothing_more_comes() {
+    let scenario = gr_testkit::Scenario::start(
+        gr_testkit::fake_upstream::LoginReply::Accept,
+        gr_testkit::fake_upstream::ExecReply::Run,
+        "",
+        receive_pack_that_closes_late,
+    )
+    .await;
+    let alice = scenario.alice().await;
+    let mut channel = alice.channel().await;
+    channel
+        .exec(true, "git-receive-pack '/up/repo'")
+        .await
+        .unwrap();
+    channel.data(gr_testkit::pkt::FLUSH).await.unwrap();
+    channel.eof().await.unwrap();
+    // A client that has sent all it had closes its channel once it hears that nothing more
+    // comes, as OpenSSH's does, whatever it has heard by then.
+    let mut exit_status = None;
+    let heard = async {
+        while let Some(message) = channel.wait().await {
+            match message {
+                russh::ChannelMsg::ExitStatus {
+                    exit_status: status,
+                } => exit_status = Some(status),
+                russh::ChannelMsg::Eof => {
+                    let _ = channel.close().await;
+                    break;
+                }
+                russh::ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+    };
+    tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), heard)
+        .await
+        .expect("the request never ended");
+    // By then it knows the push went through, and the audit log says the same.
+    assert_eq!(exit_status, Some(0));
+    let entry = scenario.reflector.audit.wait_for(0).await;
+    assert!(
+        matches!(&entry.outcome, gr_audit_log::Outcome::Allow { .. }),
+        "{entry:?}"
+    );
 }

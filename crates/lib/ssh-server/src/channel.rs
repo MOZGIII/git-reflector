@@ -105,15 +105,6 @@ impl<Log: gr_audit_log::Log> OpenSession<Log> {
         let current_params = params;
         let params = std::sync::Arc::clone(&current_params.borrow());
         let command = String::from_utf8_lossy(command).into_owned();
-        if params.policy.identify(&key) != Some(&identity) {
-            tracing::info!(%peer, %identity, "refused: the key no longer logs in as the identity");
-            tokio::spawn(async move {
-                let message = format!("the key no longer logs in as {identity}");
-                crate::refuse(&channel, message).await;
-                drop(place);
-            });
-            return;
-        }
         let request = crate::relay::Request {
             client: channel,
             place,
