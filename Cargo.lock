@@ -944,6 +944,7 @@ name = "git-reflector"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "gr-absolute-path",
  "gr-bringup",
  "gr-client-git-config",
  "gr-config-bringup",
@@ -966,6 +967,13 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "gr-absolute-path"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
 ]
 
 [[package]]
@@ -1008,6 +1016,7 @@ dependencies = [
 name = "gr-bringup"
 version = "0.1.0"
 dependencies = [
+ "gr-absolute-path",
  "gr-audit-log-bringup",
  "gr-config",
  "gr-config-loader",

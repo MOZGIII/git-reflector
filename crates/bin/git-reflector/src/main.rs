@@ -305,6 +305,10 @@ enum ServeCommandError {
     #[error("resolving the configuration path: {0}")]
     ConfigPath(std::io::Error),
 
+    /// The configuration file's path, made absolute, isn't.
+    #[error(transparent)]
+    NotAbsolute(#[from] gr_absolute_path::NotAbsoluteError),
+
     /// The configuration, or a file it names, couldn't be loaded.
     #[error(transparent)]
     Load(#[from] gr_bringup::LoadError),
@@ -550,7 +554,8 @@ fn serve(
 ) -> Result<std::process::ExitCode, ServeCommandError> {
     // Absolute, so the paths resolved from it are too, as change notifications name them.
     let config_path = std::path::absolute(&config_path).map_err(ServeCommandError::ConfigPath)?;
-    let (loaded, warnings) = gr_bringup::load(&config_path)?;
+    let config_path = gr_absolute_path::AbsolutePath::try_from(config_path)?;
+    let (loaded, warnings) = gr_bringup::load(config_path.as_path())?;
     for warning in warnings {
         tracing::warn!("{warning}");
     }

@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+gr-absolute-path = { workspace = true }
 gr-audit-log-bringup = { workspace = true }
 gr-config = { workspace = true }
 gr-config-loader = { workspace = true }

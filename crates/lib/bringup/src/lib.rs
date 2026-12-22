@@ -68,8 +68,9 @@ pub fn load(config_path: &std::path::Path) -> Result<(Loaded, Vec<LoadWarning>),
 
 /// The reloading of the configuration: what is loaded, and where it goes once it is loaded.
 struct ConfigReload {
-    /// The configuration file, as an absolute path.
-    config_path: std::path::PathBuf,
+    /// The configuration file. Its path is absolute, so the paths resolved from it are too, as
+    /// change notifications name them.
+    config_path: gr_absolute_path::AbsolutePath,
 
     /// The configuration in use.
     config: tokio::sync::watch::Sender<std::sync::Arc<gr_config::Config>>,
@@ -114,7 +115,7 @@ enum ApplyError {
 impl gr_config_reload::Reload for ConfigReload {
     fn files(&self) -> std::collections::HashSet<std::path::PathBuf> {
         let mut files = gr_ssh_client_bringup::file_paths(&self.config.borrow());
-        files.insert(self.config_path.clone());
+        files.insert(self.config_path.as_path().to_owned());
         files
     }
 
@@ -141,7 +142,8 @@ impl ConfigReload {
     /// load, what is in use stays. Called with `reloading` held.
     async fn apply(&self) -> Result<(), ApplyError> {
         let config_path = self.config_path.clone();
-        let (loaded, warnings) = tokio::task::spawn_blocking(move || load(&config_path)).await??;
+        let (loaded, warnings) =
+            tokio::task::spawn_blocking(move || load(config_path.as_path())).await??;
         let Loaded {
             config: new,
             params,
@@ -192,7 +194,7 @@ impl ConfigReload {
             .map(|key| key.fingerprint(ssh_key::HashAlg::Sha256))
             .collect();
         control.unknown_keys.forget_known(&known);
-        let settings = gr_control_bringup::settings(&self.config_path, file);
+        let settings = gr_control_bringup::settings(self.config_path.as_path(), file);
         control.store.set_settings(settings);
     }
 
@@ -311,14 +313,14 @@ pub enum StartError {
     },
 }
 
-/// Starts a reflector from `loaded`, which was read from the configuration at `config_path`,
-/// an absolute path: the host keys, generated where they are missing, the metrics listener and
+/// Starts a reflector from `loaded`, which was read from the configuration at `config_path`:
+/// the host keys, generated where they are missing, the metrics listener and
 /// the control API where there are any, the audit log, the server, and the reloading of the
 /// configuration. Each of the three serves on its socket in `sockets` if it has one there, and
 /// otherwise where the configuration says, the server on `listen`. The server runs until
 /// `shutdown` says to stop.
 pub async fn start(
-    config_path: std::path::PathBuf,
+    config_path: gr_absolute_path::AbsolutePath,
     loaded: Loaded,
     listen: std::net::SocketAddr,
     version: &str,
@@ -368,7 +370,7 @@ pub async fn start(
         (None, None) => None,
     };
     let control_parts = || gr_control_bringup::Parts {
-        settings: gr_control_bringup::settings(&config_path, &file),
+        settings: gr_control_bringup::settings(config_path.as_path(), &file),
         metrics: gr_control_http::Metrics {
             content_type: gr_metrics_prometheus::CONTENT_TYPE,
             render: std::sync::Arc::new({
@@ -498,7 +500,7 @@ pub enum RunError {
 /// [`gr_shutdown_signals::watch`] turns them into a graceful stop and a forced one, with `grace`
 /// between the two at most.
 pub async fn run(
-    config_path: std::path::PathBuf,
+    config_path: gr_absolute_path::AbsolutePath,
     loaded: Loaded,
     listen: std::net::SocketAddr,
     version: &str,

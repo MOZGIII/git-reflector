@@ -3,6 +3,7 @@ resolver = "3"
 members = ["crates/*/*"]
 
 [workspace.dependencies]
+gr-absolute-path = { path = "crates/lib/absolute-path" }
 gr-atomic-file = { path = "crates/lib/atomic-file" }
 gr-audit-log = { path = "crates/lib/audit-log" }
 gr-audit-log-bringup = { path = "crates/lib/audit-log-bringup" }

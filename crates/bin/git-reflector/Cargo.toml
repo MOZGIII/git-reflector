@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+gr-absolute-path = { workspace = true }
 gr-bringup = { workspace = true }
 gr-client-git-config = { workspace = true }
 gr-config-bringup = { workspace = true }

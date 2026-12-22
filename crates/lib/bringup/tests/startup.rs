@@ -137,7 +137,7 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
     let shutdown = gr_ssh_server::ShutdownTokens::default();
     let listen = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
     let started = gr_bringup::start(
-        config_path.clone(),
+        config_path.clone().try_into().unwrap(),
         loaded,
         listen,
         "0.0.0-test",
@@ -413,7 +413,7 @@ async fn a_reflector_serves_on_the_sockets_it_is_handed() {
     let taken = tokio::net::TcpListener::bind(any_port).await.unwrap();
     let listen = taken.local_addr().unwrap();
     let started = gr_bringup::start(
-        config_path.clone(),
+        config_path.clone().try_into().unwrap(),
         loaded,
         listen,
         "0.0.0-test",
