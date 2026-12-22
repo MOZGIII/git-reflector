@@ -100,14 +100,20 @@ fn reads_go_by_the_rules() {
     // Nothing is said of how this upstream treats paths, so another case is the same
     // repository to the rules: it goes by the rule for it, and it is the upstream that knows
     // no such path.
-    git(
+    let other_case = git(
         "alice",
         &["ls-remote", &url(&reflector, "/up/MyOrg/backend")],
-    )
-    .denied(
-        "a path in another case",
-        "does not appear to be a git repository",
     );
+    // Where the upstream's file system takes names in any case, as that of a Mac does, it
+    // knows the path after all.
+    if world.test(&format!("-d {}", world.in_repository("MyOrg/backend", ""))) {
+        other_case.ok("a path in another case, on a file system that takes any");
+    } else {
+        other_case.denied(
+            "a path in another case",
+            "does not appear to be a git repository",
+        );
+    }
     git(
         "bob",
         &["ls-remote", &url(&reflector, "/up/MyOrg/Backend.GIT")],
@@ -179,7 +185,7 @@ fn the_client_git_config_sends_upstream_urls_through_the_reflector() {
         .env("HOME", &world.at("home-alice"))
         .ok("applying the client's git config");
     // alice's key can't log in upstream, so only the reflector can answer for the upstream URL.
-    let upstream = format!("{}/myorg/backend.git", gr_e2e::UPSTREAM);
+    let upstream = format!("{}/myorg/backend.git", world.upstream());
     world
         .git("alice", &["ls-remote", &upstream])
         .ok("a fetch of an upstream URL");
@@ -323,7 +329,7 @@ fn a_signed_push_goes_by_the_rules_too() {
         world.git("alice", &[&push[..], &["origin", refspec]].concat())
     };
     signed("HEAD:refs/heads/agent/signed").ok("a signed push to an allowed ref");
-    let certificate = world.read("/srv/git/myorg/backend.git/last-push-cert");
+    let certificate = world.read(&world.in_repository("myorg/backend", "last-push-cert"));
     assert!(
         certificate.contains("refs/heads/agent/signed"),
         "the upstream got no push certificate: {certificate}"
@@ -356,7 +362,7 @@ fn nothing_but_git_is_served() {
             "{what} failed without saying one of {either:?}:\n{text}"
         );
     };
-    let forward = format!("-W127.0.0.1:{}", gr_e2e::UPSTREAM_PORT);
+    let forward = format!("-W127.0.0.1:{}", world.upstream_port);
     fails_saying(
         ssh(&[&forward]).run(),
         "port forwarding",

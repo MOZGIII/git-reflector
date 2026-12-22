@@ -8,31 +8,44 @@ pub const LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 static HELD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// What a program writes to one of its outputs, kept as it comes.
-type Kept = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
+#[derive(Debug, Default)]
+struct Output {
+    /// What has come so far.
+    bytes: std::sync::Mutex<Vec<u8>>,
+
+    /// Whether the output has ended, and nothing more comes.
+    ended: std::sync::atomic::AtomicBool,
+}
+
+/// What a program writes to one of its outputs, shared with the thread that reads it.
+type Kept = std::sync::Arc<Output>;
 
 /// Keeps what comes on `stream`, read on a thread of its own, until the stream ends.
 fn keep(stream: Option<Box<dyn std::io::Read + Send>>) -> Kept {
     let kept = Kept::default();
     let Some(mut stream) = stream else {
+        kept.ended.store(true, std::sync::atomic::Ordering::Relaxed);
         return kept;
     };
     let into = std::sync::Arc::clone(&kept);
     std::thread::spawn(move || {
         let mut chunk = [0_u8; 4096];
         while let Ok(read @ 1..) = std::io::Read::read(&mut stream, &mut chunk) {
-            into.lock()
+            into.bytes
+                .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .extend_from_slice(&chunk[..read]);
         }
+        into.ended.store(true, std::sync::atomic::Ordering::Relaxed);
     });
     kept
 }
 
-/// A program about to be run in a world, and what a test does with it.
+/// A program about to be run at a site, and what a test does with it.
 #[derive(Debug, Clone)]
 pub struct Run {
-    /// The world's container.
-    container: String,
+    /// Where it runs.
+    place: crate::site::Place,
 
     /// What is set in its environment.
     env: Vec<(String, String)>,
@@ -62,10 +75,10 @@ impl Ran {
 }
 
 impl Run {
-    /// `program` in `container`, with no arguments yet.
-    pub(crate) fn new(container: &str, program: &str) -> Self {
+    /// `program` at `place`, with no arguments yet.
+    pub(crate) fn new(place: crate::site::Place, program: &str) -> Self {
         Self {
-            container: container.to_owned(),
+            place,
             env: Vec::new(),
             args: vec![program.to_owned()],
         }
@@ -93,15 +106,31 @@ impl Run {
         self
     }
 
-    /// The `docker exec` that runs it, with its input open.
+    /// The command that runs it where it is to run.
     fn command(&self) -> std::process::Command {
-        let mut command = std::process::Command::new("docker");
-        command.args(["exec", "-i"]);
-        for (key, value) in &self.env {
-            command.arg("-e").arg(format!("{key}={value}"));
+        match &self.place {
+            crate::site::Place::Container(container) => {
+                let mut command = std::process::Command::new("docker");
+                command.args(["exec", "-i"]);
+                for (key, value) in &self.env {
+                    command.arg("-e").arg(format!("{key}={value}"));
+                }
+                command.arg(container).args(&self.args);
+                command
+            }
+            crate::site::Place::Host(_) => {
+                let (program, args) = self.args.split_first().expect("a program to run");
+                let mut command = std::process::Command::new(program);
+                command.args(args);
+                // Nothing of the user's own reaches what the tests run: not their agent, and
+                // not their settings for git.
+                for theirs in ["SSH_AUTH_SOCK", "GIT_CONFIG_COUNT", "XDG_CONFIG_HOME"] {
+                    command.env_remove(theirs);
+                }
+                command.envs(self.env.iter().map(|(key, value)| (key, value)));
+                command
+            }
         }
-        command.arg(&self.container).args(&self.args);
-        command
     }
 
     /// Runs it to its end, with nothing on its input.
@@ -121,7 +150,7 @@ impl Run {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
-            .expect("running docker exec");
+            .expect("running a program");
         if let Some(mut stdin) = child.stdin.take() {
             // A program that ends without reading its input is fine.
             let _ = std::io::Write::write_all(&mut stdin, input.as_bytes());
@@ -143,15 +172,14 @@ impl Run {
                 Held::text(&stderr)
             );
         };
-        // What it wrote last is read a moment after it has ended.
-        let read = || (Held::text(&stdout), Held::text(&stderr));
-        let mut written = read();
-        crate::wait_up_to(std::time::Duration::from_secs(1), || {
-            let again = read();
-            let settled = again == written;
-            written = again;
-            settled
+        // Its outputs end when it does, unless it left something running that holds them
+        // open, as a script that starts a daemon may: then what has come by now is all there
+        // is to wait for.
+        let ended = |output: &Kept| output.ended.load(std::sync::atomic::Ordering::Relaxed);
+        crate::wait_up_to(std::time::Duration::from_secs(2), || {
+            ended(&stdout) && ended(&stderr)
         });
+        let written = (Held::text(&stdout), Held::text(&stderr));
         Ran {
             success: status.success(),
             stdout: written.0,
@@ -184,10 +212,12 @@ impl Run {
 
     /// Starts it and leaves it running, with its input open and what it writes kept.
     pub fn hold(&self) -> Held {
-        // The program's process id in the container is kept in a file, for signals to reach
-        // it: a signal to `docker exec` on the host doesn't.
+        // The program's process id where it runs is kept in a file there, for signals to
+        // reach it: a signal to `docker exec` on the host doesn't reach a program in a
+        // container.
         let number = HELD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let pid_file = format!("/tmp/held-{}-{number}.pid", std::process::id());
+        let scratch = self.place.scratch();
+        let pid_file = format!("{scratch}/held-{}-{number}.pid", std::process::id());
         let mut wrapped = self.clone();
         wrapped.args = ["sh", "-c", "echo $$ > \"$0\"; exec \"$@\"", &pid_file]
             .into_iter()
@@ -200,11 +230,11 @@ impl Run {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
-            .expect("running docker exec");
+            .expect("running a program");
         let stdout = keep(child.stdout.take().map(|out| Box::new(out) as _));
         let stderr = keep(child.stderr.take().map(|err| Box::new(err) as _));
         Held {
-            signals: Run::new(&self.container, "sh"),
+            signals: Run::new(self.place.clone(), "sh"),
             pid_file,
             stdin: child.stdin.take(),
             child,
@@ -214,26 +244,26 @@ impl Run {
     }
 }
 
-/// A program that was started in a world and left running. It is killed when this goes.
+/// A program that was started at a site and left running. It is killed when this goes.
 #[derive(Debug)]
 pub struct Held {
-    /// A shell in the program's world, for sending it signals.
+    /// A shell where the program runs, for sending it signals.
     signals: Run,
 
-    /// The file in the world that has the program's process id there.
+    /// The file where the program runs that has its process id there.
     pid_file: String,
 
     /// Its input, until it is closed.
     stdin: Option<std::process::ChildStdin>,
 
-    /// The `docker exec` that runs it, which ends when it does.
+    /// The program, or the `docker exec` that runs it, which ends when it does.
     child: std::process::Child,
 
     /// What it has written to its standard output so far.
-    stdout: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    stdout: Kept,
 
     /// What it has written to its standard error so far.
-    stderr: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    stderr: Kept,
 }
 
 impl Drop for Held {
@@ -244,8 +274,9 @@ impl Drop for Held {
 
 impl Held {
     /// `kept`, as text.
-    fn text(kept: &std::sync::Mutex<Vec<u8>>) -> String {
+    fn text(kept: &Output) -> String {
         let kept = kept
+            .bytes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         String::from_utf8_lossy(&kept).into_owned()

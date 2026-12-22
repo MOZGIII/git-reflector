@@ -337,14 +337,7 @@ fn with_socket_activation_the_sockets_are_systemds() {
         printf 'GET /metrics HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' >&3
         grep -q '^git_reflector_build_info' <&3
     "};
-    let metrics_answer = || {
-        machine
-            .container
-            .program("timeout")
-            .args(["2", "bash", "-c", metrics])
-            .run()
-            .success
-    };
+    let metrics_answer = || machine.container.sh_within(2, metrics).run().success;
     assert!(
         gr_e2e::wait_for(metrics_answer),
         "the metrics don't answer on their socket"

@@ -133,8 +133,17 @@ pub struct Container {
     /// Its name.
     name: String,
 
-    /// Numbers what is started in it, for ports and file names.
-    started: std::sync::atomic::AtomicU16,
+    /// The container as a place programs run in.
+    site: crate::Site,
+}
+
+/// A container is a site: what a test does at a site, it does in a container.
+impl std::ops::Deref for Container {
+    type Target = crate::Site;
+
+    fn deref(&self) -> &crate::Site {
+        &self.site
+    }
 }
 
 impl Drop for Container {
@@ -148,7 +157,7 @@ impl Container {
     /// the tests were asked for and Docker is there; says why not otherwise, for a test to
     /// pass on.
     pub fn start(image: &Image, options: &[&str], command: &[&str]) -> Option<Self> {
-        if !crate::flag("GR_E2E") {
+        if !crate::flag(crate::IN_DOCKER) {
             eprintln!("skipped: the end-to-end tests run with GR_E2E=true, in Docker");
             return None;
         }
@@ -184,8 +193,8 @@ impl Container {
             String::from_utf8_lossy(&ran.stderr)
         );
         Some(Self {
+            site: crate::Site::new(crate::site::Place::Container(name.clone())),
             name,
-            started: std::sync::atomic::AtomicU16::new(0),
         })
     }
 
@@ -193,57 +202,5 @@ impl Container {
     /// does, and an hour at most if the test program is killed before it takes it away.
     pub fn idle(image: &Image) -> Option<Self> {
         Self::start(image, &["--init"], &["sleep", "3600"])
-    }
-
-    /// The next number of what is started in the container.
-    pub(crate) fn next(&self) -> u16 {
-        self.started
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// `program`, to be run in the container.
-    pub fn program(&self, program: &str) -> crate::Run {
-        crate::Run::new(&self.name, program)
-    }
-
-    /// `script`, to be run by `bash` in the container.
-    pub fn sh(&self, script: &str) -> crate::Run {
-        self.program("bash").args(["-c", script])
-    }
-
-    /// Writes `text` to the file at `path` in the container.
-    pub fn write(&self, path: &str, text: &str) {
-        let ran = self
-            .program("sh")
-            .args(["-c", "cat > \"$0\"", path])
-            .run_with_input(text);
-        assert!(ran.success, "writing {path} failed:\n{}", ran.text());
-    }
-
-    /// What the file at `path` in the container holds, or nothing if there is no such file.
-    pub fn read(&self, path: &str) -> String {
-        self.program("cat").arg(path).run().stdout
-    }
-
-    /// Whether `test`, an expression of the shell's `test`, holds in the container.
-    pub fn test(&self, test: &str) -> bool {
-        self.sh(&format!("test {test}")).run().success
-    }
-
-    /// Whether something listens on `port` of 127.0.0.1 in the container.
-    pub fn listens(&self, port: u16) -> bool {
-        self.sh(&format!("echo > /dev/tcp/127.0.0.1/{port}"))
-            .run()
-            .success
-    }
-
-    /// Whether what listens on `port` of 127.0.0.1 in the container answers with an SSH
-    /// version line, as a reflector does.
-    pub fn answers_ssh(&self, port: u16) -> bool {
-        let read = format!("read -r line < /dev/tcp/127.0.0.1/{port} && [[ $line == SSH-2.0-* ]]");
-        self.program("timeout")
-            .args(["2", "bash", "-c", &read])
-            .run()
-            .success
     }
 }

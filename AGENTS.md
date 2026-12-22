@@ -76,6 +76,13 @@ end-to-end tests: `GR_E2E=true cargo test` (Docker required). They run on the ho
 test runs in Docker, each test in a throwaway container of its own, so one runs by its name. A
 new scenario is a test in `crates/lib/e2e/tests`.
 
+The tests that need only a world (`access`, `lifecycle`, `operations`) also run with the world
+on the host, in a directory of its own and without root, for a build that runs in no Linux
+container: `GR_E2E_ON_HOST=true cargo test`, which is how a macOS build is tested end to end.
+A test of these reaches what it needs through its `World` (`world.at`, `world.upstream`,
+`world.metrics_port`, `world.sh_within`, `world.mode`), and names no path, port or tool that
+only a container has.
+
 An end-to-end test that can't run in a container, and changes the machine it runs on instead,
 never runs on `GR_E2E=true`. Each such test has an environment variable of its own, named after
 what it does, and starts with `gr_e2e::alters_host("GR_E2E_…")`: asking for one asks for no

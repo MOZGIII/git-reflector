@@ -474,6 +474,16 @@ to be one that runs on Debian. They are in `crates/lib/e2e/tests`:
   stopped starts it, and an install without the option goes back. Its containers boot systemd,
   for which they get `CAP_SYS_ADMIN` and no AppArmor profile.
 
+Where there is no Docker, or the binary is one that runs in no Linux container, such as a
+build for macOS, `GR_E2E_ON_HOST=true cargo test` runs `access`, `lifecycle` and `operations` with
+their worlds on the host itself, and skips the rest. A world is then a directory of its own
+under `/tmp` with everything of the test in it. Its upstream is an `sshd` the test starts as
+the user who runs it, without root, on a port of its own on 127.0.0.1, with a configuration, a
+host key and a list of keys of its own: it lets in only the keys the test made, each for git
+and nothing else. Nothing of the system's is used or changed, nothing of the user's is read
+(not their agent, their keys, or their settings for ssh and git), and the directory and the
+processes go when the test ends. The two switches don't go together: it is one or the other.
+
 A test that can't run in a container changes the machine it runs on, and is asked for by
 itself, with a variable of its own: `GR_E2E=true` asks for none of them, and asking for one asks
 for no other. There is one set: `launchd`, the service tests against a real launchd, for a Mac,

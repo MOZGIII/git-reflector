@@ -23,7 +23,11 @@ impl<'world> Reflector<'world> {
     /// Starts a reflector in `world` with the configuration at `config`, on a port of its own,
     /// and adds its host key to what the clients know.
     pub(crate) fn start(world: &'world crate::World, config: &str) -> Self {
-        let port = 2222 + world.next();
+        // The first reflector of a world is on the port the tests' configuration names.
+        let port = match world.next() {
+            0 => world.listen_port(),
+            _ => world.port(),
+        };
         let listen = format!("127.0.0.1:{port}");
         let host_keys = world
             .bin_with(config, &["host-key", &format!("[127.0.0.1]:{port}")])
@@ -42,7 +46,7 @@ impl<'world> Reflector<'world> {
         let serve = "exec \"$0\" --config \"$1\" serve --listen \"$2\" > \"$3\" 2>&1";
         let process = world
             .program("sh")
-            .args(["-c", serve, crate::BIN, config, &listen, &log])
+            .args(["-c", serve, world.bin_path(), config, &listen, &log])
             .hold();
         let reflector = Self {
             world,

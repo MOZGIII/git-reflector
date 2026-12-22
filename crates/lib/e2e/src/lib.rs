@@ -12,6 +12,15 @@
 //! What they test is the workspace's debug build of the binary, which they build anew first,
 //! or the binary `GIT_REFLECTOR_BIN` names.
 //!
+//! Where there is no Docker, or where the binary is one that runs on the host and in no
+//! container, such as a build for macOS, the tests that need a world and nothing else can have
+//! it on the host itself: `GR_E2E_ON_HOST=true`. Such a world is a directory of its own under
+//! `/tmp`, with everything of the test in it; its upstream is an `sshd` the test starts as the
+//! user who runs it, without root, on a port of its own on 127.0.0.1, which lets in only the
+//! keys the test made, each for git and nothing else; and the directory and the processes go
+//! when the test ends. Nothing of the system's is used or changed, and nothing of the user's
+//! is read: not their agent, their keys, or their settings for ssh and git.
+//!
 //! A test that can't run in a container, and changes the machine it runs on instead, is asked
 //! for apart from the rest and from every other such test, with a word of its own: see
 //! [`alters_host`].
@@ -19,10 +28,12 @@
 mod container;
 mod process;
 mod reflector;
+mod site;
 
 pub use self::container::{BIN, Container, Image, host_bin};
 pub use self::process::{Held, LIMIT, Ran, Run};
 pub use self::reflector::Reflector;
+pub use self::site::Site;
 
 /// How long a test waits for something it expects before it gives up on it.
 pub const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -34,26 +45,60 @@ static IMAGE: Image = Image::new(
     include_str!("../images/world.Dockerfile"),
 );
 
-/// The directory in a world that a test's files are in.
-const DIR: &str = "/w";
+/// What asks for the tests that run in Docker.
+pub(crate) const IN_DOCKER: &str = "GR_E2E";
 
-/// The port the upstream's `sshd` listens on in a world, on 127.0.0.1.
-pub const UPSTREAM_PORT: u16 = 2201;
+/// What asks for the tests that need a world and nothing else to have it on the host.
+const ON_HOST: &str = "GR_E2E_ON_HOST";
 
-/// The upstream's URL up to where the repositories' names start.
-pub const UPSTREAM: &str = "ssh://up@127.0.0.1:2201/srv/git";
-
-/// Sets a world up: the upstream's repositories and its `sshd`, the agent with two keys, one
-/// the upstream lets in and one it doesn't know, and the clients' keys. It prints the two
-/// fingerprints.
+/// Sets a world up in a container: the upstream's repositories and its `sshd`, the agent with
+/// two keys, one the upstream lets in and one it doesn't know, and the clients' keys. It
+/// prints the two fingerprints.
 const SETUP: &str = include_str!("world-setup.sh");
 
-/// A throwaway container with an upstream, an agent and the keys of some clients in it:
-/// everything a test needs before it starts its reflector. The container goes with it.
+/// Sets the same up on the host, in the directory `$W` and nowhere else.
+const HOST_SETUP: &str = include_str!("host-world-setup.sh");
+
+/// Ends what a world on the host started, and takes its directory away.
+const HOST_TEARDOWN: &str = indoc::indoc! {r#"
+    for started in "$0/up_sshd.pid" "$0/agent.pid"; do
+      [ -s "$started" ] && kill "$(cat "$started")" 2>/dev/null
+    done
+    rm -rf "$0"
+"#};
+
+/// Numbers the worlds this test program has on the host, for their directories.
+static HOST_WORLDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// An upstream, an agent and the keys of some clients, in a throwaway container or in a
+/// directory of the host: everything a test needs before it starts its reflector. It all goes
+/// with the world.
 #[derive(Debug)]
 pub struct World {
-    /// The container.
-    container: Container,
+    /// Where the world is.
+    home: Home,
+
+    /// The directory the test's files are in.
+    dir: String,
+
+    /// The binary under test, as the world has it.
+    bin: String,
+
+    /// The user the upstream logs in.
+    upstream_user: String,
+
+    /// The port the upstream's `sshd` listens on, on 127.0.0.1.
+    pub upstream_port: u16,
+
+    /// The directory the upstream's repositories are in.
+    repositories: String,
+
+    /// The port the configuration the tests start from has the reflector listen on, which is
+    /// the one the world's first reflector gets.
+    listen_port: u16,
+
+    /// A port for a reflector's metrics, on 127.0.0.1.
+    pub metrics_port: u16,
 
     /// The fingerprint of the agent's key that the upstream lets in.
     pub agent_key: String,
@@ -62,13 +107,45 @@ pub struct World {
     pub other_agent_key: String,
 }
 
-/// A world is its container, with more in it: what runs in a container runs in a world.
-impl std::ops::Deref for World {
-    type Target = Container;
+/// Where a world is.
+#[derive(Debug)]
+enum Home {
+    /// In a container, which goes with the world.
+    Container(Container),
 
-    fn deref(&self) -> &Container {
-        &self.container
+    /// On the host, in the world's directory.
+    Host(Site),
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        // A container goes by itself. On the host, what the world started is ended and its
+        // directory taken away.
+        if let Home::Host(site) = &self.home {
+            let _ = site
+                .program("sh")
+                .args(["-c", HOST_TEARDOWN, &self.dir])
+                .run();
+        }
     }
+}
+
+/// A world is a site, with more in it: what a test does at a site, it does in a world.
+impl std::ops::Deref for World {
+    type Target = Site;
+
+    fn deref(&self) -> &Site {
+        match &self.home {
+            Home::Container(container) => container,
+            Home::Host(site) => site,
+        }
+    }
+}
+
+/// A port on 127.0.0.1 of the host that nothing listens on right now.
+fn free_port() -> u16 {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("binding a free port");
+    listener.local_addr().expect("the port's address").port()
 }
 
 /// Whether the environment variable `name`, a switch, is on: `true` is, and `false` or none
@@ -121,22 +198,121 @@ pub fn wait_up_to(limit: std::time::Duration, mut done: impl FnMut() -> bool) ->
 }
 
 impl World {
-    /// Makes a world, if the tests were asked for and Docker is there; says why not otherwise,
-    /// for a test to pass on.
+    /// Makes a world, if the tests were asked for: in a container with `GR_E2E=true`, where
+    /// Docker is there, or on the host with `GR_E2E_ON_HOST=true`. Says why not otherwise, for
+    /// a test to pass on.
     pub fn start() -> Option<Self> {
+        match (flag(IN_DOCKER), flag(ON_HOST)) {
+            (true, true) => panic!(
+                "{IN_DOCKER} and {ON_HOST} are both on: the tests run in Docker or on the host, \
+                 and it has to be said which"
+            ),
+            (false, true) => Some(Self::on_host()),
+            // Says so itself where it has nothing to run in.
+            (_, false) => Self::in_container(),
+        }
+    }
+
+    /// Makes a world in a container, if the tests were asked for and Docker is there.
+    fn in_container() -> Option<Self> {
         let container = Container::idle(&IMAGE)?;
         let fingerprints = container.sh(SETUP).ok("setting the world up");
         let mut fingerprints = fingerprints.lines();
         Some(Self {
+            dir: "/w".to_owned(),
+            bin: BIN.to_owned(),
+            upstream_user: "up".to_owned(),
+            upstream_port: 2201,
+            repositories: "/srv/git".to_owned(),
+            listen_port: 2222,
+            metrics_port: 9464,
             agent_key: fingerprints.next().expect("a fingerprint").to_owned(),
             other_agent_key: fingerprints.next().expect("a fingerprint").to_owned(),
-            container,
+            home: Home::Container(container),
         })
+    }
+
+    /// Makes a world on the host, in a directory of its own.
+    fn on_host() -> Self {
+        let bin = host_bin().canonicalize().expect("the binary's path");
+        let number = HOST_WORLDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // A short path: the agent's and the control API's sockets go under it, and a socket's
+        // path has to fit in about a hundred bytes. Whole, with symlinks followed, as the
+        // reflector names its files.
+        let dir = format!("/tmp/gr-e2e-{}-{number}", std::process::id());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("making the world's directory");
+        let dir = std::path::Path::new(&dir)
+            .canonicalize()
+            .expect("the world's directory")
+            .display()
+            .to_string();
+        let site = Site::new(site::Place::Host(dir.clone()));
+        let user = site
+            .program("id")
+            .arg("-un")
+            .ok("asking who runs the tests");
+        // From here on the world takes away what the setup started, however it goes.
+        let mut world = Self {
+            repositories: format!("{dir}/git"),
+            bin: bin.display().to_string(),
+            upstream_user: user.trim().to_owned(),
+            upstream_port: free_port(),
+            listen_port: free_port(),
+            metrics_port: free_port(),
+            agent_key: String::new(),
+            other_agent_key: String::new(),
+            home: Home::Host(site),
+            dir,
+        };
+        let fingerprints = world
+            .sh(HOST_SETUP)
+            .env("W", &world.dir)
+            .env("PORT", &world.upstream_port.to_string())
+            .ok("setting the world up on the host");
+        let mut fingerprints = fingerprints.lines();
+        world.agent_key = fingerprints.next().expect("a fingerprint").to_owned();
+        world.other_agent_key = fingerprints.next().expect("a fingerprint").to_owned();
+        world
     }
 
     /// The path in the world of `name` in the directory the test's files are in.
     pub fn at(&self, name: &str) -> String {
-        format!("{DIR}/{name}")
+        format!("{}/{name}", self.dir)
+    }
+
+    /// The upstream's URL up to where the repositories' names start.
+    pub fn upstream(&self) -> String {
+        format!(
+            "ssh://{}@127.0.0.1:{}{}",
+            self.upstream_user, self.upstream_port, self.repositories
+        )
+    }
+
+    /// The path in the world of `file` in the upstream repository `name`, such as
+    /// `myorg/backend`.
+    pub fn in_repository(&self, name: &str, file: &str) -> String {
+        format!("{}/{name}.git/{file}", self.repositories)
+    }
+
+    /// A port on 127.0.0.1 of the world that nothing listens on, for what the test starts
+    /// next.
+    pub(crate) fn port(&self) -> u16 {
+        match &self.home {
+            // A container has its ports to itself.
+            Home::Container(container) => 2223 + container.next(),
+            Home::Host(_) => free_port(),
+        }
+    }
+
+    /// The port the configuration the tests start from has the reflector listen on.
+    pub(crate) fn listen_port(&self) -> u16 {
+        self.listen_port
+    }
+
+    /// The binary under test, as the world has it.
+    pub(crate) fn bin_path(&self) -> &str {
+        &self.bin
     }
 
     /// Makes an Ed25519 key pair at `name` and `name.pub` in the test's directory, with `name`
@@ -162,13 +338,17 @@ impl World {
     pub fn upstream_git(&self, name: &str, args: &[&str]) -> Run {
         self.program("git")
             .args(["-c", "safe.directory=*", "-C"])
-            .arg(format!("/srv/git/{name}.git"))
+            .arg(format!("{}/{name}.git", self.repositories))
             .args(args)
     }
 
     /// Writes the reflector's `known_hosts`, with the key `name` as the upstream's.
     pub fn write_known_hosts(&self, name: &str) {
-        let line = format!("[127.0.0.1]:{UPSTREAM_PORT} {}\n", self.public_key(name));
+        let line = format!(
+            "[127.0.0.1]:{} {}\n",
+            self.upstream_port,
+            self.public_key(name)
+        );
         self.write(&self.at("reflector/known_hosts"), &line);
     }
 
@@ -178,10 +358,10 @@ impl World {
     pub fn config(&self) -> String {
         indoc::formatdoc!(
             r#"
-            listen = "127.0.0.1:2222"
+            listen = "127.0.0.1:{listen}"
             audit_log = "audit.jsonl"
             known_hosts = "known_hosts"
-            agent = "/w/agent.sock"
+            agent = "{agent}"
 
             [identities]
             alice = ["{alice}"]
@@ -190,7 +370,7 @@ impl World {
             # The test upstream is a plain git server: a file system, with only backend.git, which git
             # also opens for backend.
             [[upstream_paths]]
-            url = "ssh://up@127.0.0.1:2201/**"
+            url = "ssh://{user}@127.0.0.1:{port}/**"
             mode = "filesystem"
 
             [[upstream_paths]]
@@ -204,15 +384,15 @@ impl World {
             host-agent  = [{{ agent = "{agent_key}" }}]
             wrong-agent = [{{ agent = "{other_agent_key}" }}]
             any-agent   = [{{ agent = "*" }}]
-            fallback    = [{{ agent = "{other_agent_key}" }}, {{ key_file = "/w/deploy" }}]
+            fallback    = [{{ agent = "{other_agent_key}" }}, {{ key_file = "{deploy}" }}]
 
             [[rewrites]]
             path = "/up/*"
-            url = "{UPSTREAM}/*"
+            url = "{up}/*"
 
             [[rewrites]]
             path = "/backend"
-            url = "{UPSTREAM}/myorg/backend.git"
+            url = "{up}/myorg/backend.git"
 
             [[rewrites]]
             path = "/github/*"
@@ -220,24 +400,24 @@ impl World {
 
             [[repositories]]
             identities = ["alice"]
-            url = "{UPSTREAM}/myorg/backend"
+            url = "{up}/myorg/backend"
             push = [{{ refs = ["refs/heads/agent/*"], delete = false }}]
             upstream_credential = "host-agent"
 
             [[repositories]]
             identities = ["alice"]
-            url = "{UPSTREAM}/myorg/*"
+            url = "{up}/myorg/*"
             upstream_credential = "any-agent"
 
             [[repositories]]
             identities = ["bob"]
-            url = "{UPSTREAM}/myorg/docs"
+            url = "{up}/myorg/docs"
             push = true
             upstream_credential = "fallback"
 
             [[repositories]]
             identities = ["bob"]
-            url = "{UPSTREAM}/otherorg/secret"
+            url = "{up}/otherorg/secret"
             upstream_credential = "wrong-agent"
 
             [[repositories]]
@@ -247,6 +427,12 @@ impl World {
             "#,
             alice = self.public_key("alice"),
             bob = self.public_key("bob"),
+            listen = self.listen_port,
+            agent = self.at("agent.sock"),
+            user = self.upstream_user,
+            port = self.upstream_port,
+            deploy = self.at("deploy"),
+            up = self.upstream(),
             agent_key = self.agent_key,
             other_agent_key = self.other_agent_key,
         )
@@ -264,7 +450,9 @@ impl World {
 
     /// The binary with the configuration at `config` and `args`.
     pub fn bin_with(&self, config: &str, args: &[&str]) -> Run {
-        self.program(BIN).args(["--config", config]).args(args)
+        self.program(&self.bin)
+            .args(["--config", config])
+            .args(args)
     }
 
     /// The binary with the reflector's configuration file and `args`.
@@ -288,6 +476,11 @@ impl World {
     /// reflectors' host keys.
     fn ssh_options(&self, who: &str) -> Vec<String> {
         vec![
+            // Nothing of the user's own: not their settings for ssh, and not their agent.
+            "-F".to_owned(),
+            "/dev/null".to_owned(),
+            "-o".to_owned(),
+            "IdentityAgent=none".to_owned(),
             "-i".to_owned(),
             self.at(who),
             "-o".to_owned(),
@@ -305,6 +498,7 @@ impl World {
         self.program("git")
             .env("HOME", &self.at(&format!("home-{who}")))
             .env("GIT_SSH_COMMAND", &ssh)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .args([
                 "-c",
                 "user.name=client",

@@ -1,15 +1,12 @@
 //! What the reflector's operator has: limits, metrics and the control API.
 
-/// The port the metrics are served on in these tests.
-const METRICS_PORT: u16 = 9464;
-
 /// The configuration these tests run under: the one the tests start from, with the metrics
 /// listener and the control API on, tight limits, and a rule that has what bob asks of the
 /// backend confirmed through the control API.
 fn config(world: &gr_e2e::World) -> String {
     indoc::formatdoc!(
         r#"
-        metrics_listen = "127.0.0.1:{METRICS_PORT}"
+        metrics_listen = "127.0.0.1:{metrics}"
         control_socket = "control.sock"
         {base}
         [limits]
@@ -24,7 +21,8 @@ fn config(world: &gr_e2e::World) -> String {
         confirm = true
         "#,
         base = world.config(),
-        up = gr_e2e::UPSTREAM,
+        metrics = world.metrics_port,
+        up = world.upstream(),
     )
 }
 
@@ -38,15 +36,13 @@ fn start(world: &gr_e2e::World) -> gr_e2e::Reflector<'_> {
 fn metrics_get(world: &gr_e2e::World, path: &str) -> String {
     let script = indoc::formatdoc!(
         r"
-        exec 3<>/dev/tcp/127.0.0.1/{METRICS_PORT}
+        exec 3<>/dev/tcp/127.0.0.1/{port}
         printf 'GET %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' '{path}' >&3
         cat <&3
-        "
+        ",
+        port = world.metrics_port,
     );
-    let ran = world
-        .program("timeout")
-        .args(["5", "bash", "-c", &script])
-        .run();
+    let ran = world.sh_within(5, &script).run();
     ran.stdout.replace('\r', "")
 }
 
@@ -83,10 +79,7 @@ fn connections_and_logins_are_limited() {
     // A client that connects and never sends an SSH banner is hung up on.
     let silent = format!("exec 3<>/dev/tcp/127.0.0.1/{port}; cat <&3 >/dev/null");
     let started = std::time::Instant::now();
-    let hung_up_on = world
-        .program("timeout")
-        .args(["10", "bash", "-c", &silent])
-        .run();
+    let hung_up_on = world.sh_within(10, &silent).run();
     let waited = started.elapsed();
     // It connected, was kept for the time a login gets, which is two seconds here, and no
     // longer than that.
@@ -107,10 +100,7 @@ fn connections_and_logins_are_limited() {
     let mut bobs = world.hold_fetch("bob", &reflector, "/up/myorg/docs");
     // Two connections are open, so the third is closed before the SSH banner.
     let banner = format!("exec 3<>/dev/tcp/127.0.0.1/{port}; head -c 3 <&3");
-    let third = world
-        .program("timeout")
-        .args(["5", "bash", "-c", &banner])
-        .run();
+    let third = world.sh_within(5, &banner).run();
     assert!(
         !third.stdout.contains("SSH"),
         "a connection over the limit was served"
@@ -210,10 +200,7 @@ fn the_state_has_transfers_which_can_be_terminated() {
         world.test(&format!("-S {socket}")),
         "there is no control socket"
     );
-    let mode = world
-        .program("stat")
-        .args(["-c", "%a", &socket])
-        .ok("the socket's mode");
+    let mode = world.mode(&socket);
     assert_eq!(
         mode.trim(),
         "600",
@@ -301,7 +288,7 @@ fn the_state_has_transfers_which_can_be_terminated() {
         "is the reflector running",
     );
     assert!(
-        !world.listens(METRICS_PORT),
+        !world.listens(world.metrics_port),
         "the metrics listener outlived the reflector"
     );
 }
