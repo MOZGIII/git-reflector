@@ -496,8 +496,11 @@ pub fn push_presets<'de, Deserializer: serde::Deserializer<'de>>(
 }
 
 /// The `host_keys` when a configuration names none: one in its directory.
-pub fn default_host_keys<Path: From<String>>() -> mitsein::vec1::Vec1<Path> {
-    mitsein::vec1::Vec1::from_one("host_ed25519_key".to_owned().into())
+pub fn default_host_keys<Path: TryFrom<String>>() -> mitsein::vec1::Vec1<Path> {
+    let key = Path::try_from("host_ed25519_key".to_owned())
+        .ok()
+        .expect("a file name is a path");
+    mitsein::vec1::Vec1::from_one(key)
 }
 
 /// Reads `host_keys`: at least one.
@@ -517,12 +520,12 @@ where
 /// Where the control API's socket is, as it is written.
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
-enum ControlSocket<Path> {
+enum ControlSocket {
     /// `true` for the place a client looks in without being told, `false` for nowhere.
     Default(bool),
 
     /// A path.
-    Path(Path),
+    Path(String),
 }
 
 /// Reads `control_socket`.
@@ -531,12 +534,134 @@ pub fn control_socket<'de, Deserializer, Path>(
 ) -> Result<Option<crate::ControlSocket<Path>>, Deserializer::Error>
 where
     Deserializer: serde::Deserializer<'de>,
-    Path: serde::Deserialize<'de>,
+    Path: TryFrom<String, Error: std::fmt::Display>,
 {
-    let written = <ControlSocket<Path> as serde::Deserialize>::deserialize(deserializer)?;
+    let written = <ControlSocket as serde::Deserialize>::deserialize(deserializer)?;
     Ok(match written {
         ControlSocket::Default(false) => None,
         ControlSocket::Default(true) => Some(crate::ControlSocket::Default),
-        ControlSocket::Path(path) => Some(crate::ControlSocket::Path(path)),
+        // The text is a path, or it is said why it isn't one.
+        ControlSocket::Path(path) => {
+            let path = Path::try_from(path).map_err(serde::de::Error::custom)?;
+            Some(crate::ControlSocket::Path(path))
+        }
     })
+}
+
+/// An upstream credential as it is written: `agent`, or `key_file` with an optional
+/// `passphrase_env`.
+#[serde_with::apply(Option => #[serde(default, deserialize_with = "crate::deserialize_present")])]
+#[derive(serde::Deserialize)]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "Path: serde::Deserialize<'de>")
+)]
+struct Credential<Path> {
+    /// `*` for any key in the agent, or the `SHA256:` fingerprint of one key.
+    agent: Option<String>,
+
+    /// A private key file.
+    key_file: Option<Path>,
+
+    /// The environment variable that holds the key file's passphrase.
+    passphrase_env: Option<crate::Parsed<gr_ssh_client_core::EnvVarName>>,
+}
+
+/// Why a credential entry is invalid.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+enum CredentialError {
+    /// Both or neither of `agent` and `key_file` are set.
+    #[error("set exactly one of `agent` or `key_file`")]
+    NotExactlyOneKind,
+
+    /// `passphrase_env` is set next to `agent`.
+    #[error("`passphrase_env` only goes with `key_file`")]
+    PassphraseWithoutKeyFile,
+
+    /// `agent` is neither `*` nor a fingerprint.
+    #[error("`agent` must be \"*\" or a \"SHA256:...\" fingerprint, not {0:?}")]
+    Fingerprint(String),
+}
+
+/// A credential as it is read.
+#[derive(serde::Deserialize)]
+#[serde(
+    try_from = "Credential<Path>",
+    bound(deserialize = "Path: serde::Deserialize<'de>")
+)]
+struct ReadCredential<Path>(gr_ssh_client_core::Credential<Path>);
+
+impl<Path> TryFrom<Credential<Path>> for ReadCredential<Path> {
+    type Error = CredentialError;
+
+    fn try_from(written: Credential<Path>) -> Result<Self, Self::Error> {
+        let credential = match (written.agent, written.key_file) {
+            (Some(agent), None) => {
+                if written.passphrase_env.is_some() {
+                    return Err(CredentialError::PassphraseWithoutKeyFile);
+                }
+                let key = if agent == "*" {
+                    gr_ssh_client_core::AgentKeySelector::Any
+                } else {
+                    // Only SHA-256 fingerprints: they are what `ssh-add -l` prints by default.
+                    let fingerprint = agent
+                        .parse::<ssh_key::Fingerprint>()
+                        .ok()
+                        .filter(|fingerprint| fingerprint.is_sha256())
+                        .ok_or_else(|| CredentialError::Fingerprint(agent.clone()))?;
+                    gr_ssh_client_core::AgentKeySelector::Fingerprint(fingerprint)
+                };
+                gr_ssh_client_core::Credential::Agent(key)
+            }
+            (None, Some(path)) => {
+                gr_ssh_client_core::Credential::KeyFile(gr_ssh_client_core::KeyFile {
+                    path,
+                    passphrase_env: written.passphrase_env.map(|name| name.0),
+                })
+            }
+            _ => return Err(CredentialError::NotExactlyOneKind),
+        };
+        Ok(Self(credential))
+    }
+}
+
+/// Reads `upstream_credentials`: under each name a chain of credentials, none of them empty.
+pub fn upstream_credentials<'de, Deserializer, Path>(
+    deserializer: Deserializer,
+) -> Result<crate::UpstreamCredentials<Path>, Deserializer::Error>
+where
+    Deserializer: serde::Deserializer<'de>,
+    Path: serde::Deserialize<'de>,
+{
+    type Written<Path> = std::collections::BTreeMap<
+        crate::Parsed<crate::credential::Name>,
+        Vec<ReadCredential<Path>>,
+    >;
+    // Which entry of which list it is wrong at is said with what is wrong.
+    let written: Written<Path> =
+        serde_path_to_error::deserialize(deserializer).map_err(|error| {
+            let place = error.path().to_string();
+            let error = error.into_inner();
+            match place.as_str() {
+                "." => error,
+                _ => {
+                    serde::de::Error::custom(format_args!("upstream_credentials.{place}: {error}"))
+                }
+            }
+        })?;
+    let mut chains = crate::UpstreamCredentials::new();
+    for (crate::Parsed(name), list) in written {
+        let list: Vec<_> = list.into_iter().map(|credential| credential.0).collect();
+        let Ok(credentials) = mitsein::vec1::Vec1::try_from(list) else {
+            return Err(serde::de::Error::custom(format_args!(
+                "upstream_credentials.{name} is empty"
+            )));
+        };
+        let chain = crate::credential::Chain {
+            name: name.clone(),
+            credentials,
+        };
+        chains.insert(name, std::sync::Arc::new(chain));
+    }
+    Ok(chains)
 }

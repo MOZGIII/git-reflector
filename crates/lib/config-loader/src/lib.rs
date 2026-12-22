@@ -218,16 +218,6 @@ pub enum LoadError {
 /// Why a file that a configuration file includes, itself or through others, couldn't be had.
 #[derive(Debug, thiserror::Error)]
 pub enum IncludeError {
-    /// An `include` names an empty path.
-    #[error("{}: repositories[{index}]: include: the path is empty", path.display())]
-    EmptyPath {
-        /// The file the `include` is in.
-        path: std::path::PathBuf,
-
-        /// The place of the entry there.
-        index: usize,
-    },
-
     /// The included file couldn't be read.
     #[error(
         "reading {}, which {} includes at repositories[{index}]: {error}",
@@ -379,13 +369,7 @@ fn build(
         let mut found = Vec::new();
         for wanted in &wanted {
             // A path an entry names is relative to the directory of the file the entry is in.
-            let Ok(path) = path_bases(&wanted.from, home).resolve(&wanted.named) else {
-                let error = IncludeError::EmptyPath {
-                    path: wanted.from.clone(),
-                    index: wanted.index,
-                };
-                return Err(error.into());
-            };
+            let path = path_bases(&wanted.from, home).resolve(&wanted.named);
             let identity = identity(&path);
             build
                 .admits(&wanted.ticket, &path, &identity)

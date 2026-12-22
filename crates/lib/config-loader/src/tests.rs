@@ -354,7 +354,7 @@ fn rules_of_included_files_go_where_the_entry_that_names_them_is() {
         assert!(error.contains(says), "{error}");
     };
     fails(r#""teams/none.toml""#, "", "teams/none.toml");
-    fails(r#""""#, "", "include: the path is empty");
+    fails(r#""""#, "", "an entry with `include` holds a file there");
     fails(
         "[]",
         "",

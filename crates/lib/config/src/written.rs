@@ -15,24 +15,44 @@ pub type Config<Inclusion = RepositoriesInclude> = crate::Config<Written<Inclusi
 pub struct Written<Inclusion = RepositoriesInclude>(std::marker::PhantomData<Inclusion>);
 
 impl<Inclusion: crate::Held> crate::Stage for Written<Inclusion> {
-    type Path = String;
-    type UpstreamCredentials = std::collections::BTreeMap<String, Vec<Credential>>;
+    type Path = PathText;
     type Repositories = Vec<RepositoryEntry<Inclusion>>;
 }
 
-/// An upstream credential: `agent`, or `key_file` with an optional `passphrase_env`.
-#[serde_with::apply(Option => #[serde(default, deserialize_with = "crate::deserialize_present")])]
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Credential {
-    /// `*` for any key in the agent, or the `SHA256:` fingerprint of one key.
-    pub agent: Option<String>,
+/// A path as a file says one: text, and not none of it. Where it leads is not said yet: a
+/// relative one is relative to the file it is in.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub struct PathText(String);
 
-    /// A private key file in OpenSSH form.
-    pub key_file: Option<String>,
+/// A path that is said is empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the path is empty")]
+pub struct EmptyPathError;
 
-    /// The environment variable that holds the key file's passphrase.
-    pub passphrase_env: Option<crate::Parsed<gr_ssh_client_core::EnvVarName>>,
+impl TryFrom<String> for PathText {
+    type Error = EmptyPathError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        // An empty path is none: joined to a directory it would be the directory itself.
+        if text.is_empty() {
+            return Err(EmptyPathError);
+        }
+        Ok(Self(text))
+    }
+}
+
+impl PathText {
+    /// The text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for PathText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 
 /// An entry of `repositories`: an access rule, or the rules of other files in its place,
@@ -185,15 +205,15 @@ pub struct RepositoriesFile {
 #[serde(untagged)]
 pub enum IncludeFiles {
     /// One file.
-    One(String),
+    One(PathText),
 
     /// Several, in order.
-    Several(Vec1<String>),
+    Several(Vec1<PathText>),
 }
 
 impl IncludeFiles {
     /// The files, in order.
-    pub fn files(&self) -> &Slice1<String> {
+    pub fn files(&self) -> &Slice1<PathText> {
         match self {
             Self::One(file) => mitsein::slice1::from_ref(file),
             Self::Several(files) => files.as_slice1(),
@@ -201,43 +221,218 @@ impl IncludeFiles {
     }
 }
 
-/// An access rule, as an entry of `repositories` says one.
-#[serde_with::apply(Option => #[serde(default, deserialize_with = "crate::deserialize_present")])]
+/// An access rule, as an entry of `repositories` says one: what its keys say together, with
+/// what it leaves out filled in. What it names, the identities, the credential list and the
+/// push presets, are names still.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "ReadRepository")]
 pub struct Repository {
     /// The identities the rule is for.
-    pub identities: Vec<crate::Parsed<gr_policy::IdentityName>>,
+    pub identities: Vec1<gr_policy::IdentityName>,
+
+    /// Patterns over the URLs of the repositories the rule is for: it is for a repository
+    /// that any of them matches.
+    pub urls: Vec1<gr_repo_url::Pattern>,
+
+    /// The name of the upstream credential list.
+    pub upstream_credential: crate::credential::Name,
+
+    /// What the identities may do.
+    pub allows: Allows,
+
+    /// Whether someone is asked, through the control API, before a request the rule allows
+    /// goes ahead.
+    pub confirm: bool,
+}
+
+/// What a rule lets its identities do: fetch, push, or both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Allows {
+    /// Fetch, and push nothing.
+    Fetch,
+
+    /// Push this, and fetch nothing.
+    Push(Pushes),
+
+    /// Fetch, and push this.
+    FetchAndPush(Pushes),
+}
+
+/// What a rule lets its identities push.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pushes {
+    /// What the preset of this name says.
+    Preset(String),
+
+    /// What these say, in order: the first that is for a ref says what a push may do to it.
+    Parts(Vec1<PushPart>),
+}
+
+/// An entry of a rule's `push`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushPart {
+    /// Refs, and what a push may do to them.
+    Rule(gr_policy::access::PushRule),
+
+    /// The entries of the preset of this name, in this entry's place.
+    Preset(String),
+}
+
+/// What is wrong with an access rule, as its keys say it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RepositoryError {
+    /// The rule names no identities.
+    #[error("identities is empty")]
+    NoIdentities,
+
+    /// The rule names no repository.
+    #[error("the rule names no repository: set `url`, or `urls` for several")]
+    NoUrl,
+
+    /// The rule names its repositories in both keys.
+    #[error("`url` is for one pattern and `urls` for several: set one of them")]
+    UrlAndUrls,
+
+    /// `urls` lists nothing.
+    #[error("urls is empty")]
+    NoUrls,
+
+    /// The rule says what it allows in a key that no longer says it.
+    #[error(
+        "`{key}` is no longer a key of a rule. A rule lets its identities fetch unless it says \
+         `fetch = false`, and lets them push what `push` says: `push = true` for any ref, or a \
+         list such as `push = [\"refs/heads/agent/*\"]`. To keep a push from deleting, an \
+         entry of the list says so: `{{ refs = [\"refs/heads/agent/*\"], delete = false }}`"
+    )]
+    Moved {
+        /// The key.
+        key: &'static str,
+    },
+
+    /// The rule allows neither fetching nor any push.
+    #[error("the rule allows nothing: it has `fetch = false` and no `push`")]
+    AllowsNothing,
+
+    /// `push` lists nothing, so no push could change anything.
+    #[error("push is empty; leave it out to allow no push, or say `push = true` for any ref")]
+    EmptyPush,
+
+    /// An entry of `push` is invalid.
+    #[error("push[{index}]: {error}")]
+    Push {
+        /// The entry's place in the list, counted from 0.
+        index: usize,
+
+        /// What is wrong with it.
+        error: PushError,
+    },
+}
+
+impl TryFrom<ReadRepository> for Repository {
+    type Error = RepositoryError;
+
+    fn try_from(raw: ReadRepository) -> Result<Self, Self::Error> {
+        let identities: Vec<_> = raw.identities.into_iter().map(|name| name.0).collect();
+        let identities = identities
+            .try_into()
+            .map_err(|_| RepositoryError::NoIdentities)?;
+        // The repositories are said in one of two keys: one pattern, or a list of them.
+        let urls = match (raw.url, raw.urls) {
+            (Some(crate::Parsed(url)), None) => Vec1::from_one(url),
+            (None, Some(urls)) => {
+                let urls: Vec<_> = urls.into_iter().map(|url| url.0).collect();
+                urls.try_into().map_err(|_| RepositoryError::NoUrls)?
+            }
+            (Some(_), Some(_)) => return Err(RepositoryError::UrlAndUrls),
+            (None, None) => return Err(RepositoryError::NoUrl),
+        };
+        // What a rule allows was said in other keys once. A file that still has one of them
+        // is told what says it now, and isn't read as if it had said nothing.
+        let moved = [
+            ("allow", raw.allow.is_some()),
+            ("push_refs", raw.push_refs.is_some()),
+            ("allow_delete", raw.allow_delete.is_some()),
+        ];
+        if let Some((key, _)) = moved.into_iter().find(|(_, set)| *set) {
+            return Err(RepositoryError::Moved { key });
+        }
+        let push = match raw.push {
+            None | Some(Push::Any(false)) => None,
+            Some(Push::Any(true)) => {
+                let anything = gr_policy::access::PushRules::anything().0;
+                let parts = anything.into_iter1().map(PushPart::Rule);
+                Some(Pushes::Parts(parts.collect1()))
+            }
+            Some(Push::Preset(named)) => Some(Pushes::Preset(named.preset)),
+            Some(Push::Rules(entries)) => {
+                let mut parts = Vec::new();
+                for (index, entry) in entries.into_iter().enumerate() {
+                    parts.push(match entry {
+                        PushEntry::Preset(named) => PushPart::Preset(named.preset),
+                        entry => PushPart::Rule(
+                            entry
+                                .rule()
+                                .map_err(|error| RepositoryError::Push { index, error })?,
+                        ),
+                    });
+                }
+                let parts = Vec1::try_from(parts).map_err(|_| RepositoryError::EmptyPush)?;
+                Some(Pushes::Parts(parts))
+            }
+        };
+        let allows = match (raw.fetch.unwrap_or(true), push) {
+            (true, None) => Allows::Fetch,
+            (true, Some(push)) => Allows::FetchAndPush(push),
+            (false, Some(push)) => Allows::Push(push),
+            (false, None) => return Err(RepositoryError::AllowsNothing),
+        };
+        Ok(Self {
+            identities,
+            urls,
+            upstream_credential: raw.upstream_credential.0,
+            allows,
+            confirm: raw.confirm.unwrap_or(false),
+        })
+    }
+}
+
+/// An access rule as it is written, key by key.
+#[serde_with::apply(Option => #[serde(default, deserialize_with = "crate::deserialize_present")])]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadRepository {
+    /// The identities the rule is for.
+    identities: Vec<crate::Parsed<gr_policy::IdentityName>>,
 
     /// A pattern over the URLs of the repositories the entry is for, where it is one.
-    pub url: Option<crate::Parsed<gr_repo_url::Pattern>>,
+    url: Option<crate::Parsed<gr_repo_url::Pattern>>,
 
     /// Patterns over the URLs of the repositories the entry is for, in place of `url`, where
     /// they are several: the entry is for a repository that any of them matches.
-    pub urls: Option<Vec<crate::Parsed<gr_repo_url::Pattern>>>,
+    urls: Option<Vec<crate::Parsed<gr_repo_url::Pattern>>>,
 
     /// The name of the upstream credential list.
-    pub upstream_credential: String,
+    upstream_credential: crate::Parsed<crate::credential::Name>,
 
     /// Whether the identities may fetch; they may if absent.
-    pub fetch: Option<bool>,
+    fetch: Option<bool>,
 
     /// What the identities may push; nothing if absent.
-    pub push: Option<Push>,
+    push: Option<Push>,
 
     /// Where a rule said read-only or read-write, before `fetch` and `push`. Read so that a
     /// file that still has it can be told what says it now.
-    pub allow: Option<Permission>,
+    allow: Option<Permission>,
 
     /// Where a rule had the refs a push may change, read for the same reason.
-    pub push_refs: Option<Vec<String>>,
+    push_refs: Option<Vec<String>>,
 
     /// Where a rule said whether a push may delete refs, read for the same reason.
-    pub allow_delete: Option<bool>,
+    allow_delete: Option<bool>,
 
     /// Whether someone is asked, through the control API, before a request the rule allows
     /// goes ahead; nobody is if absent.
-    pub confirm: Option<bool>,
+    confirm: Option<bool>,
 }
 
 /// What a rule's `push` says.

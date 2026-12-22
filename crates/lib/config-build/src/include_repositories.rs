@@ -77,7 +77,7 @@ pub struct Wanted {
     pub index: usize,
 
     /// The file, as the entry names it.
-    pub named: String,
+    pub named: gr_config::written::PathText,
 }
 
 /// A file on the way to a wanted one.
@@ -146,7 +146,7 @@ impl Node {
                     gr_config::written::RepositoryEntry::Rule(rule) => return Entry::Rule(rule),
                     gr_config::written::RepositoryEntry::Include(include) => include,
                 };
-                let mut want = |(file, named): (usize, &String)| {
+                let mut want = |(file, named): (usize, &gr_config::written::PathText)| {
                     let mut ticket = at.to_vec();
                     ticket.push((index, file));
                     wanted.push(Wanted {

@@ -21,9 +21,6 @@ pub trait Stage {
     /// A path.
     type Path: Held;
 
-    /// The named lists of upstream credentials.
-    type UpstreamCredentials: Held;
-
     /// The access rules.
     type Repositories: Held;
 }
@@ -35,8 +32,8 @@ pub trait Stage {
 #[serde(
     deny_unknown_fields,
     bound(deserialize = "
-        At::Path: serde::Deserialize<'de> + From<String>,
-        At::UpstreamCredentials: serde::Deserialize<'de> + Default,
+        At::Path: serde::Deserialize<'de> + TryFrom<String>,
+        <At::Path as TryFrom<String>>::Error: std::fmt::Display,
         At::Repositories: serde::Deserialize<'de> + Default,
     ")
 )]
@@ -85,8 +82,8 @@ pub struct Config<At: Stage = Resolved> {
     pub identities: Identities,
 
     /// Named lists of upstream credentials, each tried in order.
-    #[serde(default)]
-    pub upstream_credentials: At::UpstreamCredentials,
+    #[serde(default, deserialize_with = "read::upstream_credentials")]
+    pub upstream_credentials: UpstreamCredentials<At::Path>,
 
     /// Upstream hosts, and what is known of each.
     #[serde(default, deserialize_with = "read::hosts")]
@@ -158,7 +155,7 @@ impl<At: Stage> Config<At> {
         map: impl FnOnce(At::Repositories) -> Result<To::Repositories, Error>,
     ) -> Result<Config<To>, Error>
     where
-        To: Stage<Path = At::Path, UpstreamCredentials = At::UpstreamCredentials>,
+        To: Stage<Path = At::Path>,
     {
         let Self {
             listen,
@@ -206,10 +203,12 @@ pub struct Resolved;
 
 impl Stage for Resolved {
     type Path = std::path::PathBuf;
-    type UpstreamCredentials =
-        std::collections::BTreeMap<credential::Name, std::sync::Arc<credential::Chain>>;
     type Repositories = Vec<Sourced<gr_policy::access::Rule<std::sync::Arc<credential::Chain>>>>;
 }
+
+/// The named lists of upstream credentials: each a chain, which the rules that name it share.
+pub type UpstreamCredentials<Location = std::path::PathBuf> =
+    std::collections::BTreeMap<credential::Name, std::sync::Arc<credential::Chain<Location>>>;
 
 /// What may be pushed, under the names rules refer to it by.
 pub type PushPresets = std::collections::BTreeMap<String, Vec1<gr_policy::access::PushRule>>;
@@ -357,7 +356,10 @@ pub enum ControlSocket<Location = std::path::PathBuf> {
 
 /// Where the SSH agent is: a socket or a Windows named pipe at a path, or Pageant.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(try_from = "String", bound(deserialize = "Location: From<String>"))]
+#[serde(
+    try_from = "String",
+    bound(deserialize = "Location: TryFrom<String>, Location::Error: std::fmt::Display")
+)]
 pub enum Agent<Location = std::path::PathBuf> {
     /// Pageant, the agent that comes with PuTTY.
     Pageant,
@@ -366,20 +368,27 @@ pub enum Agent<Location = std::path::PathBuf> {
     Path(Location),
 }
 
-/// `agent` names Pageant, which there is none of on this platform.
+/// Why what `agent` says is no agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("Pageant is an agent on Windows only")]
-pub struct PageantElsewhereError;
+pub enum AgentError<Path> {
+    /// It names Pageant, which there is none of on this platform.
+    #[error("Pageant is an agent on Windows only")]
+    PageantElsewhere,
 
-impl<Location: From<String>> TryFrom<String> for Agent<Location> {
-    type Error = PageantElsewhereError;
+    /// It is no path.
+    #[error("{0}")]
+    Path(Path),
+}
+
+impl<Location: TryFrom<String>> TryFrom<String> for Agent<Location> {
+    type Error = AgentError<Location::Error>;
 
     fn try_from(written: String) -> Result<Self, Self::Error> {
         match written.as_str() {
             // Pageant is a Windows program: elsewhere there is none to ask.
             "pageant" if cfg!(windows) => Ok(Self::Pageant),
-            "pageant" => Err(PageantElsewhereError),
-            _ => Ok(Self::Path(written.into())),
+            "pageant" => Err(AgentError::PageantElsewhere),
+            _ => written.try_into().map(Self::Path).map_err(AgentError::Path),
         }
     }
 }

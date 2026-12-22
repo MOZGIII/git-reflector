@@ -51,10 +51,10 @@ impl std::fmt::Display for Name {
 
 /// The credentials an access rule names, to log in with in order until one works.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Chain {
+pub struct Chain<Location = std::path::PathBuf> {
     /// The name the configuration gives the chain.
     pub name: Name,
 
     /// The credentials, in the order to try them.
-    pub credentials: Vec1<gr_ssh_client_core::Credential>,
+    pub credentials: Vec1<gr_ssh_client_core::Credential<Location>>,
 }

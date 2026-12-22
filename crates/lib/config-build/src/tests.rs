@@ -704,9 +704,9 @@ fn what_a_rule_allowed_is_no_longer_said_in_one_word() {
     ] {
         let message = try_parse(&rule(key)).unwrap_err().to_string();
         assert!(
-            message.starts_with(&format!(
-                "repositories[0]: `{name}` is no longer a key of a rule"
-            )) && message.contains("push = true")
+            message.contains(&format!("\n`{name}` is no longer a key of a rule"))
+                && message.contains("5 | [[repositories]]")
+                && message.contains("push = true")
                 && message.contains("fetch = false"),
             "{message}"
         );
@@ -878,12 +878,16 @@ fn rejects_bad_configs() {
 fn credential_errors_name_the_entry() {
     let text = "[upstream_credentials]\nx = [{ agent = \"*\" }, { agent = \"nope\" }]";
     let error = try_parse(text).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "upstream_credentials.x[1]: `agent` must be \"*\" or a \"SHA256:...\" fingerprint, not \"nope\""
-    );
+    let expected = "\nupstream_credentials.x[1]: `agent` must be \"*\" or a \"SHA256:...\" \
+                    fingerprint, not \"nope\"";
+    assert!(error.to_string().contains(expected), "{error}");
     let error = try_parse("[upstream_credentials]\nx = []").unwrap_err();
-    assert_eq!(error.to_string(), "upstream_credentials.x is empty");
+    assert!(
+        error
+            .to_string()
+            .contains("\nupstream_credentials.x is empty"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -906,19 +910,26 @@ fn host_errors_name_the_entry() {
 #[test]
 fn an_empty_path_is_none() {
     // Joined to the configuration's directory, an empty path would be the directory itself.
-    for (text, message) in [
-        ("audit_log = \"\"", "audit_log: the path is empty"),
-        ("known_hosts = \"\"", "known_hosts: the path is empty"),
-        ("control_socket = \"\"", "control_socket: the path is empty"),
-        ("agent = \"\"", "agent: the path is empty"),
-        ("host_keys = [\"k\", \"\"]", "host_keys: the path is empty"),
+    // It is refused as it is read, where it is.
+    for text in [
+        "audit_log = \"\"",
+        "known_hosts = \"\"",
+        "control_socket = \"\"",
+        "agent = \"\"",
+        "host_keys = [\"k\", \"\"]",
     ] {
-        let error = try_parse(text).unwrap_err();
-        assert_eq!(error.to_string(), message, "{text}");
+        let error = try_parse(text).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("1 | {text}")) && error.contains("\nthe path is empty"),
+            "{text}: {error}"
+        );
     }
     let credential = "[upstream_credentials]\nme = [{ key_file = \"\" }]";
     let error = try_parse(credential).unwrap_err().to_string();
-    assert!(error.ends_with("`key_file`: the path is empty"), "{error}");
+    assert!(
+        error.contains("\nupstream_credentials.me[0].key_file: the path is empty"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -1030,7 +1041,7 @@ fn included_files_are_wanted_together_and_taken_in_any_order() {
         for entry in entries.by_ref() {
             match entry {
                 gr_config::written::RepositoryEntry::Rule(rule) => {
-                    urls.push(rule.url.unwrap().to_string())
+                    urls.push(rule.urls.first().to_string())
                 }
                 gr_config::written::RepositoryEntry::Include(included) => {
                     // What is after the entry is looked at after what it includes.

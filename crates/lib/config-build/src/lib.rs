@@ -6,7 +6,6 @@
 //! which other files it wants, and is handed them; once it has them all it gives the
 //! configuration, with every name in it looked up and every path made whole.
 
-pub mod credential;
 mod include_repositories;
 
 use mitsein::prelude::*;
@@ -96,34 +95,6 @@ impl Build {
 /// What is wrong with a configuration.
 #[derive(Debug, thiserror::Error)]
 pub enum CheckError {
-    /// A key that takes a path has an empty one.
-    #[error("{key}: the path is empty")]
-    EmptyPath {
-        /// The key.
-        key: &'static str,
-    },
-
-    /// A credential has an invalid name.
-    #[error("upstream_credentials: {0}")]
-    CredentialName(#[from] gr_config::credential::ParseNameError),
-
-    /// A credential chain is empty.
-    #[error("upstream_credentials.{0} is empty")]
-    EmptyCredentials(gr_config::credential::Name),
-
-    /// A credential is invalid.
-    #[error("upstream_credentials.{name}[{index}]: {error}")]
-    Credential {
-        /// The chain the credential is in.
-        name: gr_config::credential::Name,
-
-        /// The credential's index in the chain.
-        index: usize,
-
-        /// What is wrong with it.
-        error: credential::ParseError,
-    },
-
     /// A rewrite leads to an upstream that no entry of `upstream_paths` covers.
     #[error(
         "rewrites[{index}]: no [[upstream_paths]] entry covers {url}: add one that says whether \
@@ -146,10 +117,6 @@ pub enum CheckError {
 /// What is wrong with an access rule.
 #[derive(Debug, thiserror::Error)]
 pub enum AccessError {
-    /// The rule names no identities.
-    #[error("identities is empty")]
-    NoIdentities,
-
     /// The rule names an identity the configuration doesn't define.
     #[error("unknown identity {:?}", .0.as_str())]
     UnknownIdentity(gr_policy::IdentityName),
@@ -157,38 +124,6 @@ pub enum AccessError {
     /// The rule names a credential the configuration doesn't define.
     #[error("unknown upstream_credential {0:?}: define it under [upstream_credentials]")]
     UnknownCredential(String),
-
-    /// The rule names no repository.
-    #[error("the rule names no repository: set `url`, or `urls` for several")]
-    NoUrl,
-
-    /// The rule names its repositories in both keys.
-    #[error("`url` is for one pattern and `urls` for several: set one of them")]
-    UrlAndUrls,
-
-    /// `urls` lists nothing.
-    #[error("urls is empty")]
-    NoUrls,
-
-    /// The rule says what it allows in a key that no longer says it.
-    #[error(
-        "`{key}` is no longer a key of a rule. A rule lets its identities fetch unless it says \
-         `fetch = false`, and lets them push what `push` says: `push = true` for any ref, or a \
-         list such as `push = [\"refs/heads/agent/*\"]`. To keep a push from deleting, an \
-         entry of the list says so: `{{ refs = [\"refs/heads/agent/*\"], delete = false }}`"
-    )]
-    Moved {
-        /// The key.
-        key: &'static str,
-    },
-
-    /// The rule allows neither fetching nor any push.
-    #[error("the rule allows nothing: it has `fetch = false` and no `push`")]
-    AllowsNothing,
-
-    /// `push` lists nothing, so no push could change anything.
-    #[error("push is empty; leave it out to allow no push, or say `push = true` for any ref")]
-    EmptyPush,
 
     /// `push` names a preset the configuration doesn't have.
     #[error("push: there is no push preset {0:?}")]
@@ -219,29 +154,16 @@ pub struct PathBases<'a> {
     pub home: Option<&'a std::path::Path>,
 }
 
-/// What turns an empty path under `key` into the error that names the key.
-fn empty(key: &'static str) -> impl Fn(EmptyPathError) -> CheckError {
-    move |EmptyPathError| CheckError::EmptyPath { key }
-}
-
-/// A path the configuration names is empty.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the path is empty")]
-pub struct EmptyPathError;
-
 impl PathBases<'_> {
-    /// Expands a leading `~/` to the home directory, and resolves a relative path against the
-    /// directory.
-    /// An empty path is none: joined to the directory it would be the directory itself.
-    pub fn resolve(&self, path: &str) -> Result<std::path::PathBuf, EmptyPathError> {
-        if path.is_empty() {
-            return Err(EmptyPathError);
-        }
+    /// Where `path` leads: a leading `~/` is the home directory, and a relative path is
+    /// relative to the directory.
+    pub fn resolve(&self, path: &gr_config::written::PathText) -> std::path::PathBuf {
+        let path = path.as_str();
         let expanded = match (path.strip_prefix("~/"), self.home) {
             (Some(rest), Some(home)) => home.join(rest),
             _ => std::path::PathBuf::from(path),
         };
-        Ok(self.dir.join(expanded))
+        self.dir.join(expanded)
     }
 }
 
@@ -253,28 +175,30 @@ fn check(
 ) -> Result<(gr_config::Config, Vec<std::path::PathBuf>), CheckError> {
     let identities = raw.identities;
 
-    let mut credentials = std::collections::BTreeMap::new();
-    for (name, raw) in raw.upstream_credentials {
-        let name: gr_config::credential::Name = name.parse()?;
-        let chain = raw
-            .into_iter()
-            .enumerate()
-            .map(|(index, raw)| {
-                credential::parse(raw, bases).map_err(|error| CheckError::Credential {
-                    name: name.clone(),
-                    index,
-                    error,
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .try_into()
-            .map_err(|_| CheckError::EmptyCredentials(name.clone()))?;
-        let chain = std::sync::Arc::new(gr_config::credential::Chain {
-            name: name.clone(),
-            credentials: chain,
-        });
-        credentials.insert(name, chain);
-    }
+    // A chain is the one its rules share, with the key files it names where they are.
+    let credentials: gr_config::UpstreamCredentials = raw
+        .upstream_credentials
+        .into_iter()
+        .map(|(name, chain)| {
+            let resolved = |credential: &gr_ssh_client_core::Credential<_>| match credential {
+                gr_ssh_client_core::Credential::Agent(key) => {
+                    gr_ssh_client_core::Credential::Agent(key.clone())
+                }
+                gr_ssh_client_core::Credential::KeyFile(key_file) => {
+                    gr_ssh_client_core::Credential::KeyFile(gr_ssh_client_core::KeyFile {
+                        path: bases.resolve(&key_file.path),
+                        passphrase_env: key_file.passphrase_env.clone(),
+                    })
+                }
+            };
+            let (first, later) = chain.credentials.split_first();
+            let chain = gr_config::credential::Chain {
+                name: chain.name.clone(),
+                credentials: Vec1::from_head_and_tail(resolved(first), later.iter().map(resolved)),
+            };
+            (name, std::sync::Arc::new(chain))
+        })
+        .collect();
 
     let presets = raw.push_presets;
 
@@ -293,39 +217,28 @@ fn check(
     } = rules;
 
     let (first, later) = raw.host_keys.split_first();
-    let resolved = |path: &String| bases.resolve(path).map_err(empty("host_keys"));
-    let host_keys = Vec1::from_head_and_tail(
-        resolved(first)?,
-        later.iter().map(resolved).collect::<Result<Vec<_>, _>>()?,
-    );
+    let resolved = |path| bases.resolve(path);
+    let host_keys = Vec1::from_head_and_tail(resolved(first), later.iter().map(resolved));
 
     let config = gr_config::Config {
         listen: raw.listen,
         limits: raw.limits,
         host_keys,
-        audit_log: raw
-            .audit_log
-            .map(|path| bases.resolve(&path).map_err(empty("audit_log")))
-            .transpose()?,
+        audit_log: raw.audit_log.map(|path| bases.resolve(&path)),
         metrics_listen: raw.metrics_listen,
         control_socket: match raw.control_socket {
             None => None,
             Some(gr_config::ControlSocket::Default) => Some(gr_config::ControlSocket::Default),
             Some(gr_config::ControlSocket::Path(path)) => {
-                let path = bases.resolve(&path).map_err(empty("control_socket"))?;
-                Some(gr_config::ControlSocket::Path(path))
+                Some(gr_config::ControlSocket::Path(bases.resolve(&path)))
             }
         },
-        known_hosts: raw
-            .known_hosts
-            .map(|path| bases.resolve(&path).map_err(empty("known_hosts")))
-            .transpose()?,
+        known_hosts: raw.known_hosts.map(|path| bases.resolve(&path)),
         agent: match raw.agent {
             None => None,
             Some(gr_config::Agent::Pageant) => Some(gr_config::Agent::Pageant),
             Some(gr_config::Agent::Path(path)) => {
-                let path = bases.resolve(&path).map_err(empty("agent"))?;
-                Some(gr_config::Agent::Path(path))
+                Some(gr_config::Agent::Path(bases.resolve(&path)))
             }
         },
         key_exchange: raw.key_exchange,
@@ -431,99 +344,72 @@ impl Rules {
     }
 }
 
-/// Checks an access rule against the identities, the credentials and the push presets the
-/// configuration defines.
+/// Makes an access rule of what an entry says, with the identities, the credentials and the
+/// push presets the configuration defines: what the entry names is looked up.
 fn parse_access(
     raw: gr_config::written::Repository,
     identities: &gr_config::Identities,
-    credentials: &std::collections::BTreeMap<
-        gr_config::credential::Name,
-        std::sync::Arc<gr_config::credential::Chain>,
-    >,
+    credentials: &gr_config::UpstreamCredentials,
     presets: &gr_config::PushPresets,
 ) -> Result<gr_policy::access::Rule<std::sync::Arc<gr_config::credential::Chain>>, AccessError> {
-    let rule_identities = raw
+    if let Some(unknown) = raw
         .identities
         .iter()
-        .map(|gr_config::Parsed(name)| {
-            identities
-                .contains_key(name)
-                .then(|| name.clone())
-                .ok_or_else(|| AccessError::UnknownIdentity(name.clone()))
-        })
-        .collect::<Result<Vec<_>, _>>()?
-        .try_into()
-        .map_err(|_| AccessError::NoIdentities)?;
+        .find(|name| !identities.contains_key(name))
+    {
+        return Err(AccessError::UnknownIdentity(unknown.clone()));
+    }
     let credential = credentials
-        .iter()
-        .find(|(name, _)| name.as_str() == raw.upstream_credential)
-        .map(|(_, credential)| std::sync::Arc::clone(credential))
-        .ok_or_else(|| AccessError::UnknownCredential(raw.upstream_credential.clone()))?;
-    // The repositories are said in one of two keys: one pattern, or a list of them.
-    let urls = match (raw.url, raw.urls) {
-        (Some(gr_config::Parsed(url)), None) => Vec1::from_one(url),
-        (None, Some(urls)) => {
-            let urls: Vec<_> = urls.into_iter().map(|url| url.0).collect();
-            urls.try_into().map_err(|_| AccessError::NoUrls)?
-        }
-        (Some(_), Some(_)) => return Err(AccessError::UrlAndUrls),
-        (None, None) => return Err(AccessError::NoUrl),
-    };
-    // What a rule allows was said in other keys once. A file that still has one of them is
-    // told what says it now, and isn't read as if it had said nothing.
-    let moved = [
-        ("allow", raw.allow.is_some()),
-        ("push_refs", raw.push_refs.is_some()),
-        ("allow_delete", raw.allow_delete.is_some()),
-    ];
-    if let Some((key, _)) = moved.into_iter().find(|(_, set)| *set) {
-        return Err(AccessError::Moved { key });
-    }
-    let fetch = raw.fetch.unwrap_or(true);
-    let preset = |name: &str| presets.get(name).ok_or_else(|| name.to_owned());
-    let push = match raw.push {
-        None | Some(gr_config::written::Push::Any(false)) => None,
-        Some(gr_config::written::Push::Any(true)) => Some(gr_policy::access::PushRules::anything()),
-        Some(gr_config::written::Push::Preset(named)) => {
-            let rules = preset(&named.preset).map_err(AccessError::UnknownPreset)?;
-            Some(gr_policy::access::PushRules(rules.clone()))
-        }
-        Some(gr_config::written::Push::Rules(entries)) => {
-            let mut rules = Vec::new();
-            for (index, entry) in entries.into_iter().enumerate() {
-                let failed = |error| AccessError::Push { index, error };
-                match entry {
-                    // The preset's entries go where the entry that names it is.
-                    gr_config::written::PushEntry::Preset(named) => {
-                        let named = preset(&named.preset).map_err(|name| {
-                            failed(gr_config::written::PushError::UnknownPreset(name))
-                        })?;
-                        rules.extend(named.iter().cloned());
-                    }
-                    entry => rules.push(entry.rule().map_err(failed)?),
-                }
+        .get(&raw.upstream_credential)
+        .map(std::sync::Arc::clone)
+        .ok_or_else(|| AccessError::UnknownCredential(raw.upstream_credential.to_string()))?;
+    let preset = |name: String| presets.get(&name).cloned().ok_or(name);
+    let pushes = |pushes: gr_config::written::Pushes| {
+        let parts = match pushes {
+            gr_config::written::Pushes::Preset(name) => {
+                return preset(name).map_err(AccessError::UnknownPreset);
             }
-            let rules = Vec1::try_from(rules).map_err(|_| AccessError::EmptyPush)?;
-            Some(gr_policy::access::PushRules(rules))
+            gr_config::written::Pushes::Parts(parts) => parts,
+        };
+        // A preset's entries go where the entry that names it is.
+        let expanded = |(index, part)| match part {
+            gr_config::written::PushPart::Rule(rule) => Ok(Vec1::from_one(rule)),
+            gr_config::written::PushPart::Preset(name) => {
+                preset(name).map_err(|name| AccessError::Push {
+                    index,
+                    error: gr_config::written::PushError::UnknownPreset(name),
+                })
+            }
+        };
+        let (first, later) = parts.into_head_and_tail();
+        let mut rules = expanded((0, first))?;
+        for (index, part) in later.into_iter().enumerate() {
+            rules.extend(expanded((index + 1, part))?);
         }
+        Ok(rules)
     };
-    let refuses =
-        |rule: &gr_policy::access::PushRule| rule.pushes == gr_policy::access::Pushes::Refused;
-    if push.as_ref().is_some_and(|push| push.0.iter().all(refuses)) {
-        return Err(AccessError::PushRefusesAll);
-    }
-    let allows = match (fetch, push) {
-        (true, None) => gr_policy::access::Allows::Fetch,
-        (true, Some(push)) => gr_policy::access::Allows::FetchAndPush(push),
-        (false, Some(push)) => gr_policy::access::Allows::Push(push),
-        (false, None) => return Err(AccessError::AllowsNothing),
+    let pushes = |written| {
+        let rules: Vec1<gr_policy::access::PushRule> = pushes(written)?;
+        let refuses =
+            |rule: &gr_policy::access::PushRule| rule.pushes == gr_policy::access::Pushes::Refused;
+        if rules.iter().all(refuses) {
+            return Err(AccessError::PushRefusesAll);
+        }
+        Ok(gr_policy::access::PushRules(rules))
+    };
+    let allows = match raw.allows {
+        gr_config::written::Allows::Fetch => gr_policy::access::Allows::Fetch,
+        gr_config::written::Allows::Push(push) => gr_policy::access::Allows::Push(pushes(push)?),
+        gr_config::written::Allows::FetchAndPush(push) => {
+            gr_policy::access::Allows::FetchAndPush(pushes(push)?)
+        }
     };
     Ok(gr_policy::access::Rule {
-        identities: rule_identities,
-        urls,
+        identities: raw.identities,
+        urls: raw.urls,
         allows,
         upstream_credential: credential,
-        confirm: raw.confirm.unwrap_or(false),
+        confirm: raw.confirm,
     })
 }
 

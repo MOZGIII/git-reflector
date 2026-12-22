@@ -3,12 +3,12 @@
 
 /// How to log in to a host.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Credential {
+pub enum Credential<Location = std::path::PathBuf> {
     /// With a key held by the SSH agent.
     Agent(AgentKeySelector),
 
     /// With a private key file.
-    KeyFile(KeyFile),
+    KeyFile(KeyFile<Location>),
 }
 
 /// Which keys in the SSH agent to try.
@@ -23,9 +23,9 @@ pub enum AgentKeySelector {
 
 /// A private key file.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyFile {
+pub struct KeyFile<Location = std::path::PathBuf> {
     /// Where the key is.
-    pub path: std::path::PathBuf,
+    pub path: Location,
 
     /// The environment variable that holds the passphrase, if the key has one.
     pub passphrase_env: Option<EnvVarName>,
