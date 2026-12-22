@@ -78,6 +78,34 @@ impl AuthorizeWriteError {
     }
 }
 
+/// Why an identity may not fetch from a repository.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AuthorizeReadError {
+    /// No access rule names the identity for the repository.
+    #[error(transparent)]
+    NoRule(#[from] NoRuleError),
+
+    /// The deciding rule allows pushing only.
+    #[error("{identity} has write-only access to {}", repo.exact_spelling())]
+    WriteOnly {
+        /// The identity that asked.
+        identity: IdentityName,
+
+        /// The repository it asked for.
+        repo: gr_repo_url::Url,
+    },
+}
+
+impl AuthorizeReadError {
+    /// The repository the identity asked for.
+    pub fn repo(&self) -> &gr_repo_url::Url {
+        match self {
+            Self::NoRule(error) => &error.repo,
+            Self::WriteOnly { repo, .. } => repo,
+        }
+    }
+}
+
 /// Why the policy refuses a fetch.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DecideReadError {
@@ -85,9 +113,9 @@ pub enum DecideReadError {
     #[error(transparent)]
     Resolve(#[from] rewrite::ResolveError),
 
-    /// No rule lets the identity fetch from the repository.
+    /// The identity may not fetch from the repository.
     #[error(transparent)]
-    NoRule(#[from] NoRuleError),
+    Authorize(#[from] AuthorizeReadError),
 }
 
 impl DecideReadError {
@@ -95,7 +123,7 @@ impl DecideReadError {
     pub fn repo(&self) -> Option<&gr_repo_url::Url> {
         match self {
             Self::Resolve(_) => None,
-            Self::NoRule(error) => Some(&error.repo),
+            Self::Authorize(error) => Some(error.repo()),
         }
     }
 }
@@ -162,7 +190,7 @@ impl<Credential> Policy<Credential> {
                 .map(|rule| access::Rule {
                     identities: rule.identities.clone(),
                     url: rule.url.clone(),
-                    permission: rule.permission.clone(),
+                    allows: rule.allows.clone(),
                     upstream_credential: map(&rule.upstream_credential),
                     confirm: rule.confirm,
                 })
@@ -228,8 +256,14 @@ impl<Credential> Policy<Credential> {
         &self,
         identity: &IdentityName,
         repo: &gr_repo_url::Url,
-    ) -> Result<access::ReadGrant<'_, Credential>, NoRuleError> {
+    ) -> Result<access::ReadGrant<'_, Credential>, AuthorizeReadError> {
         let (index, rule) = self.find(identity, repo)?;
+        if !rule.allows.fetch() {
+            return Err(AuthorizeReadError::WriteOnly {
+                identity: identity.clone(),
+                repo: repo.clone(),
+            });
+        }
         Ok(access::ReadGrant { index, rule })
     }
 
@@ -240,12 +274,12 @@ impl<Credential> Policy<Credential> {
         repo: &gr_repo_url::Url,
     ) -> Result<access::WriteGrant<'_, Credential>, AuthorizeWriteError> {
         let (index, rule) = self.find(identity, repo)?;
-        match &rule.permission {
-            access::Permission::Read => Err(AuthorizeWriteError::ReadOnly {
+        match rule.allows.push() {
+            access::Pushing::NotAllowed => Err(AuthorizeWriteError::ReadOnly {
                 identity: identity.clone(),
                 repo: repo.clone(),
             }),
-            access::Permission::Write(push) => Ok(access::WriteGrant { index, rule, push }),
+            access::Pushing::Allowed(push) => Ok(access::WriteGrant { index, rule, push }),
         }
     }
 }
@@ -322,19 +356,21 @@ mod tests {
                 crate::access::Rule {
                     identities: Vec1::from_one(id("alice")),
                     url: "git@github.com:myorg/backend".parse().unwrap(),
-                    permission: crate::access::Permission::Write(crate::access::PushRules {
-                        refs: crate::access::RefFilter::Matching(Vec1::from_one(
-                            "refs/heads/agent/*".parse().unwrap(),
-                        )),
-                        allow_delete: false,
-                    }),
+                    allows: crate::access::Allows::FetchAndPush(crate::access::PushRules(
+                        Vec1::from_one(crate::access::PushRule {
+                            delete: false,
+                            ..crate::access::PushRule::anything(crate::access::RefFilter::Matching(
+                                Vec1::from_one("refs/heads/agent/*".parse().unwrap()),
+                            ))
+                        }),
+                    )),
                     upstream_credential: "me",
                     confirm: false,
                 },
                 crate::access::Rule {
                     identities: vec![id("alice"), id("bob")].try_into().unwrap(),
                     url: "git@github.com:myorg/*".parse().unwrap(),
-                    permission: crate::access::Permission::Read,
+                    allows: crate::access::Allows::Fetch,
                     upstream_credential: "deploy",
                     confirm: false,
                 },

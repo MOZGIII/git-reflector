@@ -527,21 +527,6 @@
           }
         ]
       },
-      "Permission": {
-        "description": "What an access rule allows.",
-        "oneOf": [
-          {
-            "description": "Fetching only.",
-            "type": "string",
-            "const": "ro"
-          },
-          {
-            "description": "Fetching and pushing.",
-            "type": "string",
-            "const": "rw"
-          }
-        ]
-      },
       "Prompt": {
         "description": "A request that a rule allows if someone confirms it, while it waits for the answer.",
         "type": "object",
@@ -651,6 +636,37 @@
           "id"
         ]
       },
+      "PushRule": {
+        "description": "Refs, and what a push may do to them.",
+        "type": "object",
+        "properties": {
+          "create": {
+            "description": "Whether a push may create one of them.",
+            "type": "boolean"
+          },
+          "delete": {
+            "description": "Whether a push may delete one of them.",
+            "type": "boolean"
+          },
+          "refs": {
+            "description": "Globs over the refs; `*` is any ref.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "update": {
+            "description": "Whether a push may move one of them.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "refs",
+          "create",
+          "update",
+          "delete"
+        ]
+      },
       "RelayedBytes": {
         "description": "How much of a transfer's data has gone either way.",
         "type": "object",
@@ -677,27 +693,16 @@
         "description": "An access rule: who may use which repositories how.",
         "type": "object",
         "properties": {
-          "allow": {
-            "description": "What the rule allows.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/Permission"
-              }
-            ]
-          },
-          "allow_delete": {
-            "description": "Whether a push may delete refs; it may not if absent.",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "confirm": {
             "description": "Whether someone is asked before a request the rule allows goes ahead; nobody is if\nabsent.",
             "type": [
               "boolean",
               "null"
             ]
+          },
+          "fetch": {
+            "description": "Whether the identities may fetch.",
+            "type": "boolean"
           },
           "identities": {
             "description": "The identities the rule is for.",
@@ -706,14 +711,12 @@
               "type": "string"
             }
           },
-          "push_refs": {
-            "description": "Globs over the refs a push may change; any ref if absent.",
-            "type": [
-              "array",
-              "null"
-            ],
+          "push": {
+            "description": "What the identities may push, in order: the first entry that is for a ref says what a\npush may do to it, and a ref that none is for may not be pushed to. Empty if they may\npush nothing.",
+            "type": "array",
+            "default": [],
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/PushRule"
             }
           },
           "upstream_credential": {
@@ -728,8 +731,8 @@
         "required": [
           "identities",
           "url",
-          "allow",
-          "upstream_credential"
+          "upstream_credential",
+          "fetch"
         ]
       },
       "RevisedChange": {

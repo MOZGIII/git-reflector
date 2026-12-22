@@ -334,8 +334,8 @@ const CONFIRMED_RULE: &str = r#"
 [[repositories]]
 identities = ["alice"]
 url = "{upstream}/srv/confirmed"
-allow = "rw"
 upstream_credential = "up"
+push = [{ refs = ["*"], delete = false }]
 confirm = true
 "#;
 
@@ -705,8 +705,7 @@ const GUARDED: &str = indoc::indoc! {r#"
     [[repositories]]
     identities = ["alice"]
     url = "ssh://git@127.0.0.1:PORT/srv/guarded"
-    allow = "rw"
-    push_refs = ["refs/heads/agent/*"]
+    push = [{ refs = ["refs/heads/agent/*"], delete = false }]
     upstream_credential = "up"
 "#};
 
@@ -1080,7 +1079,7 @@ async fn a_confirmed_request_goes_nowhere_but_where_it_was_confirmed_for() {
     // While the request waits, the path it asked for comes to lead to another repository,
     // one that alice may push to without anybody being asked.
     let elsewhere = "[[repositories]]\nidentities = [\"alice\"]\n\
-                     url = \"{upstream}/srv/elsewhere/*\"\nallow = \"rw\"\n\
+                     url = \"{upstream}/srv/elsewhere/*\"\npush = true\n\
                      upstream_credential = \"up\"\n";
     let config = gr_testkit::Scenario::config(&scenario.upstream, &scenario.alice_key, elsewhere)
         .replacen("/srv/*", "/srv/elsewhere/*", 1);

@@ -81,13 +81,11 @@ url = "ssh://up@127.0.0.1:2201/srv/pq/*"
 [[repositories]]
 identities = ["alice"]
 url = "ssh://up@127.0.0.1:2201/srv/pq/agent.git"
-allow = "ro"
 upstream_credential = "agent"
 
 [[repositories]]
 identities = ["alice"]
 url = "ssh://up@127.0.0.1:2201/srv/pq/*"
-allow = "ro"
 upstream_credential = "key"
 EOF
 "$BIN" -c "$W/reflector/config.toml" serve > "$W/reflector.log" 2>&1 & PIDS+=("$!")

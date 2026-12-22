@@ -11,8 +11,8 @@ pub struct Rule<Credential> {
     /// A pattern over the URLs of the repositories the rule is for.
     pub url: gr_repo_url::Pattern,
 
-    /// What the identities may do there.
-    pub permission: Permission,
+    /// What the identities may do with them.
+    pub allows: Allows,
 
     /// The credential to reach the upstream with.
     pub upstream_credential: Credential,
@@ -21,27 +21,82 @@ pub struct Rule<Credential> {
     pub confirm: bool,
 }
 
-/// What an access rule allows.
+/// What a rule lets its identities do with a repository. A rule that allows nothing can't be
+/// said.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Permission {
-    /// Fetching only.
-    Read,
+pub enum Allows {
+    /// Fetching, and no pushing.
+    Fetch,
 
-    /// Fetching, and pushing within the limits.
-    Write(PushRules),
+    /// Pushing what the rules let through, and no fetching.
+    Push(PushRules),
+
+    /// Fetching, and pushing what the rules let through.
+    FetchAndPush(PushRules),
 }
 
-/// The limits on what a push may change.
+impl Allows {
+    /// Whether fetching is allowed.
+    pub fn fetch(&self) -> bool {
+        match self {
+            Self::Fetch | Self::FetchAndPush(_) => true,
+            Self::Push(_) => false,
+        }
+    }
+
+    /// Whether pushing is allowed, and what a push may change if it is.
+    pub fn push(&self) -> Pushing<'_> {
+        match self {
+            Self::Fetch => Pushing::NotAllowed,
+            Self::Push(rules) | Self::FetchAndPush(rules) => Pushing::Allowed(rules),
+        }
+    }
+}
+
+/// Whether a rule lets its identities push.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pushing<'a> {
+    /// It lets them push nothing.
+    NotAllowed,
+
+    /// It lets them push what these rules let through.
+    Allowed(&'a PushRules),
+}
+
+/// What a push may change: for each ref, the first of these that is for it says what may be
+/// done to it, and a ref that none is for may not be pushed to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PushRules {
-    /// The refs a push may change.
+pub struct PushRules(pub Vec1<PushRule>);
+
+/// What a push may do to some refs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushRule {
+    /// The refs it is for.
     pub refs: RefFilter,
 
-    /// Whether a push may delete refs.
-    pub allow_delete: bool,
+    /// Whether a push may create one of them.
+    pub create: bool,
+
+    /// Whether a push may move one of them.
+    pub update: bool,
+
+    /// Whether a push may delete one of them.
+    pub delete: bool,
 }
 
-/// Which refs a push may change.
+impl PushRule {
+    /// A rule that lets a push do anything to `refs`.
+    pub fn anything(refs: RefFilter) -> Self {
+        Self {
+            refs,
+            create: true,
+            update: true,
+            delete: true,
+        }
+    }
+}
+
+/// Which refs a push rule is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefFilter {
     /// Any ref.
@@ -51,11 +106,26 @@ pub enum RefFilter {
     Matching(Vec1<crate::RefGlob>),
 }
 
-/// What a push does to a ref.
+impl RefFilter {
+    /// Whether `refname` is one of the refs.
+    fn takes(&self, refname: &crate::RefName) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Matching(globs) => globs.iter().any(|glob| glob.matches(refname)),
+        }
+    }
+}
+
+/// What a push does to a ref, as the push says it. The upstream holds the push to that: it
+/// takes a creation only of a ref that isn't there, and a move or a deletion only of one that
+/// is where the push says it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefChange {
-    /// Creates or moves the ref.
-    Set,
+    /// Creates the ref.
+    Create,
+
+    /// Moves the ref.
+    Update,
 
     /// Deletes the ref.
     Delete,
@@ -64,30 +134,42 @@ pub enum RefChange {
 /// Why a push may not change a ref.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RefUpdateError {
-    /// The push deletes a ref, and the rule doesn't allow deletes.
+    /// The push creates a ref that the rule for it doesn't let a push create.
+    #[error("creating {0} is not allowed")]
+    Create(crate::RefName),
+
+    /// The push moves a ref that the rule for it doesn't let a push move.
+    #[error("updating {0} is not allowed")]
+    Update(crate::RefName),
+
+    /// The push deletes a ref that the rule for it doesn't let a push delete.
     #[error("deleting {0} is not allowed")]
     Delete(crate::RefName),
 
-    /// The ref matches none of the rule's globs.
+    /// No push rule is for the ref.
     #[error("pushing to {0} is not allowed")]
     Ref(crate::RefName),
 }
 
 impl PushRules {
+    /// Rules that let a push do anything to any ref.
+    pub fn anything() -> Self {
+        Self(Vec1::from_one(PushRule::anything(RefFilter::Any)))
+    }
+
     /// Whether a push may make `change` to `refname`.
     pub fn check(&self, refname: &crate::RefName, change: RefChange) -> Result<(), RefUpdateError> {
-        if change == RefChange::Delete && !self.allow_delete {
-            return Err(RefUpdateError::Delete(refname.clone()));
-        }
-        match &self.refs {
-            RefFilter::Any => Ok(()),
-            RefFilter::Matching(globs) => {
-                if globs.iter().any(|glob| glob.matches(refname)) {
-                    Ok(())
-                } else {
-                    Err(RefUpdateError::Ref(refname.clone()))
-                }
-            }
+        let rule = self.0.iter().find(|rule| rule.refs.takes(refname));
+        let rule = rule.ok_or_else(|| RefUpdateError::Ref(refname.clone()))?;
+        let (allowed, refused): (_, fn(crate::RefName) -> RefUpdateError) = match change {
+            RefChange::Create => (rule.create, RefUpdateError::Create),
+            RefChange::Update => (rule.update, RefUpdateError::Update),
+            RefChange::Delete => (rule.delete, RefUpdateError::Delete),
+        };
+        if allowed {
+            Ok(())
+        } else {
+            Err(refused(refname.clone()))
         }
     }
 }
@@ -126,62 +208,73 @@ mod tests {
         name.parse().unwrap()
     }
 
-    /// Rules that allow pushing to agent branches, without deletes.
-    fn agent_branches() -> crate::access::PushRules {
-        crate::access::PushRules {
-            refs: crate::access::RefFilter::Matching(Vec1::from_one(
-                "refs/heads/agent/*".parse().unwrap(),
-            )),
-            allow_delete: false,
-        }
+    /// The refs that match `glob`.
+    fn matching(glob: &str) -> crate::access::RefFilter {
+        crate::access::RefFilter::Matching(Vec1::from_one(glob.parse().unwrap()))
     }
 
-    #[test]
-    fn ref_globs() {
-        let rules = agent_branches();
-        assert!(
-            rules
-                .check(&r("refs/heads/agent/x"), crate::access::RefChange::Set)
-                .is_ok()
-        );
-        assert!(
-            rules
-                .check(&r("refs/heads/agent/a/b"), crate::access::RefChange::Set)
-                .is_ok()
-        );
-        assert_eq!(
-            rules.check(&r("refs/heads/main"), crate::access::RefChange::Set),
-            Err(crate::access::RefUpdateError::Ref(r("refs/heads/main")))
-        );
-        assert!(
-            rules
-                .check(&r("refs/heads/Agent/x"), crate::access::RefChange::Set)
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn deletes() {
-        let rules = agent_branches();
-        assert_eq!(
-            rules.check(&r("refs/heads/agent/x"), crate::access::RefChange::Delete),
-            Err(crate::access::RefUpdateError::Delete(r(
-                "refs/heads/agent/x"
-            )))
-        );
-        let rules = crate::access::PushRules {
-            allow_delete: true,
-            ..agent_branches()
+    /// Rules that let a push do anything to agent branches, only move `main`, and only delete
+    /// the other branches.
+    fn rules() -> crate::access::PushRules {
+        let agent = crate::access::PushRule::anything(matching("refs/heads/agent/*"));
+        let main = crate::access::PushRule {
+            create: false,
+            delete: false,
+            ..crate::access::PushRule::anything(matching("refs/heads/main"))
         };
-        assert!(
-            rules
-                .check(&r("refs/heads/agent/x"), crate::access::RefChange::Delete)
-                .is_ok()
+        let rest = crate::access::PushRule {
+            create: false,
+            update: false,
+            ..crate::access::PushRule::anything(matching("refs/heads/*"))
+        };
+        crate::access::PushRules(Vec1::from_head_and_tail(agent, [main, rest]))
+    }
+
+    #[test]
+    fn the_first_rule_for_a_ref_says_what_a_push_may_do_to_it() {
+        let rules = rules();
+        let check = |name: &str, change| rules.check(&r(name), change);
+        for change in [
+            crate::access::RefChange::Create,
+            crate::access::RefChange::Update,
+            crate::access::RefChange::Delete,
+        ] {
+            assert!(check("refs/heads/agent/x", change).is_ok(), "{change:?}");
+            assert!(check("refs/heads/agent/a/b", change).is_ok(), "{change:?}");
+            // A ref that no rule is for.
+            assert_eq!(
+                check("refs/tags/v1", change),
+                Err(crate::access::RefUpdateError::Ref(r("refs/tags/v1")))
+            );
+            // Globs go by case.
+            assert!(check("refs/tags/Agent", change).is_err());
+        }
+        // `main` is the second rule's, though the third is for it too.
+        assert!(check("refs/heads/main", crate::access::RefChange::Update).is_ok());
+        assert_eq!(
+            check("refs/heads/main", crate::access::RefChange::Create),
+            Err(crate::access::RefUpdateError::Create(r("refs/heads/main")))
         );
-        assert!(
-            rules
-                .check(&r("refs/heads/main"), crate::access::RefChange::Delete)
-                .is_err()
+        assert_eq!(
+            check("refs/heads/main", crate::access::RefChange::Delete),
+            Err(crate::access::RefUpdateError::Delete(r("refs/heads/main")))
         );
+        assert!(check("refs/heads/old", crate::access::RefChange::Delete).is_ok());
+        assert_eq!(
+            check("refs/heads/old", crate::access::RefChange::Update),
+            Err(crate::access::RefUpdateError::Update(r("refs/heads/old")))
+        );
+    }
+
+    #[test]
+    fn anything_is_anything() {
+        let rules = crate::access::PushRules::anything();
+        for change in [
+            crate::access::RefChange::Create,
+            crate::access::RefChange::Update,
+            crate::access::RefChange::Delete,
+        ] {
+            assert!(rules.check(&r("refs/notes/x"), change).is_ok());
+        }
     }
 }

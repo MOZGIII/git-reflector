@@ -120,33 +120,28 @@ url = "git@github.com:*"
 [[repositories]]
 identities = ["alice"]
 url = "ssh://up@127.0.0.1:2201/srv/git/myorg/backend"
-allow = "rw"
-push_refs = ["refs/heads/agent/*"]
+push = [{ refs = ["refs/heads/agent/*"], delete = false }]
 upstream_credential = "host-agent"
 
 [[repositories]]
 identities = ["alice"]
 url = "ssh://up@127.0.0.1:2201/srv/git/myorg/*"
-allow = "ro"
 upstream_credential = "any-agent"
 
 [[repositories]]
 identities = ["bob"]
 url = "ssh://up@127.0.0.1:2201/srv/git/myorg/docs"
-allow = "rw"
-allow_delete = true
+push = true
 upstream_credential = "fallback"
 
 [[repositories]]
 identities = ["bob"]
 url = "ssh://up@127.0.0.1:2201/srv/git/otherorg/secret"
-allow = "ro"
 upstream_credential = "wrong-agent"
 
 [[repositories]]
 identities = ["bob"]
 url = "git@github.com:torvalds/linux"
-allow = "ro"
 upstream_credential = "host-agent"
 EOF
 "$BIN" -c "$W/reflector/config.toml" validate
@@ -322,7 +317,7 @@ cp "$W/reflector/config.toml.orig" "$W/reflector/limits.toml"
 sed -i '0,/^listen = /s//metrics_listen = "127.0.0.1:9464"\ncontrol_socket = "control.sock"\nlisten = /' "$W/reflector/limits.toml"
 printf '\n[limits]\nconnections = 2\nconnections_per_identity = 1\nlogin_timeout_seconds = 2\n' >> "$W/reflector/limits.toml"
 # What bob asks of backend is to be confirmed through the control API.
-printf '\n[[repositories]]\nidentities = ["bob"]\nurl = "ssh://up@127.0.0.1:2201/srv/git/myorg/backend"\nallow = "ro"\nupstream_credential = "fallback"\nconfirm = true\n' >> "$W/reflector/limits.toml"
+printf '\n[[repositories]]\nidentities = ["bob"]\nurl = "ssh://up@127.0.0.1:2201/srv/git/myorg/backend"\nupstream_credential = "fallback"\nconfirm = true\n' >> "$W/reflector/limits.toml"
 "$BIN" -c "$W/reflector/config.toml" host-key "[127.0.0.1]:2224" >> "$W/client_known_hosts"
 "$BIN" -c "$W/reflector/limits.toml" serve --listen 127.0.0.1:2224 > "$W/limits.log" 2>&1 &
 LIMITED=$!; PIDS+=("$LIMITED")

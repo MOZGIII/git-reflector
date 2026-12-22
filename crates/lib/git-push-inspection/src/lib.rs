@@ -254,10 +254,15 @@ fn parse_command(line: &str) -> Option<(gr_policy::RefName, gr_policy::access::R
         return None;
     }
     let refname = refname.parse().ok()?;
-    let change = if new.bytes().all(|b| b == b'0') {
+    // The all-zero name stands for no object: none before is a creation, none after a
+    // deletion, which is what git takes a line with both for.
+    let none = |oid: &str| oid.bytes().all(|b| b == b'0');
+    let change = if none(new) {
         gr_policy::access::RefChange::Delete
+    } else if none(old) {
+        gr_policy::access::RefChange::Create
     } else {
-        gr_policy::access::RefChange::Set
+        gr_policy::access::RefChange::Update
     };
     Some((refname, change))
 }
@@ -269,22 +274,25 @@ mod tests {
         format!("{:04x}{payload}", payload.len() + 4).into_bytes()
     }
 
-    /// Push rules with these ref globs and delete setting.
+    /// Push rules that let a push create and move the refs of these globs, and delete them
+    /// if `allow_delete`.
     fn rules(globs: Option<&[&str]>, allow_delete: bool) -> gr_policy::access::PushRules {
-        gr_policy::access::PushRules {
-            refs: match globs {
-                None => gr_policy::access::RefFilter::Any,
-                Some(globs) => gr_policy::access::RefFilter::Matching(
-                    globs
-                        .iter()
-                        .map(|glob| glob.parse().unwrap())
-                        .collect::<Vec<_>>()
-                        .try_into()
-                        .unwrap(),
-                ),
-            },
-            allow_delete,
-        }
+        let refs = match globs {
+            None => gr_policy::access::RefFilter::Any,
+            Some(globs) => gr_policy::access::RefFilter::Matching(
+                globs
+                    .iter()
+                    .map(|glob| glob.parse().unwrap())
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .unwrap(),
+            ),
+        };
+        let rule = gr_policy::access::PushRule {
+            delete: allow_delete,
+            ..gr_policy::access::PushRule::anything(refs)
+        };
+        gr_policy::access::PushRules(vec![rule].try_into().unwrap())
     }
 
     /// The null object name.
@@ -375,6 +383,45 @@ mod tests {
         assert!(super::Inspector::default().feed(&data, &refused).is_err());
         let allowed = rules(None, true);
         assert!(super::Inspector::default().feed(&data, &allowed).is_ok());
+    }
+
+    #[test]
+    fn a_push_says_whether_it_creates_moves_or_deletes_a_ref() {
+        /// Another object name.
+        const OTHER_OID: &str = "2222222222222222222222222222222222222222";
+        let push = |old: &str, new: &str| {
+            let line = command(old, new, "refs/heads/main");
+            [pkt(&format!("{line}\0caps\n")), b"0000".to_vec()].concat()
+        };
+        let (create, update, delete) = (
+            push(ZERO_OID, SOME_OID),
+            push(SOME_OID, OTHER_OID),
+            push(SOME_OID, ZERO_OID),
+        );
+        // Rules that let a push do one of the three to the ref, and not the other two.
+        let only = |create, update, delete| {
+            let rule = gr_policy::access::PushRule {
+                refs: gr_policy::access::RefFilter::Any,
+                create,
+                update,
+                delete,
+            };
+            gr_policy::access::PushRules(vec![rule].try_into().unwrap())
+        };
+        let passes = |data: &[u8], rules: &gr_policy::access::PushRules| {
+            super::Inspector::default().feed(data, rules).is_ok()
+        };
+        let creating = only(true, false, false);
+        assert!(passes(&create, &creating));
+        assert!(!passes(&update, &creating) && !passes(&delete, &creating));
+        let moving = only(false, true, false);
+        assert!(passes(&update, &moving));
+        assert!(!passes(&create, &moving) && !passes(&delete, &moving));
+        let deleting = only(false, false, true);
+        assert!(passes(&delete, &deleting));
+        assert!(!passes(&create, &deleting) && !passes(&update, &deleting));
+        // A line with no object on either side is a deletion, as git has it.
+        assert!(passes(&push(ZERO_OID, ZERO_OID), &deleting));
     }
 
     #[test]

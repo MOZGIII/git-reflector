@@ -28,9 +28,7 @@ url = "git@github.com:*"
 [[repositories]]
 identities = ["alice"]
 url = "git@github.com:org/*"
-allow = "rw"
-push_refs = ["refs/heads/agent/*"]
-allow_delete = true
+push = ["refs/heads/agent/*"]
 upstream_credential = "me"
 "#
     )
@@ -50,9 +48,7 @@ fn json_text() -> String {
     {{
       "identities": ["alice"],
       "url": "git@github.com:org/*",
-      "allow": "rw",
-      "push_refs": ["refs/heads/agent/*"],
-      "allow_delete": true,
+      "push": ["refs/heads/agent/*"],
       "upstream_credential": "me"
     }}
   ]
@@ -78,9 +74,7 @@ fn jsonc_text() -> String {
     {{
       "identities": ["alice"],
       "url": "git@github.com:org/*",
-      "allow": "rw",
-      "push_refs": ["refs/heads/agent/*"],
-      "allow_delete": true,
+      "push": ["refs/heads/agent/*"],
       "upstream_credential": "me",
     }},
   ],
@@ -110,9 +104,7 @@ rewrites:
 repositories:
   - identities: [alice]
     url: "git@github.com:org/*"
-    allow: rw
-    push_refs: ["refs/heads/agent/*"]
-    allow_delete: true
+    push: ["refs/heads/agent/*"]
     upstream_credential: me
 "#
     )
@@ -167,10 +159,10 @@ fn jsonc_adds_only_comments_and_trailing_commas() {
 
 #[test]
 fn an_explicit_null_is_refused() {
-    // An empty value in YAML, or `null` in JSONC, is no way to leave a field out: `push_refs`
+    // An empty value in YAML, or `null` in JSONC, is no way to leave a field out: `push`
     // left without its list would otherwise allow every ref.
-    let yaml = "repositories:\n  - identities: [a]\n    url: git@h.example:x\n    allow: rw\n    \
-                upstream_credential: c\n    push_refs:\n      # - refs/heads/ci/*\n";
+    let yaml = "repositories:\n  - identities: [a]\n    url: git@h.example:x\n    \
+                upstream_credential: c\n    push:\n      # - refs/heads/ci/*\n";
     let jsonc = r#"{ "audit_log": null }"#;
     assert!(super::Format::Yaml.parse(yaml).is_err());
     assert!(super::Format::Jsonc.parse(jsonc).is_err());

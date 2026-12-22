@@ -2,14 +2,16 @@
 
 /// Rules that allow `refs/heads/agent/*` only.
 fn rules() -> gr_policy::access::PushRules {
-    gr_policy::access::PushRules {
-        refs: gr_policy::access::RefFilter::Matching(
-            vec!["refs/heads/agent/*".parse().unwrap()]
-                .try_into()
-                .unwrap(),
-        ),
-        allow_delete: false,
-    }
+    let refs = gr_policy::access::RefFilter::Matching(
+        vec!["refs/heads/agent/*".parse().unwrap()]
+            .try_into()
+            .unwrap(),
+    );
+    let rule = gr_policy::access::PushRule {
+        delete: false,
+        ..gr_policy::access::PushRule::anything(refs)
+    };
+    gr_policy::access::PushRules(vec![rule].try_into().unwrap())
 }
 
 /// A pkt-line holding `payload`.

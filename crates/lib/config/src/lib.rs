@@ -363,17 +363,58 @@ pub enum AccessError {
     #[error("url: {0}")]
     Pattern(gr_repo_url::pattern::ParseError),
 
-    /// `push_refs` or `allow_delete` is set on a read-only rule.
-    #[error("push_refs and allow_delete need allow = \"rw\"")]
-    PushRulesNeedWrite,
+    /// The rule says what it allows in a key that no longer says it.
+    #[error(
+        "`{key}` is no longer a key of a rule. A rule lets its identities fetch unless it says \
+         `fetch = false`, and lets them push what `push` says: `push = true` for any ref, or a \
+         list such as `push = [\"refs/heads/agent/*\"]`. To keep a push from deleting, an \
+         entry of the list says so: `{{ refs = [\"refs/heads/agent/*\"], delete = false }}`"
+    )]
+    Moved {
+        /// The key.
+        key: &'static str,
+    },
 
-    /// `push_refs` lists nothing, so no push could change anything.
-    #[error("push_refs is empty; leave it out to allow any ref")]
-    EmptyPushRefs,
+    /// The rule allows neither fetching nor any push.
+    #[error("the rule allows nothing: it has `fetch = false` and no `push`")]
+    AllowsNothing,
 
-    /// An entry of `push_refs` is no ref glob.
-    #[error("push_refs: {0}")]
-    PushRef(#[from] gr_policy::ref_glob::ParseError),
+    /// `push` lists nothing, so no push could change anything.
+    #[error("push is empty; leave it out to allow no push, or say `push = true` for any ref")]
+    EmptyPush,
+
+    /// An entry of `push` is invalid.
+    #[error("push[{index}]: {error}")]
+    Push {
+        /// The entry's place in the list, counted from 0.
+        index: usize,
+
+        /// What is wrong with it.
+        error: PushError,
+    },
+}
+
+/// What is wrong with an entry of a rule's `push`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PushError {
+    /// The entry is for no refs.
+    #[error("refs is empty")]
+    NoRefs,
+
+    /// A ref glob is invalid.
+    #[error("refs: {0}")]
+    Ref(#[from] gr_policy::ref_glob::ParseError),
+
+    /// `write` is set next to one of the two it stands for.
+    #[error("`write` says both `create` and `update`: set it, or them")]
+    WriteAndItsParts,
+
+    /// The entry lets a push do nothing to its refs.
+    #[error(
+        "the entry allows nothing; leave the refs out of `push` to keep pushes from them, or \
+         put an entry for them after this one"
+    )]
+    AllowsNothing,
 }
 
 /// Something in a configuration that is allowed but likely a mistake.
@@ -753,38 +794,77 @@ fn parse_access(
         .map(|(_, credential)| std::sync::Arc::clone(credential))
         .ok_or_else(|| AccessError::UnknownCredential(raw.upstream_credential.clone()))?;
     let url = raw.url.parse().map_err(AccessError::Pattern)?;
-    let permission = match raw.allow {
-        file::Permission::Ro => {
-            if raw.push_refs.is_some() || raw.allow_delete.is_some() {
-                return Err(AccessError::PushRulesNeedWrite);
-            }
-            gr_policy::access::Permission::Read
+    // What a rule allows was said in other keys once. A file that still has one of them is
+    // told what says it now, and isn't read as if it had said nothing.
+    let moved = [
+        ("allow", raw.allow.is_some()),
+        ("push_refs", raw.push_refs.is_some()),
+        ("allow_delete", raw.allow_delete.is_some()),
+    ];
+    if let Some((key, _)) = moved.into_iter().find(|(_, set)| *set) {
+        return Err(AccessError::Moved { key });
+    }
+    let fetch = raw.fetch.unwrap_or(true);
+    let push = match raw.push {
+        None | Some(file::Push::Any(false)) => None,
+        Some(file::Push::Any(true)) => Some(gr_policy::access::PushRules::anything()),
+        Some(file::Push::Rules(entries)) => {
+            let rules = entries
+                .into_iter()
+                .enumerate()
+                .map(|(index, entry)| {
+                    parse_push_entry(entry).map_err(|error| AccessError::Push { index, error })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let rules = rules.try_into().map_err(|_| AccessError::EmptyPush)?;
+            Some(gr_policy::access::PushRules(rules))
         }
-        file::Permission::Rw => {
-            let refs = match raw.push_refs {
-                None => gr_policy::access::RefFilter::Any,
-                Some(globs) => {
-                    let globs = globs
-                        .iter()
-                        .map(|glob| glob.parse())
-                        .collect::<Result<Vec<gr_policy::RefGlob>, _>>()?;
-                    gr_policy::access::RefFilter::Matching(
-                        globs.try_into().map_err(|_| AccessError::EmptyPushRefs)?,
-                    )
-                }
-            };
-            gr_policy::access::Permission::Write(gr_policy::access::PushRules {
-                refs,
-                allow_delete: raw.allow_delete.unwrap_or(false),
-            })
-        }
+    };
+    let allows = match (fetch, push) {
+        (true, None) => gr_policy::access::Allows::Fetch,
+        (true, Some(push)) => gr_policy::access::Allows::FetchAndPush(push),
+        (false, Some(push)) => gr_policy::access::Allows::Push(push),
+        (false, None) => return Err(AccessError::AllowsNothing),
     };
     Ok(gr_policy::access::Rule {
         identities: rule_identities,
         url,
-        permission,
+        allows,
         upstream_credential: credential,
         confirm: raw.confirm.unwrap_or(false),
+    })
+}
+
+/// Checks an entry of a rule's `push`.
+fn parse_push_entry(entry: file::PushEntry) -> Result<gr_policy::access::PushRule, PushError> {
+    let matching = |globs: &[String]| {
+        let globs = globs
+            .iter()
+            .map(|glob| glob.parse())
+            .collect::<Result<Vec<gr_policy::RefGlob>, _>>()?;
+        let globs = globs.try_into().map_err(|_| PushError::NoRefs)?;
+        Ok::<_, PushError>(gr_policy::access::RefFilter::Matching(globs))
+    };
+    let raw = match entry {
+        file::PushEntry::Refs(glob) => {
+            return Ok(gr_policy::access::PushRule::anything(matching(&[glob])?));
+        }
+        file::PushEntry::Rule(raw) => raw,
+    };
+    let (create, update) = match (raw.write, raw.create, raw.update) {
+        (Some(write), None, None) => (write, write),
+        (None, create, update) => (create.unwrap_or(true), update.unwrap_or(true)),
+        (Some(_), _, _) => return Err(PushError::WriteAndItsParts),
+    };
+    let delete = raw.delete.unwrap_or(true);
+    if !(create || update || delete) {
+        return Err(PushError::AllowsNothing);
+    }
+    Ok(gr_policy::access::PushRule {
+        refs: matching(&raw.refs)?,
+        create,
+        update,
+        delete,
     })
 }
 

@@ -115,7 +115,7 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
     // The test kit's standard configuration, with the files a real one names before it.
     // What alice asks of `/up/confirmed` is to be confirmed; the rest isn't.
     let confirmed = "[[repositories]]\nidentities = [\"alice\"]\nurl = \"{upstream}/srv/confirmed\"\n\
-                     allow = \"ro\"\nupstream_credential = \"up\"\nconfirm = true\n";
+                     upstream_credential = \"up\"\nconfirm = true\n";
     let rules = gr_testkit::Scenario::config(&upstream, &alice_key, confirmed);
     let config = |audit_log: &str| {
         // The test talks to the control API over a Unix socket, so it asks for one only there.

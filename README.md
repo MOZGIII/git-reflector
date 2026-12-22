@@ -17,7 +17,7 @@ git clone ssh://git@gw:2222/github/myorg/backend
   └─ own key ─────────────────▶ 1. key → identity         [identities]
                                 2. path → upstream repo   [[rewrites]]
                                 3. allowed? credential?   [[repositories]]
-                                4. on push: check refs    push_refs, allow_delete
+                                4. on push: check refs    push             
                                 5. connect ───────────────▶ git@github.com:myorg/backend
                                    with the credential      host key checked per [hosts]
 ```
@@ -29,9 +29,9 @@ git clone ssh://git@gw:2222/github/myorg/backend
   `sshd` or `ssh`, or on `~/.ssh/config`.
 - **Host credentials stay on the host.** The SSH agent only signs the upstream login, and is never
   exposed to identities.
-- **Policy.** Read-only or read-write per repository, the refs a push may change, no ref deletion
-  unless allowed. Nothing is allowed unless a rule allows it, and a push with one refused ref
-  update is refused whole.
+- **Policy.** Per repository, whether an identity may fetch, and for each ref what a push may
+  do to it: create it, move it, delete it. Nothing is allowed unless a rule allows it, and a
+  push with one refused ref update is refused whole.
 - **Post-quantum.** Hybrid ML-KEM key exchange on every connection, and ML-DSA keys, working with
   OpenSSH 10.6 and later.
 - **Live config.** Edits apply without a restart, and the reflector reads nothing from disk
@@ -93,15 +93,13 @@ url = "git@github.com:*"
 [[repositories]]
 identities = ["dev-box"]
 url = "git@github.com:myorg/backend"
-allow = "rw"
-push_refs = ["refs/heads/agent/*"]
 upstream_credential = "me"
+push = ["refs/heads/agent/*"]      # may push to these refs, and fetch
 
 [[repositories]]
 identities = ["dev-box", "ci-runner"]
 url = "git@github.com:someone/their-lib"
-allow = "ro"
-upstream_credential = "lib-deploy"
+upstream_credential = "lib-deploy"  # no `push`: read-only
 ```
 
 ### Upstream credentials
@@ -114,8 +112,32 @@ OpenSSH agent pipe or Pageant, unless `agent` names another.
 ### Repositories and paths
 
 The first `[[repositories]]` rule that matches decides. In repository patterns, `*` and `?` match
-within one path segment, and a final `**` matches any depth (for GitLab subgroups). `push_refs`
-globs match across `/`; an empty list or an empty glob is an error, since no push could pass it.
+within one path segment, and a final `**` matches any depth (for GitLab subgroups).
+
+A rule lets its identities fetch, and push nothing, unless it says otherwise:
+
+- `fetch = false` takes fetching away, for a write-only rule. A push begins with the upstream
+  listing its refs, so such an identity still sees ref names and commit ids, and gets no
+  objects.
+- `push = true` lets them push anything to any ref.
+- `push = [...]` says what they may push, by ref. The first entry that is for a ref says what
+  may be done to it, and a ref that none is for can't be pushed to.
+
+```toml
+push = [
+  { refs = ["refs/heads/main"], create = false, delete = false },  # moved, and no more
+  { refs = ["refs/tags/*"], write = false },                       # deleted, and no more
+  "refs/heads/agent/*",                                            # anything
+]
+```
+
+An entry is a glob over refs, which a push may then create, move and delete, or a table with
+`refs` that takes some of that away: `create = false`, `update = false`, `delete = false`, or
+`write = false` for both of the first two. Ref globs match across `/`. A push says of each ref
+whether it creates, moves or deletes it, and the upstream holds it to that; the reflector
+can't tell a move that loses commits from one that doesn't, since it never has the commits.
+A push with one refused ref is refused whole. An empty `push` list, an entry for no refs, and
+an entry or a rule that allows nothing are errors.
 
 A repository URL is `user@host:path` or `ssh://user@host[:port]/path`; `git+ssh://` and
 `ssh+git://` are read as `ssh://`.

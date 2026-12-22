@@ -254,17 +254,27 @@ pub struct Repository {
     /// A pattern over the URLs of the repositories the entry is for.
     pub url: String,
 
-    /// Read-only or read-write.
-    pub allow: Permission,
-
     /// The name of the upstream credential list.
     pub upstream_credential: String,
 
-    /// Globs over the refs a push may change; any ref if absent.
+    /// Whether the identities may fetch; they may if absent.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub fetch: Option<bool>,
+
+    /// What the identities may push; nothing if absent.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub push: Option<Push>,
+
+    /// Where a rule said read-only or read-write, before `fetch` and `push`. Read so that a
+    /// file that still has it can be told what says it now.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub allow: Option<Permission>,
+
+    /// Where a rule had the refs a push may change, read for the same reason.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub push_refs: Option<Vec<String>>,
 
-    /// Whether a push may delete refs; it may not if absent.
+    /// Where a rule said whether a push may delete refs, read for the same reason.
     #[serde(default, deserialize_with = "deserialize_present")]
     pub allow_delete: Option<bool>,
 
@@ -274,7 +284,55 @@ pub struct Repository {
     pub confirm: Option<bool>,
 }
 
-/// What an access rule allows.
+/// What a rule lets its identities push.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Push {
+    /// `true` for anything to any ref, and `false` for nothing.
+    Any(bool),
+
+    /// What may be done to which refs, in order: the first entry that is for a ref says what
+    /// a push may do to it.
+    Rules(Vec<PushEntry>),
+}
+
+/// An entry of a rule's `push`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(untagged)]
+pub enum PushEntry {
+    /// A glob over refs that a push may do anything to.
+    Refs(String),
+
+    /// Refs, and what a push may do to them.
+    Rule(PushRule),
+}
+
+/// Refs, and what a push may do to them. What it doesn't say a push may not do, it may.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushRule {
+    /// Globs over the refs.
+    pub refs: Vec<String>,
+
+    /// Whether a push may create one of them.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub create: Option<bool>,
+
+    /// Whether a push may move one of them.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub update: Option<bool>,
+
+    /// Whether a push may create or move one of them: both of the two above at once, in
+    /// place of them.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub write: Option<bool>,
+
+    /// Whether a push may delete one of them.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub delete: Option<bool>,
+}
+
+/// What an access rule allowed, when a rule said it in one word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Permission {

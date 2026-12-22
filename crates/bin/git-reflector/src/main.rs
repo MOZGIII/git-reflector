@@ -760,6 +760,22 @@ fn parse_reflector_host(
     }
 }
 
+/// What `push` lets a push do to `refname`, in words.
+fn allowed_changes(
+    push: &gr_policy::access::PushRules,
+    refname: &gr_policy::RefName,
+) -> Vec<&'static str> {
+    let changes = [
+        ("create", gr_policy::access::RefChange::Create),
+        ("update", gr_policy::access::RefChange::Update),
+        ("delete", gr_policy::access::RefChange::Delete),
+    ];
+    changes
+        .into_iter()
+        .filter_map(|(word, change)| push.check(refname, change).is_ok().then_some(word))
+        .collect()
+}
+
 /// The `check` command: prints what the policy decides for a request, without making it. The
 /// exit code says whether the request is allowed.
 fn check(
@@ -781,10 +797,14 @@ fn check(
         }
         Operation::Write => {
             let (repo, grant) = policy.decide_write(identity, path)?;
-            if let Some(refname) = refname {
+            // A push may do some things to a ref and not others; the ref is one it may push
+            // to if it may do any of them, and what it may do is shown below.
+            if let Some(refname) = refname
+                && allowed_changes(grant.push, refname).is_empty()
+            {
                 grant
                     .push
-                    .check(refname, gr_policy::access::RefChange::Set)?;
+                    .check(refname, gr_policy::access::RefChange::Update)?;
             }
             Ok((repo, grant.index, grant.rule))
         }
@@ -792,24 +812,42 @@ fn check(
     match decision {
         Ok((repo, index, rule)) => {
             println!("ALLOW {identity} {operation} {}", repo.exact_spelling());
-            let permission = match &rule.permission {
-                gr_policy::access::Permission::Read => "ro",
-                gr_policy::access::Permission::Write(_) => "rw",
-            };
             println!(
-                "  repositories[{index}]: {} {permission}, upstream_credential = {}",
+                "  repositories[{index}]: {}, upstream_credential = {}",
                 rule.url, rule.upstream_credential.name
             );
-            if let gr_policy::access::Permission::Write(push) = &rule.permission {
-                let refs = match &push.refs {
-                    gr_policy::access::RefFilter::Any => "any".to_owned(),
-                    gr_policy::access::RefFilter::Matching(globs) => globs
-                        .iter()
-                        .map(gr_policy::RefGlob::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                };
-                println!("  push_refs: {refs}; allow_delete = {}", push.allow_delete);
+            println!(
+                "  fetch: {}",
+                if rule.allows.fetch() { "yes" } else { "no" }
+            );
+            match rule.allows.push() {
+                gr_policy::access::Pushing::NotAllowed => println!("  push: no"),
+                gr_policy::access::Pushing::Allowed(push) => {
+                    for push_rule in &push.0 {
+                        let refs = match &push_rule.refs {
+                            gr_policy::access::RefFilter::Any => "any ref".to_owned(),
+                            gr_policy::access::RefFilter::Matching(globs) => globs
+                                .iter()
+                                .map(gr_policy::RefGlob::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        };
+                        let changes = [
+                            ("create", push_rule.create),
+                            ("update", push_rule.update),
+                            ("delete", push_rule.delete),
+                        ];
+                        let allowed: Vec<&str> = changes
+                            .into_iter()
+                            .filter_map(|(change, allowed)| allowed.then_some(change))
+                            .collect();
+                        println!("  push: {refs}: {}", allowed.join(", "));
+                    }
+                    if let Some(refname) = refname {
+                        let allowed = allowed_changes(push, refname).join(", ");
+                        println!("  {refname}: {allowed}");
+                    }
+                }
             }
             Ok(std::process::ExitCode::SUCCESS)
         }

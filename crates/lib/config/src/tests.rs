@@ -66,14 +66,12 @@ url = "ssh://git@git.example:2222/srv/*"
 [[repositories]]
 identities = ["alice"]
 url = "git@github.com:myorg/backend"
-allow = "rw"
 upstream_credential = "me"
-push_refs = ["refs/heads/agent/*"]
+push = [{{ refs = ["refs/heads/agent/*"], delete = false }}]
 
 [[repositories]]
 identities = ["alice", "bob"]
 url = "git@github.com:myorg/*"
-allow = "ro"
 upstream_credential = "dep"
 "#
     )
@@ -180,7 +178,7 @@ fn full_config() {
             .push
             .check(
                 &"refs/heads/main".parse().unwrap(),
-                gr_policy::access::RefChange::Set
+                gr_policy::access::RefChange::Update
             )
             .is_err()
     );
@@ -371,12 +369,11 @@ fn a_rule_for_a_repository_holds_for_every_spelling_a_client_can_give_it() {
         [[repositories]]
         identities = ["alice"]
         url = "ssh://git@h.example/srv/git/backend.git"
-        allow = "ro"
         upstream_credential = "me"
         [[repositories]]
         identities = ["alice"]
         url = "ssh://git@h.example/srv/git/*"
-        allow = "rw"
+        push = true
         upstream_credential = "me"
         "#
     ));
@@ -414,12 +411,11 @@ fn an_upstream_that_keeps_x_and_x_git_apart_can_be_said_to() {
         [[repositories]]
         identities = ["alice"]
         url = "ssh://git@h.example/srv/git/backend.git"
-        allow = "ro"
         upstream_credential = "me"
         [[repositories]]
         identities = ["alice"]
         url = "ssh://git@h.example/srv/git/*"
-        allow = "rw"
+        push = true
         upstream_credential = "me"
         "#
     ));
@@ -428,6 +424,93 @@ fn an_upstream_that_keeps_x_and_x_git_apart_can_be_said_to() {
     assert!(c.policy.decide_write(&alice, "/up/backend.git").is_err());
     assert!(c.policy.decide_read(&alice, "/up/backend.git").is_ok());
     assert!(c.policy.decide_write(&alice, "/up/backend").is_ok());
+}
+
+#[test]
+fn a_rule_says_whether_its_identities_fetch_and_what_they_push() {
+    let c = parse(&format!(
+        r#"
+        [identities]
+        alice = ["{CLIENT_KEY_1}"]
+        [upstream_credentials]
+        me = [{{ agent = "*" }}]
+        [[upstream_paths]]
+        url = "git@h.example:**"
+        mode = "forge"
+        [[rewrites]]
+        path = "/h/*"
+        url = "git@h.example:*"
+        # Write-only: what is built goes in, and nothing comes out.
+        [[repositories]]
+        identities = ["alice"]
+        url = "git@h.example:artifacts"
+        upstream_credential = "me"
+        fetch = false
+        push = ["refs/heads/builds/*"]
+        # Read-only, by saying nothing of pushes.
+        [[repositories]]
+        identities = ["alice"]
+        url = "git@h.example:docs"
+        upstream_credential = "me"
+        # The first entry that is for a ref says what a push may do to it.
+        [[repositories]]
+        identities = ["alice"]
+        url = "git@h.example:code"
+        upstream_credential = "me"
+        push = [
+          {{ refs = ["refs/heads/main"], create = false, delete = false }},
+          {{ refs = ["refs/tags/*"], update = false, delete = false }},
+          {{ refs = ["refs/heads/frozen/*"], write = false }},
+          "refs/heads/*",
+        ]
+        "#
+    ));
+    let alice = id("alice");
+    let error = c.policy.decide_read(&alice, "/h/artifacts").unwrap_err();
+    assert!(error.to_string().contains("write-only access"), "{error}");
+    assert!(c.policy.decide_write(&alice, "/h/artifacts").is_ok());
+    assert!(c.policy.decide_read(&alice, "/h/docs").is_ok());
+    let error = c.policy.decide_write(&alice, "/h/docs").unwrap_err();
+    assert!(error.to_string().contains("read-only access"), "{error}");
+
+    let (_, grant) = c.policy.decide_write(&alice, "/h/code").unwrap();
+    let may = |name: &str, change| grant.push.check(&name.parse().unwrap(), change).is_ok();
+    let (create, update, delete) = (
+        gr_policy::access::RefChange::Create,
+        gr_policy::access::RefChange::Update,
+        gr_policy::access::RefChange::Delete,
+    );
+    let all = |name: &str| [may(name, create), may(name, update), may(name, delete)];
+    assert_eq!(all("refs/heads/main"), [false, true, false]);
+    assert_eq!(all("refs/tags/v1"), [true, false, false]);
+    assert_eq!(all("refs/heads/frozen/x"), [false, false, true]);
+    assert_eq!(all("refs/heads/feature"), [true, true, true]);
+    assert_eq!(all("refs/notes/x"), [false, false, false]);
+}
+
+#[test]
+fn what_a_rule_allowed_is_no_longer_said_in_one_word() {
+    let rule = |key: &str| {
+        format!(
+            "[identities]\na = []\n[upstream_credentials]\nc = [{{ agent = \"*\" }}]\n\
+             [[repositories]]\nidentities = [\"a\"]\nurl = \"git@h.example:x\"\n\
+             upstream_credential = \"c\"\n{key}"
+        )
+    };
+    for (key, name) in [
+        ("allow = \"rw\"", "allow"),
+        ("push_refs = [\"refs/heads/*\"]", "push_refs"),
+        ("allow_delete = true", "allow_delete"),
+    ] {
+        let message = try_parse(&rule(key)).unwrap_err().to_string();
+        assert!(
+            message.starts_with(&format!(
+                "repositories[0]: `{name}` is no longer a key of a rule"
+            )) && message.contains("push = true")
+                && message.contains("fetch = false"),
+            "{message}"
+        );
+    }
 }
 
 #[test]
@@ -491,7 +574,18 @@ fn rejects_bad_configs() {
             upstream_credential = "c"
             {extra}"#}
     };
-    assert!(try_parse(&rule("allow = \"ro\"")).is_ok());
+    assert!(try_parse(&rule("")).is_ok());
+    for good in [
+        "push = true",
+        "push = false",
+        "fetch = false\npush = true",
+        "push = [\"refs/heads/*\"]",
+        "push = [\"refs/heads/a/*\", { refs = [\"refs/tags/*\"], delete = false }]",
+        "push = [{ refs = [\"refs/heads/*\"], write = false }]",
+        "push = [{ refs = [\"refs/heads/*\"], create = false, update = false }]",
+    ] {
+        assert!(try_parse(&rule(good)).is_ok(), "{good}");
+    }
     let bad = [
         // Shape.
         "default_credential = \"x\"".to_owned(),
@@ -525,16 +619,27 @@ fn rejects_bad_configs() {
         "[[rewrites]]\npath = \"/../*\"\nurl = \"git@github.com:*\"".to_owned(),
         "[[rewrites]]\npath = \"/g\"\nurl = \"git@github.com:a/../b\"".to_owned(),
         // Access rules.
-        rule("allow = \"ro\"\npush_refs = [\"refs/heads/*\"]"),
-        rule("allow = \"ro\"\nallow_delete = false"),
-        rule("allow = \"rw\"\npush_refs = []"),
-        rule("allow = \"rw\"\npush_refs = [\"\"]"),
-        rule("allow = \"maybe\""),
-        rule("allow = \"ro\"").replace("identities = [\"a\"]", "identities = []"),
-        rule("allow = \"ro\"").replace("identities = [\"a\"]", "identities = [\"b\"]"),
-        rule("allow = \"ro\"")
-            .replace("upstream_credential = \"c\"", "upstream_credential = \"d\""),
-        rule("allow = \"ro\"").replace("git@h.example:x/y", "git@h.example:x/**/y"),
+        // A rule that allows nothing.
+        rule("fetch = false"),
+        rule("fetch = false\npush = false"),
+        // What a push may change.
+        rule("push = []"),
+        rule("push = [\"\"]"),
+        rule("push = [{ refs = [] }]"),
+        rule("push = [{ refs = [\"refs/heads/*\"], write = true, create = false }]"),
+        rule("push = [{ refs = [\"refs/heads/*\"], write = false, update = true }]"),
+        rule("push = [{ refs = [\"refs/heads/*\"], write = false, delete = false }]"),
+        rule("push = [{ refs = [\"refs/heads/*\"], force = true }]"),
+        rule("push = \"refs/heads/*\""),
+        // The keys that said it before.
+        rule("allow = \"ro\""),
+        rule("allow = \"rw\""),
+        rule("push_refs = [\"refs/heads/*\"]"),
+        rule("allow_delete = true"),
+        rule("").replace("identities = [\"a\"]", "identities = []"),
+        rule("").replace("identities = [\"a\"]", "identities = [\"b\"]"),
+        rule("").replace("upstream_credential = \"c\"", "upstream_credential = \"d\""),
+        rule("").replace("git@h.example:x/y", "git@h.example:x/**/y"),
     ];
     for text in bad {
         assert!(try_parse(&text).is_err(), "{text}");

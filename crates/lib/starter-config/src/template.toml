@@ -137,16 +137,26 @@ url = "git@gitlab.com:*"
 # allowed unless an entry allows it. Repository patterns: "*" and "?" match within one path
 # segment; a final "**" matches any depth.
 #
-# [[repositories]]
-# identities = ["dev-box"]
-# url = "git@github.com:myorg/backend"
-# allow = "rw"                         # "ro" (fetch, clone) or "rw" (also push)
-# push_refs = ["refs/heads/agent/*"]   # optional: the refs a push may change; "*" matches across "/"
-# allow_delete = false                 # optional, default false: refuse ref deletions
-# upstream_credential = "me"
+# A rule lets its identities fetch, and push nothing, unless it says otherwise:
+#   fetch = false     they may not fetch: a write-only rule, with `push`.
+#   push = true       they may push anything to any ref.
+#   push = [...]      what they may push, by ref. Each entry is a glob over refs, which a push
+#                     may then create, move and delete, or a table that takes some of that
+#                     away. The first entry that is for a ref says what may be done to it; a
+#                     ref that none is for can't be pushed to. In a ref glob "*" matches
+#                     across "/".
 #
 # [[repositories]]
 # identities = ["dev-box"]
+# url = "git@github.com:myorg/backend"
+# upstream_credential = "me"
+# push = [
+#   { refs = ["refs/heads/main"], create = false, delete = false },   # moved, and no more
+#   { refs = ["refs/tags/*"], write = false },                        # `write` is create and update
+#   "refs/heads/agent/*",                                             # anything
+# ]
+#
+# [[repositories]]                     # read-only
+# identities = ["dev-box"]
 # url = "git@github.com:myorg/*"
-# allow = "ro"
 # upstream_credential = "me"

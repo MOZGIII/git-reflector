@@ -126,13 +126,9 @@ pub fn settings(
     let rule = |rule: &gr_config::file::Repository| gr_control_state::RepositoryRule {
         identities: rule.identities.clone(),
         url: rule.url.clone(),
-        allow: match rule.allow {
-            gr_config::file::Permission::Ro => gr_control_state::Permission::Ro,
-            gr_config::file::Permission::Rw => gr_control_state::Permission::Rw,
-        },
         upstream_credential: rule.upstream_credential.clone(),
-        push_refs: rule.push_refs.clone(),
-        allow_delete: rule.allow_delete,
+        fetch: rule.fetch.unwrap_or(true),
+        push: shown_push(rule.push.as_ref()),
         confirm: rule.confirm,
     };
     let rewrite = |rewrite: &gr_config::file::Rewrite| gr_control_state::Rewrite {
@@ -158,6 +154,32 @@ pub fn settings(
             .map(|(name, list)| (name.clone(), list.iter().map(shown_credential).collect()))
             .collect(),
     }
+}
+
+/// What a rule's `push` in a configuration file lets a push do, as the state shows it: every
+/// entry in full, with what it leaves out said.
+fn shown_push(push: Option<&gr_config::file::Push>) -> Vec<gr_control_state::PushRule> {
+    let anything = |refs: Vec<String>| gr_control_state::PushRule {
+        refs,
+        create: true,
+        update: true,
+        delete: true,
+    };
+    let entries = match push {
+        None | Some(gr_config::file::Push::Any(false)) => return Vec::new(),
+        Some(gr_config::file::Push::Any(true)) => return vec![anything(vec!["*".to_owned()])],
+        Some(gr_config::file::Push::Rules(entries)) => entries,
+    };
+    let shown = entries.iter().map(|entry| match entry {
+        gr_config::file::PushEntry::Refs(glob) => anything(vec![glob.clone()]),
+        gr_config::file::PushEntry::Rule(rule) => gr_control_state::PushRule {
+            refs: rule.refs.clone(),
+            create: rule.write.or(rule.create).unwrap_or(true),
+            update: rule.write.or(rule.update).unwrap_or(true),
+            delete: rule.delete.unwrap_or(true),
+        },
+    });
+    shown.collect()
 }
 
 /// `host`, a configuration file's entry, as the state shows one.
@@ -256,9 +278,13 @@ mod tests {
             [[repositories]]
             identities = ["alice"]
             url = "git@github.com:org/*"
-            allow = "rw"
             upstream_credential = "me"
-            push_refs = ["refs/heads/*"]
+            fetch = false
+            push = [
+              "refs/heads/agent/*",
+              { refs = ["refs/heads/main"], create = false, delete = false },
+              { refs = ["refs/tags/*"], write = false },
+            ]
             confirm = true
             "#,
         )
@@ -267,12 +293,23 @@ mod tests {
         assert_eq!(settings.config_file, "/etc/gr/config.toml");
         assert_eq!(settings.identities["alice"], ["ssh-ed25519 AAAA alice"]);
         let rule = &settings.repositories[0];
-        assert_eq!(rule.allow, gr_control_state::Permission::Rw);
+        assert!(!rule.fetch);
+        assert_eq!(rule.confirm, Some(true));
+        // Every entry is shown in full, with what it leaves out said.
+        let push = |refs: &str, create, update, delete| gr_control_state::PushRule {
+            refs: vec![refs.to_owned()],
+            create,
+            update,
+            delete,
+        };
         assert_eq!(
-            rule.push_refs.as_deref(),
-            Some(&["refs/heads/*".to_owned()][..])
+            rule.push,
+            [
+                push("refs/heads/agent/*", true, true, true),
+                push("refs/heads/main", false, true, false),
+                push("refs/tags/*", false, false, true),
+            ]
         );
-        assert_eq!((rule.allow_delete, rule.confirm), (None, Some(true)));
         assert_eq!(settings.rewrites[0].path, "/gh/*");
         assert_eq!(
             settings.hosts["git.example"].keys,

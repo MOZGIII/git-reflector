@@ -332,19 +332,17 @@ pub struct RepositoryRule {
     /// A pattern over the URLs of the repositories the rule is for.
     pub url: String,
 
-    /// What the rule allows.
-    pub allow: Permission,
-
     /// The name of the upstream credential list the reflector logs in with.
     pub upstream_credential: String,
 
-    /// Globs over the refs a push may change; any ref if absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub push_refs: Option<Vec<String>>,
+    /// Whether the identities may fetch.
+    pub fetch: bool,
 
-    /// Whether a push may delete refs; it may not if absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allow_delete: Option<bool>,
+    /// What the identities may push, in order: the first entry that is for a ref says what a
+    /// push may do to it, and a ref that none is for may not be pushed to. Empty if they may
+    /// push nothing.
+    #[serde(default)]
+    pub push: Vec<PushRule>,
 
     /// Whether someone is asked before a request the rule allows goes ahead; nobody is if
     /// absent.
@@ -352,17 +350,22 @@ pub struct RepositoryRule {
     pub confirm: Option<bool>,
 }
 
-/// What an access rule allows.
+/// Refs, and what a push may do to them.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
-#[serde(rename_all = "snake_case")]
-pub enum Permission {
-    /// Fetching only.
-    Ro,
+pub struct PushRule {
+    /// Globs over the refs; `*` is any ref.
+    pub refs: Vec<String>,
 
-    /// Fetching and pushing.
-    Rw,
+    /// Whether a push may create one of them.
+    pub create: bool,
+
+    /// Whether a push may move one of them.
+    pub update: bool,
+
+    /// Whether a push may delete one of them.
+    pub delete: bool,
 }
 
 id_type! {

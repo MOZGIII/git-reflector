@@ -9,10 +9,7 @@
 
 /// Rules that allow every update.
 fn rules() -> gr_policy::access::PushRules {
-    gr_policy::access::PushRules {
-        refs: gr_policy::access::RefFilter::Any,
-        allow_delete: true,
-    }
+    gr_policy::access::PushRules::anything()
 }
 
 /// A pkt-line holding `payload`.

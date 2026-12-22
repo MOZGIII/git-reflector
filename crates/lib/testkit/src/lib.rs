@@ -93,7 +93,7 @@ impl Scenario {
             [[repositories]]
             identities = ["alice"]
             url = "ssh://git@127.0.0.1:{port}/srv/*"
-            allow = "rw"
+            push = [{{ refs = ["*"], delete = false }}]
             upstream_credential = "up"
             "#,
             alice = keys::line(alice_key.public_key()),

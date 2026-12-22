@@ -162,10 +162,14 @@ fn settings_change_as_a_whole() {
         repositories: vec![super::RepositoryRule {
             identities: vec!["alice".to_owned()],
             url: "git@github.com:org/*".to_owned(),
-            allow: super::Permission::Ro,
             upstream_credential: "me".to_owned(),
-            push_refs: None,
-            allow_delete: None,
+            fetch: true,
+            push: vec![super::PushRule {
+                refs: vec!["*".to_owned()],
+                create: true,
+                update: true,
+                delete: false,
+            }],
             confirm: None,
         }],
         rewrites: Vec::new(),
@@ -193,7 +197,8 @@ fn settings_change_as_a_whole() {
             "{\"revision\":2,\"type\":\"settings_changed\",\"settings\":{\"config_file\":\
              \"/etc/git-reflector/config.toml\",\"identities\":{\"alice\":[\"ssh-ed25519 AAAA\"]},\
              \"repositories\":[{\"identities\":[\"alice\"],\"url\":\"git@github.com:org/*\",\
-             \"allow\":\"ro\",\"upstream_credential\":\"me\"}]"
+             \"upstream_credential\":\"me\",\"fetch\":true,\"push\":[{\"refs\":[\"*\"],\
+             \"create\":true,\"update\":true,\"delete\":false}]}]"
         ),
         "{json}"
     );
