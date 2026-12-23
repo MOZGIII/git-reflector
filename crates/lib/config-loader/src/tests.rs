@@ -645,7 +645,16 @@ fn identities_come_from_files_of_identities_and_of_keys() {
     };
     // A key is of one identity, whichever files say it.
     std::fs::write(dir.join("teams/more.toml"), more(k(4))).unwrap();
-    fails("the same key is listed for carol and dave");
+    let error = super::load(&path).unwrap_err().to_string();
+    let carol = format!(
+        "is listed for carol in {}",
+        dir.join("keys/carol.toml").display()
+    );
+    let dave = format!("and for dave in {}", dir.join("teams/more.toml").display());
+    assert!(
+        error.contains("the key SHA256:") && error.contains(&carol) && error.contains(&dave),
+        "{error}"
+    );
     // A file of identities holds identities and files of more, and nothing else.
     std::fs::write(dir.join("teams/more.toml"), "listen = \"127.0.0.1:1\"\n").unwrap();
     fails("unknown field `listen`");

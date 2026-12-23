@@ -88,6 +88,9 @@ enum Part {
 /// What a file says of identities: the configuration file, or a file of identities.
 #[derive(Debug)]
 struct Said {
+    /// The file that says it, by its whole path.
+    path: std::path::PathBuf,
+
     /// The identities it names, each with the parts of its keys, in order.
     identities: Vec<(gr_policy::IdentityName, Vec<Part>)>,
 
@@ -145,9 +148,10 @@ pub struct Walk {
 /// What a walk makes.
 #[derive(Debug)]
 pub struct Finished {
-    /// Every identity with its keys, each as a file names it, in the files' order: the
-    /// configuration file first, then the files of identities it names with those they name.
-    pub listed: Vec<(gr_policy::IdentityName, Vec<ssh_key::PublicKey>)>,
+    /// Every identity with its keys, each as a file names it and with the file that lists
+    /// the key, in the files' order: the configuration file first, then the files of
+    /// identities it names with those they name.
+    pub listed: Vec<(gr_policy::IdentityName, Vec<gr_config::identities::Listed>)>,
 
     /// The files that were handed over, by their whole paths.
     pub files: Vec<std::path::PathBuf>,
@@ -164,6 +168,7 @@ impl Walk {
     ) -> Self {
         let mut walk = Self {
             root: Said {
+                path: path.clone(),
                 identities: Vec::new(),
                 more: Vec::new(),
             },
@@ -184,6 +189,7 @@ impl Walk {
     fn said(&mut self, held: gr_config::identities::File, leading: Vec1<crate::Leading>) -> Said {
         let from = leading.last().path.clone();
         let want = |walk: &mut Self, kind, named: gr_config::PathText| {
+            let from = from.clone();
             let place = walk.files.len();
             walk.files.push(File::Wanted {
                 kind,
@@ -192,7 +198,7 @@ impl Walk {
             walk.wanted.push(Wanted {
                 ticket: Ticket(place),
                 kind,
-                from: from.clone(),
+                from,
                 named,
             });
             place
@@ -214,9 +220,11 @@ impl Walk {
         let identities = identities.collect();
         let more = held.identities_from.into_iter();
         let more = more.map(|named| want(self, Kind::Identities, named));
+        let more = more.collect();
         Said {
+            path: from,
             identities,
-            more: more.collect(),
+            more,
         }
     }
 
@@ -314,14 +322,17 @@ impl Walk {
             for (name, parts) in &said.identities {
                 let mut keys = Vec::new();
                 for part in parts {
-                    match part {
-                        Part::Key(key) => keys.push(key.clone()),
-                        Part::File(place) => {
-                            if let Some(File::Keys { keys: held, .. }) = self.files.get(*place) {
-                                keys.extend(held.iter().cloned());
-                            }
-                        }
-                    }
+                    let (file, held) = match part {
+                        Part::Key(key) => (&said.path, std::slice::from_ref(key)),
+                        Part::File(place) => match self.files.get(*place) {
+                            Some(File::Keys { path, keys }) => (path, keys.as_slice()),
+                            _ => continue,
+                        },
+                    };
+                    keys.extend(held.iter().map(|key| gr_config::identities::Listed {
+                        key: key.clone(),
+                        file: file.clone(),
+                    }));
                 }
                 listed.push((name.clone(), keys));
             }

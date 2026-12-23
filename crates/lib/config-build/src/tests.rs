@@ -188,7 +188,11 @@ fn files_of_identities_and_of_keys_are_taken_in_any_order() {
         .collect();
     // The configuration file's identities first, then those of the file it names.
     assert_eq!(names, ["alice", "alice", "bob"]);
-    assert_eq!(finished.listed[0].1, std::slice::from_ref(&a));
+    let listed = gr_config::identities::Listed {
+        key: a.clone(),
+        file: "alice.keys".into(),
+    };
+    assert_eq!(finished.listed[0].1, [listed]);
     assert_eq!(finished.files.len(), 2);
 
     // A file is taken as what it is wanted as, and not as the other kind.

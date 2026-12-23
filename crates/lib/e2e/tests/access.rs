@@ -151,6 +151,41 @@ fn reads_go_by_the_rules() {
     );
 }
 
+/// A client whose key is in a file of keys that its identity names is that identity, for as
+/// long as the key is in the file: the file is read again when it changes.
+#[test]
+fn a_key_in_a_file_of_keys_is_its_identitys() {
+    let Some(world) = gr_e2e::World::start() else {
+        return;
+    };
+    // The configuration the tests start from, with alice's key in a file as
+    // `authorized_keys` is one, and no longer written out.
+    let alice = world.public_key("alice");
+    let written = format!("alice = [\"{alice}\"]");
+    let config = world.config();
+    assert!(config.contains(&written), "{config}");
+    let named = "alice = [{ keys_from = \"keys/alice.keys\" }]";
+    world.write_config(&config.replace(&written, named));
+    let keys = world.at("reflector/keys/alice.keys");
+    world
+        .program("mkdir")
+        .args(["-p", &world.at("reflector/keys")])
+        .ok("making the directory of the keys");
+    world.write(&keys, &format!("# alice's key\n\n{alice} alice\n"));
+    world.bin(&["validate"]).ok("validating the configuration");
+
+    let reflector = world.serve(&world.config_path());
+    let backend = url(&reflector, "/up/myorg/backend");
+    let fetch = || world.git("alice", &["ls-remote", &backend]);
+    fetch().ok("alice's fetch, with her key in a file of keys");
+    // With the key taken out of the file, the client is nobody the reflector knows.
+    world.write(&keys, "# alice's key is gone\n");
+    assert!(
+        gr_e2e::wait_for(|| !fetch().run().success),
+        "a key that left its file went on logging in"
+    );
+}
+
 #[test]
 fn the_upstreams_host_key_is_checked() {
     let Some(world) = gr_e2e::World::start() else {

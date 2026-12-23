@@ -82,7 +82,7 @@ pub enum FinishError {
 
     /// One key is listed for two identities, in one file or in two.
     #[error(transparent)]
-    DuplicateKey(#[from] gr_config::identities::DuplicateKeyError),
+    DuplicateKey(#[from] Box<gr_config::identities::DuplicateKeyError>),
 }
 
 impl Build {

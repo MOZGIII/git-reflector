@@ -6,15 +6,39 @@ use mitsein::prelude::*;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Identities(std::collections::BTreeMap<gr_policy::IdentityName, Vec<ssh_key::PublicKey>>);
 
+/// A key as a file lists it for an identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    /// The key.
+    pub key: ssh_key::PublicKey,
+
+    /// The file that lists it: the configuration file, a file of identities or a file of
+    /// keys, by its whole path.
+    pub file: std::path::PathBuf,
+}
+
 /// One key is listed for two identities.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the same key is listed for {first} and {second}")]
+#[error(
+    "the key {fingerprint} is listed for {first} in {} and for {second} in {}",
+    first_file.display(),
+    second_file.display()
+)]
 pub struct DuplicateKeyError {
+    /// The key's SHA-256 fingerprint.
+    pub fingerprint: ssh_key::Fingerprint,
+
     /// The identity the key was listed for first.
     pub first: gr_policy::IdentityName,
 
+    /// The file that lists it for that one.
+    pub first_file: std::path::PathBuf,
+
     /// The identity it is listed for again.
     pub second: gr_policy::IdentityName,
+
+    /// The file that lists it for this one.
+    pub second_file: std::path::PathBuf,
 }
 
 impl Identities {
@@ -22,21 +46,29 @@ impl Identities {
     /// listed. An identity that is named more than once has the keys of every time, and a key
     /// that is listed for it more than once is its key once.
     pub fn new(
-        listed: impl IntoIterator<Item = (gr_policy::IdentityName, Vec<ssh_key::PublicKey>)>,
-    ) -> Result<Self, DuplicateKeyError> {
+        listed: impl IntoIterator<Item = (gr_policy::IdentityName, Vec<Listed>)>,
+    ) -> Result<Self, Box<DuplicateKeyError>> {
         let mut owners = std::collections::HashMap::new();
         let mut identities = std::collections::BTreeMap::<_, Vec<_>>::new();
         for (identity, keys) in listed {
             let of_identity = identities.entry(identity.clone()).or_default();
-            for key in keys {
-                match owners.insert(key.key_data().clone(), identity.clone()) {
-                    None => of_identity.push(key),
-                    Some(first) if first == identity => {}
-                    Some(first) => {
-                        return Err(DuplicateKeyError {
-                            first,
-                            second: identity,
-                        });
+            for Listed { key, file } in keys {
+                match owners.entry(key.key_data().clone()) {
+                    std::collections::hash_map::Entry::Vacant(owner) => {
+                        owner.insert((identity.clone(), file));
+                        of_identity.push(key);
+                    }
+                    std::collections::hash_map::Entry::Occupied(owner) => {
+                        let (first, first_file) = owner.get();
+                        if *first != identity {
+                            return Err(Box::new(DuplicateKeyError {
+                                fingerprint: key.fingerprint(ssh_key::HashAlg::Sha256),
+                                first: first.clone(),
+                                first_file: first_file.clone(),
+                                second: identity,
+                                second_file: file,
+                            }));
+                        }
                     }
                 }
             }
