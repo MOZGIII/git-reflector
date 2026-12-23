@@ -21,8 +21,8 @@ fn the_published_description_is_the_one_served() {
     let published = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(
         published == text,
-        "{} is not what this binary serves; run `GR_UPDATE_OPENAPI=true cargo test -p \
-         git-reflector` to write it anew, and look at what changed",
+        "{} is not what this binary serves; run `GR_UPDATE_OPENAPI=true cargo test --workspace` \
+         to write it anew, and look at what changed",
         path.display()
     );
 }

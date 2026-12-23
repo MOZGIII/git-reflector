@@ -551,22 +551,23 @@ there. macOS and Windows build for the runner's own target.
 
 ## Test
 
-`cargo test` runs the unit tests, and the tests in `crates/lib/testkit`, which drive the real server
-in one process: a fake upstream each test scripts (one that ignores EOF, refuses the command, closes
-without an exit status, turns every key down), and a client that sends what stock `ssh` won't (data
-before a command, floods of requests, hand-built pushes, a connection that just goes).
+`cargo test --workspace` runs the unit tests, and the tests in `crates/lib/testkit`, which drive the
+real server in one process: a fake upstream each test scripts (one that ignores EOF, refuses the
+command, closes without an exit status, turns every key down), and a client that sends what stock
+`ssh` won't (data before a command, floods of requests, hand-built pushes, a connection that just
+goes).
 
 Property tests check the matchers, parsers and push inspector over generated inputs, and
 `crates/lib/git-push-inspection/tests/git_agrees.rs` feeds thousands of generated command lists
 to both the inspector and a real `git receive-pack`: git must read no ref update the inspector
 didn't check.
 
-`GR_E2E=true cargo test` runs the end-to-end tests along with the rest. The tests run on the host
-and what they test runs in Docker: each test has a throwaway container of its own, so any one
-runs by itself, as in `GR_E2E=true cargo test signed_push`, and all of them run side by side.
-Without `GR_E2E=true`, or where there is no Docker, they say so and pass. They test the workspace's
-debug build of the binary, which they build first, or the one `GIT_REFLECTOR_BIN` names; it has
-to be one that runs on Debian. They are in `crates/lib/e2e/tests`:
+`GR_E2E=true cargo test --workspace` runs the end-to-end tests along with the rest. The tests run on
+the host and what they test runs in Docker: each test has a throwaway container of its own, so any
+one runs by itself, as in `GR_E2E=true cargo test --workspace signed_push`, and all of them run side
+by side. Without `GR_E2E=true`, or where there is no Docker, they say so and pass. They test the
+workspace's debug build of the binary, which they build first, or the one `GIT_REFLECTOR_BIN` names;
+it has to be one that runs on Debian. They are in `crates/lib/e2e/tests`:
 
 - `access`, `lifecycle` and `operations` run the whole path: stock `git` and `ssh` → reflector →
   an OpenSSH upstream, logged in through a real `ssh-agent`. They cover clone, fetch, protocol v0
@@ -586,20 +587,19 @@ to be one that runs on Debian. They are in `crates/lib/e2e/tests`:
   stopped starts it, and an install without the option goes back. Its containers boot systemd,
   for which they get `CAP_SYS_ADMIN` and no AppArmor profile.
 
-Where there is no Docker, or the binary is one that runs in no Linux container, such as a
-build for macOS, `GR_E2E_ON_HOST=true cargo test` runs `access`, `lifecycle` and `operations` with
-their worlds on the host itself, and skips the rest. A world is then a directory of its own
-under `/tmp`, made new and for its user alone, with everything of the test in it. Its upstream
-is an `sshd` the test starts as the user who runs it, without root, on a port of its own on
-127.0.0.1, with a configuration, a host key and a list of keys of its own: it lets in only the
-keys the test made, each for git, for the repositories of that world, and nothing else.
-Nothing of the system's is used or changed, and nothing of the user's is read: the programs
-the tests run get the world's directory as their home and an environment with nothing of the
-user's agent or settings in it, and `ssh` is told to leave the user's configuration alone. The
-`sshd` and the agent run as programs of the test, so what ends the test ends them, and the
-directory goes with them; if the test is killed outright, something that stands by each world
-takes it away within a second or two. The two switches don't go together: it is one or the
-other.
+Where there is no Docker, or the binary is one that runs in no Linux container, such as a build for
+macOS, `GR_E2E_ON_HOST=true cargo test --workspace` runs `access`, `lifecycle` and `operations` with
+their worlds on the host itself, and skips the rest. A world is then a directory of its own under
+`/tmp`, made new and for its user alone, with everything of the test in it. Its upstream is an
+`sshd` the test starts as the user who runs it, without root, on a port of its own on 127.0.0.1,
+with a configuration, a host key and a list of keys of its own: it lets in only the keys the test
+made, each for git, for the repositories of that world, and nothing else. Nothing of the system's is
+used or changed, and nothing of the user's is read: the programs the tests run get the world's
+directory as their home and an environment with nothing of the user's agent or settings in it, and
+`ssh` is told to leave the user's configuration alone. The `sshd` and the agent run as programs of
+the test, so what ends the test ends them, and the directory goes with them; if the test is killed
+outright, something that stands by each world takes it away within a second or two. The two switches
+don't go together: it is one or the other.
 
 A test that can't run in a container changes the machine it runs on, and is asked for by
 itself, with a variable of its own: `GR_E2E=true` asks for none of them, and asking for one asks

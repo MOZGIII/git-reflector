@@ -73,6 +73,13 @@ shellcheck crates/lib/e2e/src/*.sh crates/lib/e2e/tests/*.sh
 hadolint crates/lib/e2e/images/*.Dockerfile
 ```
 
+A cargo command is for the whole workspace, with `--workspace`, and never for a package of it: `-p`
+and `--package` are not used, by hand, in a script, in a Dockerfile, in CI or in what a message
+tells someone to run. A build of one package has its dependencies with other features than the
+workspace's, so it is another build, with a cache of its own. What is to be less than all is said
+another way: a test by its name, `cargo test --locked --workspace signed_push`, or a target with
+`--test` or `--bin`.
+
 The last two are for the shell scripts and the Dockerfiles, which are files of their own, and
 not text in Rust code, so that these see them: a script or a Dockerfile a test needs is put in a
 file and taken in with `include_str!`.
@@ -82,22 +89,22 @@ A bug in the server, the relay or the upstream client gets a regression test in
 can send anything (`gr_testkit::Scenario`). A bug in how the reflector starts, reloads or stops
 gets one in `crates/lib/bringup/tests`, which brings a whole reflector up from files.
 
-Changes to the server, the upstream client, the configuration, the command line, SSH
-algorithms or keys, the service commands, or how the reflector stops on a signal also need the
-end-to-end tests: `GR_E2E=true cargo test` (Docker required). They run on the host and what they
-test runs in Docker, each test in a throwaway container of its own, so one runs by its name. A
-new scenario is a test in `crates/lib/e2e/tests`.
+Changes to the server, the upstream client, the configuration, the command line, SSH algorithms or
+keys, the service commands, or how the reflector stops on a signal also need the end-to-end tests:
+`GR_E2E=true cargo test --locked --workspace` (Docker required). They run on the host and what they
+test runs in Docker, each test in a throwaway container of its own, so one runs by its name. A new
+scenario is a test in `crates/lib/e2e/tests`.
 
-The tests that need only a world (`access`, `lifecycle`, `operations`) also run with the world
-on the host, in a directory of its own and without root, for a build that runs in no Linux
-container: `GR_E2E_ON_HOST=true cargo test`, which is how a macOS build is tested end to end.
-A test of these reaches what it needs through its `World` (`world.at`, `world.upstream`,
-`world.metrics_port`, `world.sh_within`, `world.mode`), and names no path, port or tool that
-only a container has.
+The tests that need only a world (`access`, `lifecycle`, `operations`) also run with the world on
+the host, in a directory of its own and without root, for a build that runs in no Linux container:
+`GR_E2E_ON_HOST=true cargo test --locked --workspace`, which is how a macOS build is tested end to
+end. A test of these reaches what it needs through its `World` (`world.at`, `world.upstream`,
+`world.metrics_port`, `world.sh_within`, `world.mode`), and names no path, port or tool that only a
+container has.
 
-An end-to-end test that can't run in a container, and changes the machine it runs on instead,
-never runs on `GR_E2E=true`. Each such test has an environment variable of its own, named after
-what it does, and starts with `gr_e2e::alters_host("GR_E2E_…")`: asking for one asks for no
-other. The ones there are so far are the service tests against a real launchd, which changes
-to the service commands also need where a Mac is at hand: `GR_E2E_LAUNCHD_SERVICE=true cargo
-test`, on the Mac.
+An end-to-end test that can't run in a container, and changes the machine it runs on instead, never
+runs on `GR_E2E=true`. Each such test has an environment variable of its own, named after what it
+does, and starts with `gr_e2e::alters_host("GR_E2E_…")`: asking for one asks for no other. The ones
+there are so far are the service tests against a real launchd, which changes to the service commands
+also need where a Mac is at hand: `GR_E2E_LAUNCHD_SERVICE=true cargo test --locked --workspace
+--test launchd`, on the Mac.

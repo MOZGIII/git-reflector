@@ -365,7 +365,7 @@ fn the_published_api_description_is_the_one_served() {
     assert!(
         served == published,
         "api/control.openapi.json is not what the reflector serves; run \
-         `GR_UPDATE_OPENAPI=true cargo test -p git-reflector` to write it anew"
+         `GR_UPDATE_OPENAPI=true cargo test --workspace` to write it anew"
     );
 }
 

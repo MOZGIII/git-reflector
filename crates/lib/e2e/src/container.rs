@@ -136,7 +136,8 @@ fn build() -> Result<(), BuildError> {
         .args([
             "build",
             "--locked",
-            "-p",
+            "--workspace",
+            "--bin",
             "git-reflector",
             "--manifest-path",
         ])
