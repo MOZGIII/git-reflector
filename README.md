@@ -57,12 +57,13 @@ git-reflector serve                 # or just `git-reflector`
 ## Configuration
 
 The config can be JSONC (JSON with comments and trailing commas, in a `.json` or `.jsonc` file),
-TOML (`.toml`) or YAML (`.yaml` or `.yml`); the file's extension says which. It lives in the OS
-config directory: `~/.config/git-reflector/` on Linux,
-`~/Library/Application Support/git-reflector/` on macOS and `%APPDATA%\git-reflector\` on
-Windows. There the first of `config.json`, `config.toml`, `config.yaml`, `config.yml` and
-`config.jsonc` is used, with a warning about any later ones. `-c FILE` or `GIT_REFLECTOR_CONFIG`
-names a file instead. `init` writes a TOML starter config.
+TOML (`.toml`) or YAML (`.yaml` or `.yml`); the file's extension says which. It lives in
+`~/.git-reflector/`, where the first of `config.json`, `config.toml`, `config.yaml`,
+`config.yml` and `config.jsonc` is used, with a warning about any later ones. The OS config
+directory is looked in too, after that one, for a configuration that is kept there:
+`~/.config/git-reflector/` on Linux, `~/Library/Application Support/git-reflector/` on macOS
+and `%APPDATA%\git-reflector\` on Windows. `-c FILE` or `GIT_REFLECTOR_CONFIG` names a file
+instead. `init` writes a TOML starter config, in `~/.git-reflector/`.
 
 A configuration that is wrong is refused by every command that goes by one, as it is by the
 server. What is wrong with a value is said with the key it is at, with the keys and the places
@@ -377,7 +378,7 @@ and asks for the Prometheus data source; it filters by job, instance and identit
 `control_socket = "control.sock"` serves the control API on a Unix socket at that path, and
 `control_socket = true` on one where a client looks without being told:
 `git-reflector/control.sock` in the user's runtime directory (`$XDG_RUNTIME_DIR` on Linux), or
-in the configuration directory where there is no such directory, as on macOS. It is served over
+`~/.git-reflector/control.sock` where there is no such directory, as on macOS. It is served over
 HTTP, to the user the reflector runs as and nobody else: the socket has mode 0600 and each
 connection's user is checked. Without the key there is no socket, and a change to it takes a
 restart.
@@ -496,7 +497,8 @@ user's alone, like the one the reflector makes.
 
 The reflector is the same program on Windows, with these differences:
 
-- **Configuration:** in `%APPDATA%\git-reflector\`. Paths in it take `\` or `/`.
+- **Configuration:** in `.git-reflector` in your user directory, or in
+  `%APPDATA%\git-reflector\`. Paths in it take `\` or `/`.
 - **Private files:** a host key the reflector generates, and the audit log it makes, are for
   the user it runs as, the system and the administrators, whatever their directory would let
   others do. `icacls` sets that, before anything is in the file.

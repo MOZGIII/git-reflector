@@ -195,21 +195,42 @@ pub struct LocatedFile {
     /// The file to use: the first of [`FILE_NAMES`] that exists.
     pub path: std::path::PathBuf,
 
-    /// Files of later names that exist too, and are ignored.
+    /// Files of later names, and those of later directories, that exist too and are ignored.
     pub shadowed: Vec<std::path::PathBuf>,
 }
 
-/// The directory the configuration is in unless told otherwise: `git-reflector` in the
-/// platform's configuration directory.
+/// The directories the configuration is looked for in unless told otherwise, the one a new
+/// configuration goes in first: `.git-reflector` in the home directory, and then
+/// `git-reflector` in the platform's configuration directory.
+pub fn default_dirs() -> Vec<std::path::PathBuf> {
+    // The platform's directory is one that nobody goes to by hand on some platforms, as
+    // `Library/Application Support` is on macOS, so a place in the home directory comes first.
+    dirs_of(dirs::home_dir(), dirs::config_dir())
+}
+
+/// The directories for a configuration, the one a new one goes in first: one in `home`, the
+/// home directory, and one in `platform`, the platform's configuration directory.
+fn dirs_of(
+    home: Option<std::path::PathBuf>,
+    platform: Option<std::path::PathBuf>,
+) -> Vec<std::path::PathBuf> {
+    let in_home = home.map(|dir| dir.join(".git-reflector"));
+    let in_platform = platform.map(|dir| dir.join("git-reflector"));
+    in_home.into_iter().chain(in_platform).collect()
+}
+
+/// The directory a new configuration goes in unless told otherwise: the first of
+/// [`default_dirs`].
 pub fn default_dir() -> Option<std::path::PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("git-reflector"))
+    default_dirs().into_iter().next()
 }
 
 /// The name of the control API's socket in the place a client looks in without being told.
 const CONTROL_SOCKET_NAME: &str = "control.sock";
 
 /// The place of the control API's socket that a client looks in without being told: the user's
-/// runtime directory, where the platform has one, and else the configuration directory.
+/// runtime directory, where the platform has one, and else the directory a new configuration
+/// goes in.
 fn default_control_socket() -> Option<std::path::PathBuf> {
     dirs::runtime_dir()
         .map(|dir| dir.join("git-reflector"))
@@ -246,6 +267,18 @@ pub fn locate(dir: &std::path::Path) -> Option<LocatedFile> {
         path,
         shadowed: found.collect(),
     })
+}
+
+/// Finds the configuration file in the first of `dirs` that has one, as [`locate`] finds one
+/// in a directory. Those of the directories after it are ignored, and listed.
+pub fn locate_among(dirs: &[std::path::PathBuf]) -> Option<LocatedFile> {
+    let mut found = dirs.iter().filter_map(|dir| locate(dir));
+    let mut first = found.next()?;
+    for later in found {
+        first.shadowed.push(later.path);
+        first.shadowed.extend(later.shadowed);
+    }
+    Some(first)
 }
 
 /// Why the configuration file couldn't be loaded.

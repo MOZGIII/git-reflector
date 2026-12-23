@@ -1133,6 +1133,7 @@ dependencies = [
  "gr-ssh-server-bringup",
  "gr-starter-config",
  "indoc",
+ "mitsein",
  "ssh-key",
  "thiserror",
 ]

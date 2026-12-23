@@ -17,7 +17,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 struct Cli {
     /// The configuration file, in the format its extension names: .json or .jsonc for JSONC, .toml,
     /// .yaml or .yml [default: the first of config.json, config.toml, config.yaml, config.yml and
-    /// config.jsonc in git-reflector in the OS configuration directory].
+    /// config.jsonc in ~/.git-reflector, or else in git-reflector in the OS configuration
+    /// directory].
     #[arg(long, short, env = "GIT_REFLECTOR_CONFIG", global = true)]
     config: Option<std::path::PathBuf>,
 
@@ -51,8 +52,8 @@ enum Subcommand {
     Init,
 
     /// Prints the path of the configuration file in use, for opening it in an editor: the one
-    /// --config names, or the first there is in the configuration directory, or where `init`
-    /// would write one if there is none yet.
+    /// --config names, or the first there is where one is looked for, or where `init` would
+    /// write one if there is none yet.
     ConfigPath,
 
     /// Checks the configuration and reports likely mistakes.

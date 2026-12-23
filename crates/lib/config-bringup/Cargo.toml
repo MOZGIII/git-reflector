@@ -11,6 +11,7 @@ gr-policy = { workspace = true }
 gr-policy-bringup = { workspace = true }
 gr-starter-config = { workspace = true }
 
+mitsein = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

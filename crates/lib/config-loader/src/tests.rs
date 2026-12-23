@@ -256,6 +256,46 @@ fn locates_files_in_order() {
 }
 
 #[test]
+fn a_configuration_is_looked_for_in_the_home_directory_first() {
+    let home = || Some(std::path::PathBuf::from("/home/me"));
+    let platform = || Some(std::path::PathBuf::from("/platform"));
+    assert_eq!(
+        super::dirs_of(home(), platform()),
+        ["/home/me/.git-reflector", "/platform/git-reflector"].map(std::path::PathBuf::from)
+    );
+    assert_eq!(
+        super::dirs_of(None, platform()),
+        [std::path::PathBuf::from("/platform/git-reflector")]
+    );
+    assert_eq!(super::dirs_of(None, None), Vec::<std::path::PathBuf>::new());
+
+    // The first directory that has a configuration file is the one, and what a later one has
+    // is ignored, and said to be.
+    let dir = temp_dir("locate-among");
+    let (first, second) = (dir.join("first"), dir.join("second"));
+    let dirs = [first.clone(), second.clone()];
+    assert_eq!(super::locate_among(&dirs), None);
+    std::fs::create_dir_all(&second).unwrap();
+    std::fs::write(second.join("config.toml"), "").unwrap();
+    let found = super::locate_among(&dirs).unwrap();
+    assert_eq!(
+        (found.path, found.shadowed),
+        (second.join("config.toml"), vec![])
+    );
+    std::fs::create_dir_all(&first).unwrap();
+    for name in ["config.yaml", "config.jsonc"] {
+        std::fs::write(first.join(name), "").unwrap();
+    }
+    let found = super::locate_among(&dirs).unwrap();
+    assert_eq!(found.path, first.join("config.yaml"));
+    assert_eq!(
+        found.shadowed,
+        [first.join("config.jsonc"), second.join("config.toml")]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn rules_of_included_files_go_where_the_entry_that_names_them_is() {
     let dir = temp_dir("include");
     std::fs::create_dir_all(dir.join("teams")).unwrap();

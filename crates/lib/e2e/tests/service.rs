@@ -19,8 +19,8 @@ const UNIT: &str = "git-reflector.service";
 /// The unit's file.
 const UNIT_FILE: &str = "/home/tester/.config/systemd/user/git-reflector.service";
 
-/// The user's configuration file.
-const CONFIG: &str = "/home/tester/.config/git-reflector/config.toml";
+/// The user's configuration file, where one is made unless told otherwise.
+const CONFIG: &str = "/home/tester/.git-reflector/config.toml";
 
 /// The control API's socket in its default place, which under systemd is the user's runtime
 /// directory.

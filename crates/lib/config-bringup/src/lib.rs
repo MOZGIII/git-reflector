@@ -1,6 +1,8 @@
 //! Bringup for the configuration: which file it is in, where a starter configuration goes,
 //! and from a file to a configuration that is checked.
 
+use mitsein::prelude::*;
+
 /// A configuration that is loaded, and whose rules name only what it has.
 #[derive(Debug, Clone)]
 pub struct Checked {
@@ -59,20 +61,20 @@ pub enum FindError {
     #[error(transparent)]
     NoDefaultDir(#[from] NoDefaultDirError),
 
-    /// No configuration file was named, and the configuration directory has none.
+    /// No configuration file was named, and the directories one is looked for in have none.
     #[error(
         "no configuration in {} (looked for {})",
-        dir.display(),
+        dirs.iter().map(|dir| dir.display().to_string()).collect::<Vec<_>>().join(" or "),
         gr_config_loader::FILE_NAMES.join(", ")
     )]
     NoFile {
-        /// The configuration directory.
-        dir: std::path::PathBuf,
+        /// The directories, in the order they are looked in.
+        dirs: Vec1<std::path::PathBuf>,
     },
 }
 
-/// The configuration file to use: `explicit` if one is named, or else the one in the
-/// platform's configuration directory, with the files of later names there that it shadows.
+/// The configuration file to use: `explicit` if one is named, or else the one in the first of
+/// the directories it is looked for in that has one, with the files it shadows.
 pub fn find(
     explicit: Option<std::path::PathBuf>,
 ) -> Result<gr_config_loader::LocatedFile, FindError> {
@@ -82,12 +84,13 @@ pub fn find(
             shadowed: Vec::new(),
         });
     }
-    let dir = gr_config_loader::default_dir().ok_or(NoDefaultDirError)?;
-    gr_config_loader::locate(&dir).ok_or(FindError::NoFile { dir })
+    let dirs = gr_config_loader::default_dirs();
+    let dirs = Vec1::try_from(dirs).map_err(|_| NoDefaultDirError)?;
+    gr_config_loader::locate_among(&dirs).ok_or(FindError::NoFile { dirs })
 }
 
 /// Where a starter configuration goes: `explicit` if one is named, or else its place in the
-/// platform's configuration directory.
+/// directory a new configuration goes in.
 pub fn starter_config_path(
     explicit: Option<std::path::PathBuf>,
 ) -> Result<std::path::PathBuf, NoDefaultDirError> {
