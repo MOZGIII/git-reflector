@@ -1,9 +1,4 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
-    <img src="assets/hero-light.svg" width="720" alt="git-reflector: a git proxy that lets through only what you allow. Its logo is lines of commits that cross a wall through its opening, and one that is stopped at it.">
-  </picture>
-</p>
+<p align="center"><img src="assets/hero.svg" width="720" alt="git-reflector: a git proxy that lets through only what you allow. Its logo is lines of commits that cross a wall through its opening, and one that is stopped at it."></p>
 
 # git-reflector
 
