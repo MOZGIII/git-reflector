@@ -521,3 +521,74 @@ fn a_rule_that_names_what_isnt_there_is_refused_with_its_file() {
     assert_eq!(error, expected);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A key that is added to a file of keys an identity names is that identity's key without a
+/// restart: such a file is read again when it changes, as the configuration file is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_added_to_a_file_of_keys_logs_in_without_a_restart() {
+    let dir = temp_dir("keys-file");
+    let upstream = gr_testkit::FakeUpstream::start(
+        gr_testkit::fake_upstream::LoginReply::Accept,
+        gr_testkit::fake_upstream::ExecReply::Run,
+        upload_pack,
+    )
+    .await;
+    let alice_key = gr_testkit::keys::generate();
+    let upstream_key = gr_testkit::keys::generate();
+    std::fs::write(
+        dir.join("upstream_key"),
+        upstream_key
+            .to_openssh(ssh_key::LineEnding::LF)
+            .unwrap()
+            .as_bytes(),
+    )
+    .unwrap();
+    // The standard configuration, with one more identity whose keys are in a file.
+    let rules = gr_testkit::Scenario::config(&upstream, &alice_key, "");
+    let named = "[identities]\nguest = [{ keys_from = \"guest.keys\" }]\n";
+    assert!(rules.contains("[identities]\n"));
+    let rules = rules.replacen("[identities]\n", named, 1);
+    let config_path = dir.join("config.toml");
+    let config = indoc::formatdoc! {r#"
+        host_keys = ["host_ed25519_key"]
+        {rules}"#};
+    std::fs::write(&config_path, config).unwrap();
+    std::fs::write(dir.join("guest.keys"), "# none yet\n").unwrap();
+
+    let (loaded, _) = gr_bringup::load(&config_path).unwrap();
+    let shutdown = gr_ssh_server::ShutdownTokens::default();
+    let started = gr_bringup::start(
+        config_path.clone().try_into().unwrap(),
+        loaded,
+        std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+        "0.0.0-test",
+        gr_socket_activation::Sockets::default(),
+        shutdown.clone(),
+    )
+    .await
+    .unwrap();
+
+    let guest_key = gr_testkit::keys::generate();
+    assert!(!gr_testkit::Client::logs_in(started.addr, &guest_key).await);
+    let line = gr_testkit::keys::line(guest_key.public_key());
+    std::fs::write(
+        dir.join("guest.keys"),
+        format!("# the guest\n{line} guest\n"),
+    )
+    .unwrap();
+    let logs_in = async {
+        while !gr_testkit::Client::logs_in(started.addr, &guest_key).await {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), logs_in)
+        .await
+        .expect("the key in the file of keys was not taken up");
+
+    shutdown.drain.cancel();
+    tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), started.ended())
+        .await
+        .expect("the reflector didn't end")
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}

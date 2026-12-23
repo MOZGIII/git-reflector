@@ -37,9 +37,9 @@ fn included_files_are_wanted_together_and_taken_in_any_order() {
         include(r#"["a", "b"]"#),
         rule("last")
     );
-    let config: gr_config::FileConfig = toml::from_str(&config).unwrap();
+    let entries = entries_of(&config);
     let start = || {
-        crate::include_repositories::Walk::start(config.clone(), "config".into(), "config".into())
+        crate::include_repositories::Walk::start(entries.clone(), "config".into(), "config".into())
     };
 
     // Both files of the entry are wanted at once, and what the later one holds is taken
@@ -66,9 +66,9 @@ fn included_files_are_wanted_together_and_taken_in_any_order() {
         ("c", std::path::Path::new("a"))
     );
     walk.supply(c.ticket, read_as("c", &rule("c1"))).unwrap();
-    let file = walk.finish().unwrap();
+    let finished = walk.finish().unwrap();
     let mut urls = Vec::new();
-    let mut left = vec![file.repositories];
+    let mut left = vec![finished];
     while let Some(entries) = left.pop() {
         let mut entries = entries.into_iter();
         for entry in entries.by_ref() {
@@ -101,7 +101,7 @@ fn included_files_are_wanted_together_and_taken_in_any_order() {
         .unwrap();
     assert_eq!(
         walk.finish(),
-        Err(crate::include_repositories::UnfinishedError(
+        Err(crate::UnfinishedError(
             std::num::NonZeroUsize::new(3).unwrap()
         ))
     );
@@ -127,9 +127,94 @@ fn included_files_are_wanted_together_and_taken_in_any_order() {
             break error;
         }
     };
-    assert_eq!(depth, crate::include_repositories::MAX_DEPTH + 1);
+    assert_eq!(depth, crate::MAX_DEPTH + 1);
     assert!(
         matches!(error, crate::include_repositories::Error::TooDeep(_)),
         "{error}"
     );
+}
+
+#[test]
+fn files_of_identities_and_of_keys_are_taken_in_any_order() {
+    let key = |text: &str| text.parse::<gr_config::Key>().unwrap().0;
+    let a =
+        key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl a");
+    let b =
+        key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIJ0MpLr0Uc1jd4+ALBbMFlxfDkvGaURg1Q2hAcsmSO7 b");
+    let held = |text: &str| toml::from_str::<gr_config::identities::File>(text).unwrap();
+    let start = || {
+        let file = held(indoc::indoc! {r#"
+            identities_from = "more"
+            [identities]
+            alice = [{ keys_from = "alice.keys" }]
+        "#});
+        crate::include_identities::Walk::start(
+            file.identities,
+            file.identities_from,
+            "config".into(),
+            "config".into(),
+        )
+    };
+    let more = || crate::include_identities::Read::Identities {
+        path: "more".into(),
+        identity: "more".into(),
+        held: held("[identities]\nalice = []\nbob = []\n"),
+    };
+    let keys = |of: &ssh_key::PublicKey| crate::include_identities::Read::Keys {
+        path: "alice.keys".into(),
+        keys: vec![of.clone()],
+    };
+
+    // Both files are wanted at once, each as what it is, and the later is taken first.
+    let mut walk = start();
+    let mut wanted = walk.wanted();
+    let kinds: Vec<_> = wanted.iter().map(|wanted| wanted.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            crate::include_identities::Kind::Keys,
+            crate::include_identities::Kind::Identities
+        ]
+    );
+    let identities = wanted.pop().unwrap();
+    let alice = wanted.pop().unwrap();
+    walk.supply(identities.ticket, more()).unwrap();
+    walk.supply(alice.ticket, keys(&a)).unwrap();
+    let finished = walk.finish().unwrap();
+    let names: Vec<_> = finished
+        .listed
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    // The configuration file's identities first, then those of the file it names.
+    assert_eq!(names, ["alice", "alice", "bob"]);
+    assert_eq!(finished.listed[0].1, std::slice::from_ref(&a));
+    assert_eq!(finished.files.len(), 2);
+
+    // A file is taken as what it is wanted as, and not as the other kind.
+    let mut walk = start();
+    let identities = walk.wanted().pop().unwrap();
+    assert_eq!(
+        walk.supply(identities.ticket, keys(&b)),
+        Err(crate::include_identities::Error::NotWanted)
+    );
+
+    // A walk that is ended early says how much it still wants.
+    let mut walk = start();
+    walk.wanted();
+    let unfinished = crate::UnfinishedError(std::num::NonZeroUsize::new(2).unwrap());
+    assert_eq!(walk.finish().err(), Some(unfinished));
+
+    // A file of identities that leads back to one on the way to it is refused.
+    let mut walk = start();
+    let identities = walk.wanted().pop().unwrap();
+    let again = crate::include_identities::Read::Identities {
+        path: "elsewhere".into(),
+        identity: "config".into(),
+        held: held(""),
+    };
+    assert!(matches!(
+        walk.supply(identities.ticket, again),
+        Err(crate::include_identities::Error::Cycle(_))
+    ));
 }

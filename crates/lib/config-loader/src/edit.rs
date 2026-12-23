@@ -206,8 +206,12 @@ mod tests {
     /// The keys `text` lists for `identity`.
     fn keys(format: crate::Format, text: &str, identity: &str) -> Vec<String> {
         let file = format.parse(text).unwrap();
-        let keys = file.identities[&identity.parse::<gr_policy::IdentityName>().unwrap()].iter();
-        keys.map(|key| key.to_openssh().unwrap()).collect()
+        let sources = &file.identities.0[&identity.parse::<gr_policy::IdentityName>().unwrap()];
+        let keys = sources.iter().map(|source| match source {
+            gr_config::identities::Source::Key(key) => key.to_openssh().unwrap(),
+            gr_config::identities::Source::KeysFrom(files) => panic!("files of keys: {files:?}"),
+        });
+        keys.collect()
     }
 
     #[test]

@@ -1142,8 +1142,10 @@ name = "gr-config-build"
 version = "0.1.0"
 dependencies = [
  "gr-config",
+ "gr-policy",
  "indoc",
  "mitsein",
+ "ssh-key",
  "thiserror",
  "toml",
 ]

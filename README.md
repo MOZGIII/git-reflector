@@ -201,6 +201,34 @@ including file's is, and a change to any of them is picked up as a change to the
 is. `check-policy` names a rule by the file it is written in; the audit log has its place
 among all the rules, in the order they are looked at.
 
+Identities can have their keys in other files as well, and be in other files themselves:
+
+```toml
+identities_from = "teams/identities.toml"   # or a list of files
+
+[identities]
+dev-box = ["ssh-ed25519 AAAA… dev-box"]
+ci = [
+  "ssh-ed25519 AAAA… ci-1",
+  { keys_from = "keys/ci.pub" },            # or a list of files
+]
+```
+
+A file that `keys_from` names holds keys, and how it is read goes by its extension. One with
+an extension of a configuration format, `.json`, `.jsonc`, `.yaml`, `.yml` or `.toml`, is a
+list of keys, or a table with the list as its `keys`, which is how TOML says one. Any other
+is read as `authorized_keys` is: a key to a line, with empty lines and those that start with
+`#` left out. A line with options before its key is refused, as the reflector goes by none of
+them.
+
+A file that `identities_from` names holds `identities`, written as here, and
+`identities_from` for files of more, and nothing else. An identity that more than one file
+has is one identity with the keys of each, and a key is of one identity, whichever files say
+it. What holds for included rules holds for all of these files: a path is relative to the
+file that names it, files of identities go eight deep at most and none comes back to itself,
+and a change to any of them is picked up as a change to the configuration is.
+`identities add` writes to the configuration file itself.
+
 A repository URL is `user@host:path` or `ssh://user@host[:port]/path`; `git+ssh://` and
 `ssh+git://` are read as `ssh://`. In a pattern, `*` in the place of the user matches any
 user: `*@github.com:myorg/*`. The host and the port are always as written.

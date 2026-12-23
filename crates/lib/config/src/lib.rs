@@ -16,12 +16,16 @@ pub use self::identities::Identities;
 /// A configuration: the keys of a configuration file. `Repositories` is what `repositories`
 /// holds: entries that may include other files as the file is read, [`FileConfig`], and
 /// the rules of all the files in the order they are looked at, [`Rules`], once those are read.
+/// `Identities` is what `identities` holds: for each identity where its keys are, some of them
+/// in other files, as the file is read, [`identities::Sources`], and the keys of each,
+/// [`Identities`], once those are read.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(
     deny_unknown_fields,
-    bound(deserialize = "Repositories: serde::Deserialize<'de> + Default")
+    bound(deserialize = "Repositories: serde::Deserialize<'de> + Default, \
+                         Identities: serde::Deserialize<'de> + Default")
 )]
-pub struct Config<Repositories = Rules> {
+pub struct Config<Repositories = Rules, Identities = self::Identities> {
     /// The address the SSH server listens on.
     #[serde(default = "default_listen")]
     pub listen: std::net::SocketAddr,
@@ -57,6 +61,11 @@ pub struct Config<Repositories = Rules> {
     /// Limits on clients.
     #[serde(default)]
     pub limits: Limits,
+
+    /// Files of more identities, each a file as this one is that holds `identities` and
+    /// nothing else but files of more.
+    #[serde(default, deserialize_with = "identities::files")]
+    pub identities_from: Vec<PathText>,
 
     /// The identities and their public keys.
     #[serde(default)]
@@ -110,23 +119,24 @@ where
     Deserialize::deserialize(deserializer).map(Some)
 }
 
-impl<Repositories> Config<Repositories> {
-    /// This configuration with its `repositories` replaced by what `map` makes of them, and
-    /// all else as it was.
-    pub fn map_repositories<To>(self, map: impl FnOnce(Repositories) -> To) -> Config<To> {
-        let mapped = self.try_map_repositories(|held| Ok::<_, std::convert::Infallible>(map(held)));
-        match mapped {
-            Ok(mapped) => mapped,
-            Err(never) => match never {},
-        }
+impl<Repositories, Identities> Config<Repositories, Identities> {
+    /// This configuration with nothing for its `repositories` and its `identities`, and what
+    /// it had for them: for making a configuration that has something else for them.
+    pub fn split(self) -> (Config<(), ()>, Repositories, Identities) {
+        let (rest, (repositories, identities)) = self.swap((), ());
+        (rest, repositories, identities)
     }
 
-    /// This configuration with its `repositories` replaced by what `map` makes of them, if it
-    /// makes any, and all else as it was.
-    pub fn try_map_repositories<To, Error>(
+    /// This configuration with `to_repositories` and `to_identities` for those two, all else
+    /// as it was, and what it had for them.
+    fn swap<ToRepositories, ToIdentities>(
         self,
-        map: impl FnOnce(Repositories) -> Result<To, Error>,
-    ) -> Result<Config<To>, Error> {
+        to_repositories: ToRepositories,
+        to_identities: ToIdentities,
+    ) -> (
+        Config<ToRepositories, ToIdentities>,
+        (Repositories, Identities),
+    ) {
         let Self {
             listen,
             host_keys,
@@ -137,6 +147,7 @@ impl<Repositories> Config<Repositories> {
             agent,
             key_exchange,
             limits,
+            identities_from,
             identities,
             upstream_credentials,
             hosts,
@@ -145,7 +156,7 @@ impl<Repositories> Config<Repositories> {
             rewrites,
             repositories,
         } = self;
-        Ok(Config {
+        let config = Config {
             listen,
             host_keys,
             audit_log,
@@ -155,14 +166,28 @@ impl<Repositories> Config<Repositories> {
             agent,
             key_exchange,
             limits,
-            identities,
+            identities_from,
+            identities: to_identities,
             upstream_credentials,
             hosts,
             push_presets,
             upstream_paths,
             rewrites,
-            repositories: map(repositories)?,
-        })
+            repositories: to_repositories,
+        };
+        (config, (repositories, identities))
+    }
+}
+
+impl Config<(), ()> {
+    /// This configuration with `repositories` and `identities` for those two, and all else as
+    /// it is.
+    pub fn with<Repositories, Identities>(
+        self,
+        repositories: Repositories,
+        identities: Identities,
+    ) -> Config<Repositories, Identities> {
+        self.swap(repositories, identities).0
     }
 }
 
@@ -243,7 +268,7 @@ pub enum GitSuffix {
 /// includes files holds: their names, [`repositories::Include`], as the file is
 /// read, and what they hold, [`repositories::Included`], once they are read too.
 pub type FileConfig<Inclusion = repositories::Include> =
-    Config<Vec<repositories::Entry<Inclusion>>>;
+    Config<Vec<repositories::Entry<Inclusion>>, identities::Sources>;
 
 /// The access rules of a configuration and of the files it includes, in the order they are
 /// looked at, each with where it was written.
@@ -287,7 +312,7 @@ impl std::ops::Deref for Key {
 /// A line isn't an OpenSSH public key.
 #[derive(Debug, thiserror::Error)]
 #[error("invalid public key: {0}")]
-pub struct KeyError(ssh_key::Error);
+pub struct KeyError(pub ssh_key::Error);
 
 impl std::str::FromStr for Key {
     type Err = KeyError;

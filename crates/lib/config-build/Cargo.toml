@@ -6,8 +6,10 @@ publish = false
 
 [dependencies]
 gr-config = { workspace = true }
+gr-policy = { workspace = true }
 
 mitsein = { workspace = true }
+ssh-key = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

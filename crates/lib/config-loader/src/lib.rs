@@ -271,15 +271,25 @@ pub enum LoadError {
 pub enum IncludeError {
     /// The included file couldn't be read, or doesn't hold what one holds.
     #[error(transparent)]
-    File(#[from] ReadIncludedError),
+    File(Box<ReadIncludedError>),
 
-    /// The files include each other in a way they may not.
+    /// The files of rules include each other in a way they may not.
     #[error(transparent)]
     Walk(#[from] gr_config_build::include_repositories::Error),
 
-    /// Files that are included were left unread.
+    /// The files of identities name each other in a way they may not.
     #[error(transparent)]
-    Unfinished(#[from] gr_config_build::include_repositories::UnfinishedError),
+    Identities(#[from] gr_config_build::include_identities::Error),
+
+    /// The files don't make a configuration together.
+    #[error(transparent)]
+    Finish(#[from] gr_config_build::FinishError),
+}
+
+impl From<ReadIncludedError> for IncludeError {
+    fn from(error: ReadIncludedError) -> Self {
+        Self::File(Box::new(error))
+    }
 }
 
 /// Why one file that is included couldn't be read as one.
@@ -305,9 +315,62 @@ pub enum ReadIncludedError {
         error: std::io::Error,
     },
 
-    /// What the file holds isn't access rules as they are written.
+    /// A file that is named for identities or for keys couldn't be read.
+    #[error("reading {}, which {} names: {error}", file.display(), path.display())]
+    ReadNamed {
+        /// The file that names it.
+        path: std::path::PathBuf,
+
+        /// The file that is named.
+        file: std::path::PathBuf,
+
+        /// What the file system said.
+        error: std::io::Error,
+    },
+
+    /// What the file holds isn't what a file of its kind holds, as it is written.
     #[error(transparent)]
     Parse(#[from] ParseTextError),
+
+    /// A line of a file of keys isn't a key.
+    #[error("{}: {error}", file.display())]
+    KeyLine {
+        /// The file of keys.
+        file: std::path::PathBuf,
+
+        /// The line, and what is wrong with it.
+        error: gr_config::identities::KeyLineError,
+    },
+}
+
+/// A file that a build wants, with where it is.
+struct Found {
+    /// What wants it.
+    wanted: Wanted,
+
+    /// Where it is: the path its name leads to.
+    path: std::path::PathBuf,
+
+    /// What tells it from other files.
+    identity: std::path::PathBuf,
+}
+
+/// A file that one of a build's walks wants.
+enum Wanted {
+    /// A file of rules.
+    Rules(gr_config_build::include_repositories::Wanted),
+
+    /// A file of identities, or of keys.
+    Identities(gr_config_build::include_identities::Wanted),
+}
+
+/// A file as it is read for one of a build's walks.
+enum ReadFile {
+    /// A file of rules.
+    Rules(gr_config_build::include_repositories::Read),
+
+    /// A file of identities, or of keys.
+    Identities(gr_config_build::include_identities::Read),
 }
 
 /// Why a configuration file's text is invalid.
@@ -392,7 +455,8 @@ fn path_bases(path: &std::path::Path, home: Option<std::path::PathBuf>) -> gr_co
 }
 
 /// Makes the configuration of `file`, the configuration file at `path` as it is written, and
-/// of the files it includes, each read in the format its extension names.
+/// of the files it names, of rules, of identities and of keys, each read in the format its
+/// extension names.
 ///
 /// Which files are wanted, and what is made of them, is the build's to say; reading them is
 /// all that is done here, those wanted at one time each on a thread of its own.
@@ -403,28 +467,46 @@ fn build(
     let home = dirs::home_dir();
     let mut build = gr_config_build::Build::start(file, path.to_owned(), identity(path));
     loop {
-        let wanted = build.wanted();
+        let rules = build.repositories.wanted().into_iter().map(Wanted::Rules);
+        let identities = build.identities.wanted().into_iter();
+        let wanted: Vec<_> = rules.chain(identities.map(Wanted::Identities)).collect();
         if wanted.is_empty() {
             return Ok(build.finish()?);
         }
         // Where each is, before any is read: a file that wouldn't be taken isn't read.
         let mut found = Vec::new();
-        for wanted in &wanted {
-            // A path an entry names is relative to the directory of the file the entry is in.
-            let path = path_bases(&wanted.from, home.clone()).resolve(&wanted.named);
+        for wanted in wanted {
+            let (from, named) = match &wanted {
+                Wanted::Rules(wanted) => (&wanted.from, &wanted.named),
+                Wanted::Identities(wanted) => (&wanted.from, &wanted.named),
+            };
+            // A path a file names is relative to the directory of that file.
+            let path = path_bases(from, home.clone()).resolve(named);
             let identity = identity(&path);
-            build.admits(&wanted.ticket, &path, &identity)?;
-            found.push((wanted, path, identity));
+            match &wanted {
+                Wanted::Rules(wanted) => {
+                    build
+                        .repositories
+                        .admits(&wanted.ticket, &path, &identity)?;
+                }
+                Wanted::Identities(wanted) => {
+                    let (ticket, kind) = (&wanted.ticket, wanted.kind);
+                    build.identities.admits(ticket, kind, &path, &identity)?;
+                }
+            }
+            found.push(Found {
+                wanted,
+                path,
+                identity,
+            });
         }
-        let read: Vec<_> = if let [(wanted, path, identity)] = found.as_slice() {
-            vec![read_wanted(wanted, path, identity)]
+        let read: Vec<_> = if let [found] = found.as_slice() {
+            vec![read_found(found)]
         } else {
             std::thread::scope(|scope| {
                 let reading: Vec<_> = found
                     .iter()
-                    .map(|(wanted, path, identity)| {
-                        scope.spawn(move || read_wanted(wanted, path, identity))
-                    })
+                    .map(|found| scope.spawn(move || read_found(found)))
                     .collect();
                 let read = reading.into_iter().map(|reading| {
                     reading
@@ -435,8 +517,18 @@ fn build(
             })
         };
         // In the order they are named, so that what is wrong is the same each time.
-        for (wanted, read) in wanted.into_iter().zip(read) {
-            build.supply(wanted.ticket, read?)?;
+        for (found, read) in found.into_iter().zip(read) {
+            match (found.wanted, read?) {
+                (Wanted::Rules(wanted), ReadFile::Rules(read)) => {
+                    build.repositories.supply(wanted.ticket, read)?;
+                }
+                (Wanted::Identities(wanted), ReadFile::Identities(read)) => {
+                    build.identities.supply(wanted.ticket, read)?;
+                }
+                // A file is read as what it is wanted as.
+                (Wanted::Rules(_), ReadFile::Identities(_))
+                | (Wanted::Identities(_), ReadFile::Rules(_)) => {}
+            }
         }
     }
 }
@@ -447,25 +539,57 @@ fn identity(path: &std::path::Path) -> std::path::PathBuf {
     dunce::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
 
-/// Reads the file at `path`, which a walk wants and `identity` tells from others, in the
-/// format its extension names.
-fn read_wanted(
-    wanted: &gr_config_build::include_repositories::Wanted,
-    path: &std::path::Path,
-    identity: &std::path::Path,
-) -> Result<gr_config_build::include_repositories::Read, ReadIncludedError> {
-    let text = std::fs::read_to_string(path).map_err(|error| ReadIncludedError::Read {
+/// Reads the file `found` is, as what it is wanted as, in the format its extension names. A
+/// file of keys whose extension names none is read as `authorized_keys` is.
+fn read_found(found: &Found) -> Result<ReadFile, ReadIncludedError> {
+    let (path, identity) = (found.path.as_path(), found.identity.as_path());
+    let wanted = match &found.wanted {
+        Wanted::Rules(wanted) => {
+            let text = std::fs::read_to_string(path).map_err(|error| ReadIncludedError::Read {
+                path: wanted.from.clone(),
+                index: wanted.index,
+                file: path.to_owned(),
+                error,
+            })?;
+            let held: gr_config::repositories::File = parse_as(path, &text)?;
+            return Ok(ReadFile::Rules(
+                gr_config_build::include_repositories::Read {
+                    path: path.to_owned(),
+                    identity: identity.to_owned(),
+                    entries: held.repositories,
+                },
+            ));
+        }
+        Wanted::Identities(wanted) => wanted,
+    };
+    let text = std::fs::read_to_string(path).map_err(|error| ReadIncludedError::ReadNamed {
         path: wanted.from.clone(),
-        index: wanted.index,
         file: path.to_owned(),
         error,
     })?;
-    let held: gr_config::repositories::File = parse_as(path, &text)?;
-    Ok(gr_config_build::include_repositories::Read {
-        path: path.to_owned(),
-        identity: identity.to_owned(),
-        entries: held.repositories,
-    })
+    let path = path.to_owned();
+    let read = match wanted.kind {
+        gr_config_build::include_identities::Kind::Identities => {
+            gr_config_build::include_identities::Read::Identities {
+                held: parse_as(&path, &text)?,
+                identity: identity.to_owned(),
+                path,
+            }
+        }
+        gr_config_build::include_identities::Kind::Keys => {
+            let keys = match Format::from_path(&path) {
+                Some(_) => parse_as::<gr_config::identities::KeyList>(&path, &text)?.0,
+                None => gr_config::identities::authorized_keys(&text).map_err(|error| {
+                    ReadIncludedError::KeyLine {
+                        file: path.clone(),
+                        error,
+                    }
+                })?,
+            };
+            gr_config_build::include_identities::Read::Keys { path, keys }
+        }
+    };
+    Ok(ReadFile::Identities(read))
 }
 
 /// Reads `text` as the content of the configuration file at `path`, in the format its

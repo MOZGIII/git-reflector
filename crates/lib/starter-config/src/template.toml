@@ -37,6 +37,8 @@ audit_log = "audit.jsonl"
 # control_socket = true
 # known_hosts = "~/.ssh/known_hosts"  # host keys for upstreams not pinned under [hosts]
 # agent = "/path/to/agent.sock"       # default: $SSH_AUTH_SOCK; on Windows the OpenSSH pipe, or "pageant"
+# Files of more identities, each a file that holds [identities] as this one does:
+# identities_from = ["teams/identities.toml"]
 
 # Limits; these are the defaults. They are read when the reflector starts, except
 # upstream_timeout_seconds, which changes with the file.
@@ -50,6 +52,9 @@ audit_log = "audit.jsonl"
 [identities]
 # name = ["<public key>", ...]
 # dev-box = ["ssh-ed25519 AAAA... dev-box"]
+# Keys can be in files too: one as authorized_keys is, a key to a line, or a list of keys in
+# JSON or YAML, or `keys = [...]` in any of the formats, by the file's extension.
+# ci = ["ssh-ed25519 AAAA... ci-1", { keys_from = ["keys/ci.pub", "keys/ci.yaml"] }]
 
 [upstream_credentials]
 # Each name maps to a list of credentials, tried in order until one logs in. All attempts

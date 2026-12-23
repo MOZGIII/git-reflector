@@ -483,13 +483,10 @@ fn included_files_include_others_to_a_depth() {
         std::fs::write(&path, config).unwrap();
         super::load(&path)
     };
-    let deepest = chain(gr_config_build::include_repositories::MAX_DEPTH).unwrap();
+    let deepest = chain(gr_config_build::MAX_DEPTH).unwrap();
     assert_eq!(deepest.config.repositories.len(), 1);
-    assert_eq!(
-        deepest.included_files.len(),
-        gr_config_build::include_repositories::MAX_DEPTH
-    );
-    let error = chain(gr_config_build::include_repositories::MAX_DEPTH + 1)
+    assert_eq!(deepest.included_files.len(), gr_config_build::MAX_DEPTH);
+    let error = chain(gr_config_build::MAX_DEPTH + 1)
         .unwrap_err()
         .to_string();
     assert!(error.contains("and these go deeper: "), "{error}");
@@ -566,4 +563,118 @@ fn an_error_names_its_key_and_its_place_in_each_format() {
         // Each parser says where in the text in its own words.
         assert!(error.contains("line "), "{error}");
     }
+}
+
+/// A new key, as a line in OpenSSH form.
+fn key_line(comment: &str) -> String {
+    let key = ssh_key::PrivateKey::random(&mut rand::rng(), ssh_key::Algorithm::Ed25519).unwrap();
+    let line = key.public_key().to_openssh().unwrap();
+    format!("{line} {comment}")
+}
+
+/// Identities have their keys in the configuration file, in files of keys of either kind, and
+/// in files of identities, which name files of their own; they come together as one.
+#[test]
+fn identities_come_from_files_of_identities_and_of_keys() {
+    let dir = temp_dir("identity-sources");
+    std::fs::create_dir_all(dir.join("keys")).unwrap();
+    std::fs::create_dir_all(dir.join("teams")).unwrap();
+    let keys: Vec<String> = (1..=8).map(|n| key_line(&format!("k{n}"))).collect();
+    let k = |n: usize| keys[n - 1].as_str();
+    let path = dir.join("config.toml");
+    let config = indoc::formatdoc! {r#"
+        identities_from = ["teams/ids.yaml"]
+        [identities]
+        alice = ["{k1}", {{ keys_from = ["keys/alice.pub", "keys/alice.json"] }}]
+        carol = [{{ keys_from = "keys/carol.toml" }}]
+    "#, k1 = k(1)};
+    std::fs::write(&path, &config).unwrap();
+    // A file as `authorized_keys` is one: a key to a line, with comments and empty lines.
+    let listed = format!("# alice's laptop\n\n{}\n", k(2));
+    std::fs::write(dir.join("keys/alice.pub"), listed).unwrap();
+    // A list, in a format that has one at the top, and a table with `keys`, in any.
+    std::fs::write(dir.join("keys/alice.json"), format!("[\"{}\"]", k(3))).unwrap();
+    std::fs::write(
+        dir.join("keys/carol.toml"),
+        format!("keys = [\"{}\"]\n", k(4)),
+    )
+    .unwrap();
+    // A file of identities, in another format, names files relative to itself, and has more
+    // keys for an identity the configuration file has too.
+    let ids = indoc::formatdoc! {r#"
+        identities_from: more.toml
+        identities:
+          bob: ["{k5}", {{ keys_from: bob.yml }}]
+          alice: ["{k6}", "{k1}"]
+    "#, k5 = k(5), k6 = k(6), k1 = k(1)};
+    std::fs::write(dir.join("teams/ids.yaml"), ids).unwrap();
+    std::fs::write(dir.join("teams/bob.yml"), format!("keys: [\"{}\"]\n", k(7))).unwrap();
+    let more = |key: &str| format!("[identities]\ndave = [\"{key}\"]\n");
+    std::fs::write(dir.join("teams/more.toml"), more(k(8))).unwrap();
+
+    let loaded = super::load(&path).unwrap();
+    let of = |name: &str| -> Vec<String> {
+        let keys = &loaded.config.identities[&name.parse::<gr_policy::IdentityName>().unwrap()];
+        keys.iter().map(|key| key.comment().to_string()).collect()
+    };
+    // In the order they are named, and a key that is an identity's twice is its key once.
+    assert_eq!(of("alice"), ["k1", "k2", "k3", "k6"]);
+    assert_eq!(of("bob"), ["k5", "k7"]);
+    assert_eq!(of("carol"), ["k4"]);
+    assert_eq!(of("dave"), ["k8"]);
+    assert_eq!(loaded.config.identities.len(), 4);
+    // Every file is one whose change is a change to the configuration.
+    let mut files: Vec<_> = loaded.included_files.iter().collect();
+    files.sort();
+    let mut expected: Vec<_> = [
+        "keys/alice.json",
+        "keys/alice.pub",
+        "keys/carol.toml",
+        "teams/bob.yml",
+        "teams/ids.yaml",
+        "teams/more.toml",
+    ]
+    .map(|file| dir.join(file))
+    .into();
+    expected.sort();
+    assert_eq!(files, expected.iter().collect::<Vec<_>>());
+
+    let fails = |says: &str| {
+        let error = super::load(&path).unwrap_err().to_string();
+        assert!(error.contains(says), "{says}: {error}");
+    };
+    // A key is of one identity, whichever files say it.
+    std::fs::write(dir.join("teams/more.toml"), more(k(4))).unwrap();
+    fails("the same key is listed for carol and dave");
+    // A file of identities holds identities and files of more, and nothing else.
+    std::fs::write(dir.join("teams/more.toml"), "listen = \"127.0.0.1:1\"\n").unwrap();
+    fails("unknown field `listen`");
+    // One that leads back to itself is refused, unread.
+    std::fs::write(
+        dir.join("teams/more.toml"),
+        "identities_from = \"ids.yaml\"\n",
+    )
+    .unwrap();
+    fails("a file of identities names itself");
+    std::fs::write(dir.join("teams/more.toml"), more(k(8))).unwrap();
+    // A line with options before its key is no key here, and is said by its file and line.
+    let with_options = format!("{}\ncommand=\"true\" {}\n", k(2), k(3));
+    std::fs::write(dir.join("keys/alice.pub"), with_options).unwrap();
+    let error = super::load(&path).unwrap_err().to_string();
+    assert!(
+        error.contains("alice.pub: line 2: ") && error.contains("no options before them"),
+        "{error}"
+    );
+    // A file that is named and isn't there is said with the file that names it.
+    std::fs::remove_file(dir.join("keys/alice.pub")).unwrap();
+    let error = super::load(&path).unwrap_err().to_string();
+    assert!(
+        error.contains("alice.pub") && error.contains("config.toml names"),
+        "{error}"
+    );
+    // A list of keys in a format with no list at the top is a table with `keys`.
+    std::fs::write(dir.join("keys/alice.pub"), format!("{}\n", k(2))).unwrap();
+    std::fs::write(dir.join("keys/carol.toml"), "key = []\n").unwrap();
+    fails("unknown field `key`");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
