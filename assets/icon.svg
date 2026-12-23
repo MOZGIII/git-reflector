@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-labelledby="title">
+  <title id="title">git-reflector</title>
+  <g fill="none" stroke-width="3" stroke-linecap="round">
+    <path d="M6 11H26" stroke="#4f46e5"/>
+    <path d="M6 23H10" stroke="#f43f5e"/>
+  </g>
+  <g fill="#64748b">
+    <rect x="14" y="1" width="4" height="4" rx="1.5"/>
+    <rect x="14" y="17" width="4" height="14" rx="1.5"/>
+  </g>
+  <g fill="#4f46e5">
+    <circle cx="6" cy="11" r="4"/>
+    <circle cx="26" cy="11" r="4"/>
+  </g>
+  <g fill="#f43f5e">
+    <circle cx="6" cy="23" r="4"/>
+  </g>
+</svg>

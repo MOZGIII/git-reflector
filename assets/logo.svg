@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" role="img" aria-labelledby="title desc">
+  <title id="title">git-reflector</title>
+  <desc id="desc">Two lines of commits cross a wall through its opening, and a third is stopped at the wall.</desc>
+  <g fill="none" stroke-width="9" stroke-linecap="round">
+    <path d="M24 48H136M24 84H136" stroke="#4f46e5"/>
+    <path d="M24 124H54" stroke="#f43f5e"/>
+  </g>
+  <g fill="#64748b">
+    <rect x="71" y="10" width="18" height="16" rx="5"/>
+    <rect x="71" y="104" width="18" height="46" rx="5"/>
+  </g>
+  <g fill="#4f46e5">
+    <circle cx="24" cy="48" r="13"/>
+    <circle cx="136" cy="48" r="13"/>
+    <circle cx="24" cy="84" r="13"/>
+    <circle cx="136" cy="84" r="13"/>
+  </g>
+  <g fill="#f43f5e">
+    <circle cx="24" cy="124" r="13"/>
+    <circle cx="54" cy="124" r="13"/>
+  </g>
+</svg>

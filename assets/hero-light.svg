@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 240" role="img" aria-labelledby="title desc">
+  <title id="title">git-reflector</title>
+  <desc id="desc">A git proxy that lets through only what you allow.</desc>
+  <g transform="translate(40 40)">
+    <g fill="none" stroke-width="9" stroke-linecap="round">
+      <path d="M24 48H136M24 84H136" stroke="#4f46e5"/>
+      <path d="M24 124H54" stroke="#f43f5e"/>
+    </g>
+    <g fill="#64748b">
+      <rect x="71" y="10" width="18" height="16" rx="5"/>
+      <rect x="71" y="104" width="18" height="46" rx="5"/>
+    </g>
+    <g fill="#4f46e5">
+      <circle cx="24" cy="48" r="13"/>
+      <circle cx="136" cy="48" r="13"/>
+      <circle cx="24" cy="84" r="13"/>
+      <circle cx="136" cy="84" r="13"/>
+    </g>
+    <g fill="#f43f5e">
+      <circle cx="24" cy="124" r="13"/>
+      <circle cx="54" cy="124" r="13"/>
+    </g>
+  </g>
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <text x="240" y="124" font-size="72" font-weight="700" letter-spacing="-1" fill="#0f172a">git-reflector</text>
+    <text x="243" y="172" font-size="26" fill="#475569">A git proxy that lets through only what you allow.</text>
+  </g>
+</svg>
