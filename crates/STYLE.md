@@ -48,6 +48,19 @@ display::Framebuffer
 display::framebuffer::Framebuffer
 ```
 
+```rust
+// in the parent, where the module is `pub` for its other items
+pub mod address;
+pub use self::address::Address;
+
+// at the use site
+// yes
+acme_url::Address
+acme_url::address::ParseError
+// no
+acme_url::address::Address
+```
+
 ### R-NAME-2: Workspace crates share a common prefix
 
 Give every workspace crate the same name prefix, usually the name of the
@@ -213,6 +226,9 @@ pub mod agent; // acme_ssh::agent::ConnectError
 // yes: R-NAME-1's exception
 mod framebuffer;
 pub use self::framebuffer::Framebuffer;
+// yes: the same, from a module that is `pub` for its other items
+pub mod address; // acme_url::address::ParseError
+pub use self::address::Address;
 // no: items lifted out of their module
 mod agent;
 pub use self::agent::{AgentConnectError, AgentListError};
