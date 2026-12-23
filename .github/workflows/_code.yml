@@ -87,17 +87,14 @@ jobs:
       - name: Build the binary
         run: cargo zigbuild --locked --package git-reflector --target="$BUILD_TARGET"
 
-      - name: End-to-end test
-        run: test/e2e-in-docker.sh "$BINARY"
-        timeout-minutes: 15
-
-      - name: Post-quantum interop test
-        run: test/pq-interop-in-docker.sh "$BINARY"
-        timeout-minutes: 15
-
-      - name: Service test
-        run: test/service-in-docker.sh "$BINARY"
-        timeout-minutes: 15
+      # The tests are the `gr-e2e` crate's: they run on the runner, and what they test runs
+      # in containers, each test in one of its own.
+      - name: End-to-end tests
+        run: cargo test --locked --package gr-e2e
+        env:
+          GR_E2E: "true"
+          GIT_REFLECTOR_BIN: ${{ github.workspace }}/${{ env.BINARY }}
+        timeout-minutes: 30
 
   downloadable-utils:
     strategy:
