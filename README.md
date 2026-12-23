@@ -264,7 +264,9 @@ P-384, an ML-DSA-44 key with Ed25519 for clients with OpenSSH 10.6 or later, and
 for the rest, generated on first run. List
 others to serve clients that need another key type, or to rotate keys without breaking clients'
 `known_hosts`. A missing key is generated, of the type its file name says, as in OpenSSH's
-`ssh_host_ed25519_key`: `mldsa44`, `mldsa87`, `ed25519`, `ecdsa` or `rsa`.
+`ssh_host_ed25519_key`: `mldsa44`, `mldsa87`, `ed25519`, `ecdsa` or `rsa`. An ECDSA key is over
+P-384, or over the curve its name has too, `p256`, `p384` or `p521`, as in
+`ssh_host_ecdsa-p521_key`.
 
 ### Key exchange
 

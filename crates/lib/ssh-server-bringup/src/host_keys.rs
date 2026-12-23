@@ -18,7 +18,8 @@ pub enum LoadOrCreateError {
     /// A missing key's file name doesn't say what type of key to generate.
     #[error(
         "host key {} doesn't exist, and its name doesn't say what type of key to generate: \
-         put mldsa44, mldsa87, ed25519, ecdsa or rsa in it, as in ssh_host_ed25519_key",
+         put mldsa44, mldsa87, ed25519, ecdsa or rsa in it, as in ssh_host_ed25519_key; for \
+         ecdsa the curve can follow, as in ssh_host_ecdsa-p521_key",
         path.display()
     )]
     UnknownType {
@@ -58,7 +59,8 @@ pub fn load_or_create(
 
 /// The type of key a host key file's name says, as OpenSSH names them: `ssh_host_ed25519_key`,
 /// `ssh_host_ecdsa_key`, `ssh_host_rsa_key`, and for ML-DSA `ssh_host_mldsa44-ed25519_key` and
-/// `ssh_host_mldsa87-p384_key`.
+/// `ssh_host_mldsa87-p384_key`. An ECDSA key is over P-384 unless the name has its curve too,
+/// `p256`, `p384` or `p521`, as in `ssh_host_ecdsa-p521_key`.
 fn algorithm(path: &std::path::Path) -> Option<ssh_key::Algorithm> {
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
     // The ML-DSA composites first: their names hold the classical half's name too.
@@ -69,9 +71,16 @@ fn algorithm(path: &std::path::Path) -> Option<ssh_key::Algorithm> {
     } else if name.contains("ed25519") {
         Some(ssh_key::Algorithm::Ed25519)
     } else if name.contains("ecdsa") {
-        Some(ssh_key::Algorithm::Ecdsa {
-            curve: ssh_key::EcdsaCurve::NistP256,
-        })
+        // P-384 where the name says no curve: of the three it is the smallest that the CNSA
+        // suites have.
+        let curve = if name.contains("p256") {
+            ssh_key::EcdsaCurve::NistP256
+        } else if name.contains("p521") {
+            ssh_key::EcdsaCurve::NistP521
+        } else {
+            ssh_key::EcdsaCurve::NistP384
+        };
+        Some(ssh_key::Algorithm::Ecdsa { curve })
     } else if name.contains("rsa") {
         Some(ssh_key::Algorithm::Rsa { hash: None })
     } else {
@@ -122,11 +131,23 @@ mod tests {
             algorithm("/etc/ssh_host_ed25519_key"),
             Some(ssh_key::Algorithm::Ed25519)
         );
+        let ecdsa = |curve| Some(ssh_key::Algorithm::Ecdsa { curve });
+        // An ECDSA key is over P-384, or over the curve its name has.
         assert_eq!(
             algorithm("keys/ssh_host_ECDSA_key"),
-            Some(ssh_key::Algorithm::Ecdsa {
-                curve: ssh_key::EcdsaCurve::NistP256,
-            })
+            ecdsa(ssh_key::EcdsaCurve::NistP384)
+        );
+        assert_eq!(
+            algorithm("ssh_host_ecdsa-p256_key"),
+            ecdsa(ssh_key::EcdsaCurve::NistP256)
+        );
+        assert_eq!(
+            algorithm("ssh_host_ecdsa-nistp384_key"),
+            ecdsa(ssh_key::EcdsaCurve::NistP384)
+        );
+        assert_eq!(
+            algorithm("host_ecdsa_p521"),
+            ecdsa(ssh_key::EcdsaCurve::NistP521)
         );
         assert_eq!(
             algorithm("host_rsa_key"),
@@ -175,6 +196,13 @@ mod tests {
         assert_eq!(
             public("host.ecdsa.pub").key_data(),
             b.public_key().key_data()
+        );
+        // An ECDSA key whose name says no curve is made over P-384.
+        assert_eq!(
+            b.algorithm(),
+            ssh_key::Algorithm::Ecdsa {
+                curve: ssh_key::EcdsaCurve::NistP384
+            }
         );
         // A key that is there is read, never replaced.
         let again = super::load_or_create_one(&dir.join("host.ed25519")).unwrap();
