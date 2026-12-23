@@ -1,6 +1,4 @@
-<p align="center"><img src="assets/hero.svg" width="720" alt="git-reflector: a git proxy that lets through only what you allow. Its logo is lines of commits that cross a wall through its opening, and one that is stopped at it."></p>
-
-# git-reflector
+<h1 align="center"><img src="assets/hero.svg" width="720" alt="git-reflector"></h1>
 
 A **git proxy** for git over SSH. It gives **identities** (other hosts, containers, VMs, CI jobs,
 …) git access to exactly the repositories you allow. Upstream it uses **credentials only the host
