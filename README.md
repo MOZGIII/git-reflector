@@ -656,3 +656,10 @@ and uninstall.
 - Upstream host certificates aren't supported, only plain host keys.
 - If the agent asks for confirmation on every use (1Password, `ssh-add -c`, hardware keys), every
   fetch and push through the reflector prompts.
+
+## Licence
+
+git-reflector is free software, under the GNU General Public License, version 3 and no other:
+[`LICENSE`](LICENSE) has its terms. It comes with no warranty. One crate of it is under the MIT
+license instead, with its own [`LICENSE`](crates/lib/nonzero-duration/LICENSE):
+`gr-nonzero-duration`, which is of use by itself.

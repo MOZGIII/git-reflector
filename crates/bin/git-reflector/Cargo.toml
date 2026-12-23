@@ -3,6 +3,7 @@ name = "git-reflector"
 version = "0.1.0"
 edition = "2024"
 publish = false
+license.workspace = true
 repository = "https://github.com/MOZGIII/git-reflector"
 
 # For `cargo binstall --git`, which installs the binary of the release whose tag is this

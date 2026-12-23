@@ -3,6 +3,7 @@ name = "gr-atomic-file"
 version = "0.1.0"
 edition = "2024"
 publish = false
+license.workspace = true
 
 [dependencies]
 same-file = { workspace = true }

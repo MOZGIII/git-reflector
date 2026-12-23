@@ -3,6 +3,7 @@ name = "gr-audit-log-bringup"
 version = "0.1.0"
 edition = "2024"
 publish = false
+license.workspace = true
 
 [dependencies]
 gr-audit-log-file = { workspace = true }

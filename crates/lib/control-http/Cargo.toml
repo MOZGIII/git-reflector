@@ -3,6 +3,7 @@ name = "gr-control-http"
 version = "0.1.0"
 edition = "2024"
 publish = false
+license.workspace = true
 
 [dependencies]
 gr-control-http-types = { workspace = true }

@@ -3,6 +3,7 @@ name = "gr-launchd-sockets"
 version = "0.1.0"
 edition = "2024"
 publish = false
+license.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 raunch = { workspace = true }

@@ -2,6 +2,9 @@
 resolver = "3"
 members = ["crates/*/*"]
 
+[workspace.package]
+license = "GPL-3.0-only"
+
 [workspace.dependencies]
 gr-absolute-path = { path = "crates/lib/absolute-path" }
 gr-atomic-file = { path = "crates/lib/atomic-file" }
