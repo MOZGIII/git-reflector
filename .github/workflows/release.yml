@@ -98,6 +98,8 @@ jobs:
     steps:
       - name: Start the tap's workflow
         if: env.TAP_DISPATCH_TOKEN != ''
-        run: gh workflow run update-git-reflector.yml --repo "$TAP_REPOSITORY" --field tag="$GITHUB_REF_NAME"
+        run: |
+          gh workflow run update-formula.yml --repo "$TAP_REPOSITORY" \
+            --field formula=git-reflector --field tag="$GITHUB_REF_NAME"
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_DISPATCH_TOKEN }}
