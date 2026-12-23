@@ -11,7 +11,7 @@ pub const MAX_DEPTH: usize = 8;
 /// The files that lead to an included one, each including the next, from the configuration
 /// file on.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Chain(pub Vec<std::path::PathBuf>);
+pub struct Chain(pub Vec1<std::path::PathBuf>);
 
 impl std::fmt::Display for Chain {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -61,7 +61,7 @@ pub struct Read {
 /// Which wanted file one that is handed over is: the place, in each file on the way to it, of
 /// the entry that includes the next and of the next among that entry's files.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Ticket(Vec<(usize, usize)>);
+pub struct Ticket(Vec1<(usize, usize)>);
 
 /// A file a walk wants.
 #[derive(Debug, PartialEq, Eq)]
@@ -145,10 +145,9 @@ impl Node {
                     gr_config::repositories::RepositoryEntry::Include(include) => include,
                 };
                 let mut want = |(file, named): (usize, &gr_config::PathText)| {
-                    let mut ticket = at.to_vec();
-                    ticket.push((index, file));
+                    let way = at.iter().copied();
                     wanted.push(Wanted {
-                        ticket: Ticket(ticket),
+                        ticket: Ticket(Vec1::from_rtail_and_head(way, (index, file))),
                         from: read.path.clone(),
                         index,
                         named: named.clone(),
@@ -270,12 +269,10 @@ impl Walk {
 
     /// The place for the file `ticket` is for, and the files that lead to it, from the
     /// configuration file on.
-    fn place(&mut self, ticket: &Ticket) -> Result<(&mut Slot, Vec<Leading>), Error> {
+    fn place(&mut self, ticket: &Ticket) -> Result<(&mut Slot, Vec1<Leading>), Error> {
         let mut node = &mut self.root;
-        let mut leading = vec![Leading::from(&*node)];
-        let Some((last, way)) = ticket.0.split_last() else {
-            return Err(Error::NotWanted);
-        };
+        let mut leading = Vec1::from_one(Leading::from(&*node));
+        let (last, way) = ticket.0.split_last();
         for (index, file) in way {
             let Some(Entry::Include(slots)) = node.entries.get_mut(*index) else {
                 return Err(Error::NotWanted);
@@ -305,14 +302,13 @@ impl Walk {
     ) -> Result<&mut Slot, Error> {
         let (slot, leading) = self.place(ticket)?;
         let chain = || {
-            let mut files: Vec<_> = leading.iter().map(|file| file.path.clone()).collect();
-            files.push(path.to_owned());
-            Chain(files)
+            let leading = leading.iter().map(|file| file.path.clone());
+            Chain(Vec1::from_rtail_and_head(leading, path.to_owned()))
         };
         if leading.iter().any(|file| file.identity == identity) {
             return Err(Error::Cycle(chain()));
         }
-        if ticket.0.len() > MAX_DEPTH {
+        if ticket.0.len().get() > MAX_DEPTH {
             return Err(Error::TooDeep(chain()));
         }
         Ok(slot)
@@ -333,7 +329,7 @@ impl Walk {
     pub fn supply(&mut self, ticket: Ticket, read: Read) -> Result<(), Error> {
         let mut wanted = Vec::new();
         let slot = self.place_for(&ticket, &read.path, &read.identity)?;
-        *slot = Slot::Read(Node::new(read, &ticket.0, &mut wanted));
+        *slot = Slot::Read(Node::new(read, ticket.0.as_slice(), &mut wanted));
         self.wanted.append(&mut wanted);
         Ok(())
     }
