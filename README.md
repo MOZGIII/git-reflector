@@ -60,6 +60,15 @@ Running it again installs the latest release over the one that is there. Each re
 archives the script takes, and a `.sha256` beside each, for installing by hand; that is the way
 on Windows.
 
+With Homebrew, on macOS on Apple silicon and on Linux:
+
+```bash
+brew install MOZGIII/tap/git-reflector
+```
+
+The formula installs the same binaries, and is written anew by each release.
+`git-reflector service install` runs the reflector as a service; `brew services` doesn't.
+
 ## Quick start
 
 ```bash
