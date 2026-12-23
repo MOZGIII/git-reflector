@@ -354,12 +354,12 @@ fn rules_of_included_files_go_where_the_entry_that_names_them_is() {
         assert!(error.contains(says), "{error}");
     };
     fails(r#""teams/none.toml""#, "", "teams/none.toml");
-    fails(r#""""#, "", "include: the path is empty");
-    fails("[]", "", "include: failed to construct non-empty value");
+    fails(r#""""#, "", "the path is empty");
+    fails("[]", "", "failed to construct non-empty value");
     fails(
         r#""c.jsonc""#,
         r#"identities = ["alice"]"#,
-        "unknown field `identities`",
+        "`include` is the only key of a table that has it",
     );
     fails(r#""teams/a.ini""#, "", "teams/a.ini");
     // A rule of an included file that is wrong is named by its file.

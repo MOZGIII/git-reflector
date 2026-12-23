@@ -7,7 +7,7 @@ use mitsein::prelude::*;
 /// which are `Inclusion`. It is the second if it has the key `include`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(
-    from = "gr_serde_keyed::Keyed<IncludeKey, Inclusion, Box<Repository>>",
+    from = "gr_serde_key_or::KeyOr<IncludeKey, Inclusion, Box<Repository>>",
     bound(deserialize = "Inclusion: serde::Deserialize<'de>")
 )]
 pub enum RepositoryEntry<Inclusion = RepositoriesInclude> {
@@ -22,24 +22,24 @@ pub enum RepositoryEntry<Inclusion = RepositoriesInclude> {
 #[derive(Debug)]
 pub struct IncludeKey;
 
-impl gr_serde_keyed::Key for IncludeKey {
+impl gr_serde_key_or::Key for IncludeKey {
     const KEY: &'static str = "include";
 }
 
-impl<Inclusion> From<gr_serde_keyed::Keyed<IncludeKey, Inclusion, Box<Repository>>>
+impl<Inclusion> From<gr_serde_key_or::KeyOr<IncludeKey, Inclusion, Box<Repository>>>
     for RepositoryEntry<Inclusion>
 {
-    fn from(read: gr_serde_keyed::Keyed<IncludeKey, Inclusion, Box<Repository>>) -> Self {
+    fn from(read: gr_serde_key_or::KeyOr<IncludeKey, Inclusion, Box<Repository>>) -> Self {
         match read.value {
-            gr_serde_keyed::Either::With(include) => Self::Include(include),
-            gr_serde_keyed::Either::Without(rule) => Self::Rule(rule),
+            gr_serde_key_or::Either::Key(include) => Self::Include(include),
+            gr_serde_key_or::Either::Otherwise(rule) => Self::Rule(rule),
         }
     }
 }
 
 /// What an entry of `repositories` that includes files holds as it is written: their names.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(transparent)]
 pub struct RepositoriesInclude {
     /// The files.
     pub include: gr_serde_one_or_many::OneOrMany<crate::PathText>,
@@ -165,14 +165,14 @@ type PushEntryForms = gr_serde_shaped::Shaped<
     gr_serde_shaped::No,
     crate::Parsed<gr_policy::RefGlob>,
     gr_serde_shaped::No,
-    gr_serde_keyed::Keyed<PresetKey, PresetRef, PushRuleKeys>,
+    gr_serde_key_or::KeyOr<PresetKey, String, PushRuleKeys>,
 >;
 
 /// The key `preset`.
 #[derive(Debug)]
 struct PresetKey;
 
-impl gr_serde_keyed::Key for PresetKey {
+impl gr_serde_key_or::Key for PresetKey {
     const KEY: &'static str = "preset";
 }
 
@@ -296,8 +296,8 @@ fn push_part(entry: PushEntryForms) -> Result<PushPart, PushError> {
         }
     };
     let raw = match table {
-        gr_serde_keyed::Either::With(named) => return Ok(PushPart::Preset(named.preset)),
-        gr_serde_keyed::Either::Without(raw) => raw,
+        gr_serde_key_or::Either::Key(name) => return Ok(PushPart::Preset(name)),
+        gr_serde_key_or::Either::Otherwise(raw) => raw,
     };
     let globs = raw.refs.into_iter1().map(|glob| glob.0);
     let refs = gr_policy::access::RefFilter::Matching(globs.collect1());

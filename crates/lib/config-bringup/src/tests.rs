@@ -655,7 +655,7 @@ fn rules_share_what_may_be_pushed_through_presets() {
     fails(
         r#"branches-only = ["refs/heads/*", { refs = [] }]"#,
         named,
-        "refs: failed to construct non-empty value",
+        ": push_presets.branches-only[1].refs: ",
     );
     // A preset is made of entries of its own.
     let nested = format!("{branches_only}\nother = [{{ preset = \"branches-only\" }}]");
@@ -931,26 +931,27 @@ fn what_is_wrong_with_a_value_is_said_at_its_key_as_it_is_read() {
         assert!(error.contains(expected), "{rule}: {error}");
     };
     // A value that is text for something is read as that, so what is wrong with the text is
-    // said where the text is, with the key it is at and its place in a list.
-    says(r#"url = "nonsense""#, "\nurl: expected user@host:path");
+    // said where the text is, with the whole of the way to the key it is at.
+    says(r#"url = "nonsense""#, ": repositories[0].url: ");
+    says(r#"url = "nonsense""#, "\nexpected user@host:path");
     says(
         r#"urls = ["git@h:a", "nonsense"]"#,
-        "\nurls[1]: expected user@host:path",
+        ": repositories[0].urls[1]: ",
     );
     // And so it is inside what `push` can be, each form of which is told from the others.
     says(
         "url = \"git@h:a\"\npush = [{ refs = [\"ok\"], force = false }]",
-        "\npush[0]: force: unknown field `force`",
+        "unknown field `force`",
     );
     says(
         "url = \"git@h:a\"\npush = [\"refs/heads/*\", \"\"]",
-        "\npush[1]: ",
+        ": repositories[0].push[1]: ",
     );
     says(
         "url = \"git@h:a\"\npush = [{ refs = [\"refs/heads/*\", \"\"] }]",
-        "\npush[0]: refs[1]: ",
+        ": repositories[0].push[0].refs[1]: ",
     );
-    says(r#"ulr = "git@h:a""#, "\nulr: unknown field `ulr`");
+    says(r#"ulr = "git@h:a""#, "unknown field `ulr`");
     let error = try_parse("[identities]\n\"bad name\" = []\n").unwrap_err();
     assert!(
         error
