@@ -24,7 +24,7 @@ pub enum Error {
     /// The reflector answered with something this client can't read.
     #[error("the reflector answered {status} with a body this client can't read: {error}")]
     Answer {
-        /// The answer's status.
+        /// The HTTP status the unreadable body came with.
         status: hyper::StatusCode,
 
         /// Why the body can't be read.
@@ -42,7 +42,7 @@ pub struct Client {
 /// The stream that keeps a copy of the reflector's state in step.
 #[derive(Debug)]
 pub struct StateStream {
-    /// The response's body.
+    /// The lines still to come, as the reflector sends them.
     body: hyper::body::Incoming,
 
     /// What has come of the body and isn't a whole line yet.
@@ -63,7 +63,7 @@ pub enum NextError {
 
 impl StateStream {
     /// The next message: a snapshot first, and then each change. `None` once the reflector
-    /// ended the stream, which it does when it stops and when this client fell too far behind.
+    /// ended the stream.
     pub async fn next(&mut self) -> Option<Result<gr_control_state::Message, NextError>> {
         loop {
             if let Some(end) = self.pending.iter().position(|byte| *byte == b'\n') {
@@ -173,7 +173,7 @@ impl Client {
         serde_json::from_slice(&body).map_err(|error| Error::Answer { status, error })
     }
 
-    /// The reflector's metrics as they are now, in the Prometheus text format.
+    /// The reflector's metrics as they are now.
     pub async fn metrics(&self) -> Result<String, Error> {
         let response = self
             .request(
@@ -203,8 +203,8 @@ impl Client {
         Ok(String::from_utf8_lossy(&body).into_owned())
     }
 
-    /// The reflector's state, and then every change to it. With `answers_prompts`, requests
-    /// that are to be confirmed wait for an answer for as long as the stream is open.
+    /// The reflector's state, and then every change to it. `answers_prompts` is the stream's
+    /// [`gr_control_http_types::StreamQuery::prompts`].
     pub async fn follow_state(&self, answers_prompts: bool) -> Result<StateStream, Error> {
         let path = if answers_prompts {
             format!("{}?prompts=true", gr_control_http_types::STATE_STREAM_PATH)
@@ -228,7 +228,7 @@ impl Client {
     }
 
     /// Says this client has the prompt `id`, which a client that answers prompts says of each
-    /// one as it gets it. A prompt nobody says it of is closed within seconds.
+    /// one as it gets it.
     pub async fn see_prompt(&self, id: gr_control_state::PromptId) -> Result<(), Error> {
         let target = target_with_id(gr_control_http_types::PROMPT_SEEN_PATH, id);
         let response = self.request(hyper::Method::POST, target).await?;

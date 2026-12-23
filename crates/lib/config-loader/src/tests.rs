@@ -483,10 +483,13 @@ fn included_files_include_others_to_a_depth() {
         std::fs::write(&path, config).unwrap();
         super::load(&path)
     };
-    let deepest = chain(gr_config_build::MAX_DEPTH).unwrap();
+    let deepest = chain(gr_config_build::include_repositories::MAX_DEPTH).unwrap();
     assert_eq!(deepest.config.repositories.len(), 1);
-    assert_eq!(deepest.included_files.len(), gr_config_build::MAX_DEPTH);
-    let error = chain(gr_config_build::MAX_DEPTH + 1)
+    assert_eq!(
+        deepest.included_files.len(),
+        gr_config_build::include_repositories::MAX_DEPTH
+    );
+    let error = chain(gr_config_build::include_repositories::MAX_DEPTH + 1)
         .unwrap_err()
         .to_string();
     assert!(error.contains("and these go deeper: "), "{error}");

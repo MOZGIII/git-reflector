@@ -1,8 +1,8 @@
 //! Tests of putting included files into a configuration.
 
-/// The entries a file of rules for `repositories` and includes of `includes` holds.
-fn entries_of(text: &str) -> Vec<gr_config::repositories::RepositoryEntry> {
-    let file: gr_config::repositories::RepositoriesFile = toml::from_str(text).unwrap();
+/// The entries of `repositories` that `text` holds, a file of them written as TOML.
+fn entries_of(text: &str) -> Vec<gr_config::repositories::Entry> {
+    let file: gr_config::repositories::File = toml::from_str(text).unwrap();
     file.repositories
 }
 
@@ -73,10 +73,10 @@ fn included_files_are_wanted_together_and_taken_in_any_order() {
         let mut entries = entries.into_iter();
         for entry in entries.by_ref() {
             match entry {
-                gr_config::repositories::RepositoryEntry::Rule(rule) => {
+                gr_config::repositories::Entry::Rule(rule) => {
                     urls.push(rule.urls.first().to_string())
                 }
-                gr_config::repositories::RepositoryEntry::Include(included) => {
+                gr_config::repositories::Entry::Include(included) => {
                     // What is after the entry is looked at after what it includes.
                     left.push(entries.collect());
                     let files = included.0.into_iter().rev();
@@ -101,7 +101,9 @@ fn included_files_are_wanted_together_and_taken_in_any_order() {
         .unwrap();
     assert_eq!(
         walk.finish(),
-        Err(crate::include_repositories::Error::Unfinished(3))
+        Err(crate::include_repositories::UnfinishedError(
+            std::num::NonZeroUsize::new(3).unwrap()
+        ))
     );
 
     // A file that leads to itself is refused, and so is one too deep.

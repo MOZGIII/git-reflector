@@ -418,7 +418,7 @@ fn nothing_but_git_is_served() {
         .denied("an option in the path's place", "invalid");
     ssh(&["git-upload-pack '/up/a/b'\\''; id'"]).denied("a quote in the path", "invalid");
     // Each of these fails in one of two ways, by the version of the client.
-    let fails_saying = |ran: gr_e2e::Ran, what: &str, either: [&str; 2]| {
+    let fails_saying = |ran: gr_e2e::process::Output, what: &str, either: [&str; 2]| {
         let text = ran.text();
         assert!(!ran.success, "{what} succeeded, and wasn't to:\n{text}");
         assert!(

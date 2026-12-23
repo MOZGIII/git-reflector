@@ -3,11 +3,9 @@
 //!
 //! This crate reads no files. A [`Build`] is given the configuration file as it is read, says
 //! which other files it wants, and is handed them; once it has them all it gives the
-//! configuration. What the reflector runs by is made of that by the bringup crates.
+//! configuration.
 
-mod include_repositories;
-
-pub use include_repositories::{Chain, Error as IncludeError, MAX_DEPTH, Read, Ticket, Wanted};
+pub mod include_repositories;
 
 /// The putting together of a configuration from its file and the files that one includes.
 ///
@@ -45,7 +43,7 @@ impl Build {
 
     /// The files that are wanted and weren't said to be yet: each is said once. A file that is
     /// handed over may want others, so this is asked again until it has none.
-    pub fn wanted(&mut self) -> Vec<Wanted> {
+    pub fn wanted(&mut self) -> Vec<include_repositories::Wanted> {
         self.files.wanted()
     }
 
@@ -53,27 +51,31 @@ impl Build {
     /// is for: a file that wouldn't be taken needn't be read.
     pub fn admits(
         &mut self,
-        ticket: &Ticket,
+        ticket: &include_repositories::Ticket,
         path: &std::path::Path,
         identity: &std::path::Path,
-    ) -> Result<(), IncludeError> {
+    ) -> Result<(), include_repositories::Error> {
         self.files.admits(ticket, path, identity)
     }
 
     /// Hands over the file `ticket` is for.
-    pub fn supply(&mut self, ticket: Ticket, read: Read) -> Result<(), IncludeError> {
+    pub fn supply(
+        &mut self,
+        ticket: include_repositories::Ticket,
+        read: include_repositories::Read,
+    ) -> Result<(), include_repositories::Error> {
         self.files.supply(ticket, read)
     }
 
     /// The configuration, once every file wanted is handed over.
-    pub fn finish(self) -> Result<Built, IncludeError> {
+    pub fn finish(self) -> Result<Built, include_repositories::UnfinishedError> {
         let file = self.files.finish()?;
         let mut included_files = Vec::new();
-        let config = file.try_map_repositories(|entries| {
+        let config = file.map_repositories(|entries| {
             let mut rules = Vec::new();
             collect(entries, None, &mut rules, &mut included_files);
-            Ok::<_, IncludeError>(rules)
-        })?;
+            rules
+        });
         Ok(Built {
             config,
             included_files,
@@ -86,9 +88,7 @@ impl Build {
 /// the configuration file of the entry that led to it, or none for the entries of the
 /// configuration file itself.
 fn collect(
-    entries: Vec<
-        gr_config::repositories::RepositoryEntry<gr_config::repositories::IncludedRepositories>,
-    >,
+    entries: Vec<gr_config::repositories::Entry<gr_config::repositories::Included>>,
     included: Option<&gr_config::repositories::FromFile<usize>>,
     rules: &mut gr_config::Rules,
     included_files: &mut Vec<std::path::PathBuf>,
@@ -103,14 +103,14 @@ fn collect(
             },
         };
         let include = match entry {
-            gr_config::repositories::RepositoryEntry::Rule(rule) => {
+            gr_config::repositories::Entry::Rule(rule) => {
                 rules.push(gr_config::Sourced {
                     origin,
                     value: *rule,
                 });
                 continue;
             }
-            gr_config::repositories::RepositoryEntry::Include(included) => included,
+            gr_config::repositories::Entry::Include(included) => included,
         };
         // The place in the configuration file of the entry all of this comes from.
         let index = included.map_or(place, |file| file.held);

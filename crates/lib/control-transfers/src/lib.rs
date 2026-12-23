@@ -84,6 +84,19 @@ impl Shared {
     }
 }
 
+/// `service` as the state shows one.
+fn shown_service(service: gr_ssh_server::command::GitService) -> gr_control_state::GitService {
+    match service {
+        gr_ssh_server::command::GitService::UploadPack => gr_control_state::GitService::UploadPack,
+        gr_ssh_server::command::GitService::UploadArchive => {
+            gr_control_state::GitService::UploadArchive
+        }
+        gr_ssh_server::command::GitService::ReceivePack => {
+            gr_control_state::GitService::ReceivePack
+        }
+    }
+}
+
 impl gr_ssh_server::Activity for Transfers {
     fn transfer_started(
         &self,
@@ -106,7 +119,7 @@ impl gr_ssh_server::Activity for Transfers {
             transfer: gr_control_state::Transfer {
                 identity: transfer.identity.to_owned(),
                 peer: transfer.peer,
-                service: transfer.service.to_string(),
+                service: shown_service(transfer.service),
                 repository: transfer.repository.to_owned(),
                 started_at,
                 relayed: gr_control_state::RelayedBytes::default(),

@@ -30,7 +30,7 @@ impl std::str::FromStr for IdentityName {
 }
 
 impl IdentityName {
-    /// The name.
+    /// The name as text, which is valid as [`IdentityName`] says.
     pub fn as_str(&self) -> &str {
         &self.0
     }

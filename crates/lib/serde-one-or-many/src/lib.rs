@@ -28,7 +28,7 @@ mod tests {
     /// A file with one key.
     #[derive(Debug, serde::Deserialize)]
     struct File {
-        /// The key.
+        /// A key that takes one value or a list of them.
         key: super::OneOrMany<String>,
     }
 

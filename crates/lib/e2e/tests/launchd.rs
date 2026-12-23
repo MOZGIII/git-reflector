@@ -17,27 +17,26 @@ const ASKED_WITH: &str = "GR_E2E_LAUNCHD_SERVICE";
 const NAME: &str = "git-reflector";
 
 /// The port the reflector listens on in these tests, on 127.0.0.1.
-const PORT: u16 = 22622;
+const PORT: gr_e2e::Port = gr_e2e::Port::new(22622);
 
 /// Held by the test that has the agent, since there is one agent of the name.
 static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Runs `program` with `args` on the Mac to its end, with nothing on its input, as every
-/// other end-to-end test runs its programs: within a time limit, and with nothing of the
-/// user's agent or settings in reach.
-fn run(program: &str, args: &[&str]) -> gr_e2e::Ran {
+/// Runs `program` with `args` on the Mac to its end, with nothing on its input, as a
+/// [`gr_e2e::process::Command`] of [`gr_e2e::Site::host`] runs.
+fn run(program: &str, args: &[&str]) -> gr_e2e::process::Output {
     gr_e2e::Site::host("/tmp").program(program).args(args).run()
 }
 
 /// Whether something listens on the reflector's port.
 fn port_open() -> bool {
-    std::net::TcpStream::connect(("127.0.0.1", PORT)).is_ok()
+    std::net::TcpStream::connect(("127.0.0.1", PORT.number())).is_ok()
 }
 
 /// Whether what listens on the reflector's port answers with an SSH version line, as a
 /// reflector does.
 fn answers() -> bool {
-    let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", PORT)) else {
+    let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", PORT.number())) else {
         return false;
     };
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
@@ -122,7 +121,7 @@ fn mac() -> Option<Mac> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the test's directory");
     let mac = Mac {
-        bin: gr_e2e::host_bin()
+        bin: gr_e2e::container::host_bin()
             .canonicalize()
             .expect("the binary's path"),
         dir: dir.canonicalize().expect("the test's directory"),
@@ -166,7 +165,7 @@ impl Mac {
     }
 
     /// Runs the binary with the test's configuration and `args`.
-    fn gr(&self, args: &[&str]) -> gr_e2e::Ran {
+    fn gr(&self, args: &[&str]) -> gr_e2e::process::Output {
         let config = self.config().display().to_string();
         let bin = self.bin.display().to_string();
         run(&bin, &[&["--config", &config], args].concat())

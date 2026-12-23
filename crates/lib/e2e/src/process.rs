@@ -1,7 +1,11 @@
-//! Programs the tests run in a container: to their end, or held open.
+//! Programs the tests run at a site, which is a container or the host itself: to their end, or
+//! left running.
 
 /// How long a program that is run to its end may take.
 pub const LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The script that sends a signal to a program that was left running, where it runs.
+const SIGNAL: &str = include_str!("process-signal.sh");
 
 /// Numbers the programs this test program has left running, for the files that have their
 /// process ids.
@@ -9,7 +13,7 @@ static HELD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0)
 
 /// What a program writes to one of its outputs, kept as it comes.
 #[derive(Debug, Default)]
-struct Output {
+struct OutputBuffer {
     /// What has come so far.
     bytes: std::sync::Mutex<Vec<u8>>,
 
@@ -18,11 +22,11 @@ struct Output {
 }
 
 /// What a program writes to one of its outputs, shared with the thread that reads it.
-type Kept = std::sync::Arc<Output>;
+type SharedOutputBuffer = std::sync::Arc<OutputBuffer>;
 
 /// Keeps what comes on `stream`, read on a thread of its own, until the stream ends.
-fn keep(stream: Option<Box<dyn std::io::Read + Send>>) -> Kept {
-    let kept = Kept::default();
+fn keep(stream: Option<Box<dyn std::io::Read + Send>>) -> SharedOutputBuffer {
+    let kept = SharedOutputBuffer::default();
     let Some(mut stream) = stream else {
         kept.ended.store(true, std::sync::atomic::Ordering::Relaxed);
         return kept;
@@ -43,20 +47,23 @@ fn keep(stream: Option<Box<dyn std::io::Read + Send>>) -> Kept {
 
 /// A program about to be run at a site, and what a test does with it.
 #[derive(Debug, Clone)]
-pub struct Run {
+pub struct Command {
     /// Where it runs.
     place: crate::site::Place,
 
     /// What is set in its environment.
     env: Vec<(String, String)>,
 
-    /// The program and its arguments.
+    /// The program, by its name or its path where it runs.
+    program: String,
+
+    /// The program's arguments.
     args: Vec<String>,
 }
 
 /// What a program that ran to its end left.
 #[derive(Debug, Clone)]
-pub struct Ran {
+pub struct Output {
     /// Whether it exited with success.
     pub success: bool,
 
@@ -67,20 +74,21 @@ pub struct Ran {
     pub stderr: String,
 }
 
-impl Ran {
+impl Output {
     /// Everything it wrote, its standard output first.
     pub fn text(&self) -> String {
         format!("{}{}", self.stdout, self.stderr)
     }
 }
 
-impl Run {
+impl Command {
     /// `program` at `place`, with no arguments yet.
     pub(crate) fn new(place: crate::site::Place, program: &str) -> Self {
         Self {
             place,
             env: Vec::new(),
-            args: vec![program.to_owned()],
+            program: program.to_owned(),
+            args: Vec::new(),
         }
     }
 
@@ -106,8 +114,13 @@ impl Run {
         self
     }
 
-    /// The command that runs it where it is to run.
-    fn command(&self) -> std::process::Command {
+    /// The program and its arguments, as one list.
+    fn words(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.program).chain(&self.args)
+    }
+
+    /// The command of the host's that runs it where it is to run.
+    fn host_command(&self) -> std::process::Command {
         match &self.place {
             crate::site::Place::Container(container) => {
                 let mut command = std::process::Command::new("docker");
@@ -115,13 +128,12 @@ impl Run {
                 for (key, value) in &self.env {
                     command.arg("-e").arg(format!("{key}={value}"));
                 }
-                command.arg(container).args(&self.args);
+                command.arg(container).args(self.words());
                 command
             }
             crate::site::Place::Host { home, .. } => {
-                let (program, args) = self.args.split_first().expect("a program to run");
-                let mut command = std::process::Command::new(program);
-                command.args(args);
+                let mut command = std::process::Command::new(&self.program);
+                command.args(&self.args);
                 // Of the environment the tests were started in, a program gets what it takes
                 // to run at all, and nothing else: not the user's agent, and not their
                 // settings for git, or anything else that says where to find what is theirs.
@@ -146,7 +158,7 @@ impl Run {
 
     /// Runs it to its end, with nothing on its input.
     #[track_caller]
-    pub fn run(&self) -> Ran {
+    pub fn run(&self) -> Output {
         self.run_with_input("")
     }
 
@@ -154,9 +166,9 @@ impl Run {
     /// [`LIMIT`] is given up on, and the test with it: none of them is to take that long, and
     /// one that hangs would hold its test, and its container, for good.
     #[track_caller]
-    pub fn run_with_input(&self, input: &str) -> Ran {
+    pub fn run_with_input(&self, input: &str) -> Output {
         let mut child = self
-            .command()
+            .host_command()
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -178,20 +190,21 @@ impl Run {
             let _ = child.wait();
             panic!(
                 "{:?} didn't end within {LIMIT:?}:\n{}{}",
-                self.args,
-                Held::text(&stdout),
-                Held::text(&stderr)
+                self.words().collect::<Vec<_>>(),
+                Handle::text(&stdout),
+                Handle::text(&stderr)
             );
         };
         // Its outputs end when it does, unless it left something running that holds them
         // open, as a script that starts a daemon may: then what has come by now is all there
         // is to wait for.
-        let ended = |output: &Kept| output.ended.load(std::sync::atomic::Ordering::Relaxed);
+        let ended =
+            |output: &SharedOutputBuffer| output.ended.load(std::sync::atomic::Ordering::Relaxed);
         crate::wait_up_to(std::time::Duration::from_secs(2), || {
             ended(&stdout) && ended(&stderr)
         });
-        let written = (Held::text(&stdout), Held::text(&stderr));
-        Ran {
+        let written = (Handle::text(&stdout), Handle::text(&stderr));
+        Output {
             success: status.success(),
             stdout: written.0,
             stderr: written.1,
@@ -222,7 +235,7 @@ impl Run {
     }
 
     /// Starts it and leaves it running, with its input open and what it writes kept.
-    pub fn hold(&self) -> Held {
+    pub fn hold(&self) -> Handle {
         // The program's process id where it runs is kept in a file there, for signals to
         // reach it: a signal to `docker exec` on the host doesn't reach a program in a
         // container.
@@ -230,13 +243,14 @@ impl Run {
         let scratch = self.place.scratch();
         let pid_file = format!("{scratch}/held-{}-{number}.pid", std::process::id());
         let mut wrapped = self.clone();
-        wrapped.args = ["sh", "-c", "echo $$ > \"$0\"; exec \"$@\"", &pid_file]
+        wrapped.program = "sh".to_owned();
+        wrapped.args = ["-c", "echo $$ > \"$0\"; exec \"$@\"", &pid_file]
             .into_iter()
             .map(str::to_owned)
-            .chain(self.args.iter().cloned())
+            .chain(self.words().cloned())
             .collect();
         let mut child = wrapped
-            .command()
+            .host_command()
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -244,8 +258,8 @@ impl Run {
             .expect("running a program");
         let stdout = keep(child.stdout.take().map(|out| Box::new(out) as _));
         let stderr = keep(child.stderr.take().map(|err| Box::new(err) as _));
-        Held {
-            signals: Run::new(self.place.clone(), "sh"),
+        Handle {
+            signals: Command::new(self.place.clone(), "sh"),
             pid_file,
             stdin: child.stdin.take(),
             child,
@@ -257,9 +271,9 @@ impl Run {
 
 /// A program that was started at a site and left running. It is killed when this goes.
 #[derive(Debug)]
-pub struct Held {
+pub struct Handle {
     /// A shell where the program runs, for sending it signals.
-    signals: Run,
+    signals: Command,
 
     /// The file where the program runs that has its process id there.
     pid_file: String,
@@ -271,21 +285,21 @@ pub struct Held {
     child: std::process::Child,
 
     /// What it has written to its standard output so far.
-    stdout: Kept,
+    stdout: SharedOutputBuffer,
 
     /// What it has written to its standard error so far.
-    stderr: Kept,
+    stderr: SharedOutputBuffer,
 }
 
-impl Drop for Held {
+impl Drop for Handle {
     fn drop(&mut self) {
         self.kill();
     }
 }
 
-impl Held {
+impl Handle {
     /// `kept`, as text.
-    fn text(kept: &Output) -> String {
+    fn text(kept: &OutputBuffer) -> String {
         let kept = kept
             .bytes
             .lock()
@@ -320,15 +334,10 @@ impl Held {
 
     /// Sends it the signal `name`, such as `TERM`. One that has ended already gets none.
     pub fn signal(&self, name: &str) {
-        // The file with its process id is written as it starts, which may be a moment away.
-        let script = format!(
-            "for _ in $(seq 100); do [ -s \"$0\" ] && break; sleep 0.05; done; \
-             kill -{name} \"$(cat \"$0\")\" 2>/dev/null"
-        );
         let _ = self
             .signals
             .clone()
-            .args(["-c", &script, &self.pid_file])
+            .args(["-c", SIGNAL, "sh", name, &self.pid_file])
             .run();
     }
 

@@ -24,7 +24,7 @@ impl std::fmt::Display for Chain {
     }
 }
 
-/// Why a walk can't go on.
+/// Why a walk doesn't take a file.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// A file includes itself, through others or not.
@@ -38,11 +38,12 @@ pub enum Error {
     /// A file was handed over that this walk doesn't want, or wants no more.
     #[error("a file was handed over that isn't wanted")]
     NotWanted,
-
-    /// The walk was ended with files it wants not handed over.
-    #[error("{0} of the included files were not handed over")]
-    Unfinished(usize),
 }
+
+/// A walk was ended with this many of the files it wants not handed over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{0} of the included files were not handed over")]
+pub struct UnfinishedError(pub std::num::NonZeroUsize);
 
 /// A file as it is read for a build.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,8 +55,8 @@ pub struct Read {
     /// where there is a file system to ask.
     pub identity: std::path::PathBuf,
 
-    /// Its entries.
-    pub entries: Vec<gr_config::repositories::RepositoryEntry>,
+    /// What its `repositories` holds, with the files it includes still as names.
+    pub entries: Vec<gr_config::repositories::Entry>,
 }
 
 /// Which wanted file one that is handed over is: the place, in each file on the way to it, of
@@ -83,7 +84,7 @@ pub struct Wanted {
 /// A file on the way to a wanted one.
 #[derive(Debug)]
 struct Leading {
-    /// The file.
+    /// The path it was read from, which errors show.
     path: std::path::PathBuf,
 
     /// What tells it from others.
@@ -102,13 +103,13 @@ impl From<&Node> for Leading {
 /// A file that was read.
 #[derive(Debug)]
 struct Node {
-    /// The file.
+    /// The path it was read from: what it includes is named relative to it.
     path: std::path::PathBuf,
 
     /// What tells it from others.
     identity: std::path::PathBuf,
 
-    /// Its entries.
+    /// What its `repositories` holds, with a slot for each file it includes.
     entries: Vec<Entry>,
 }
 
@@ -116,7 +117,7 @@ struct Node {
 #[derive(Debug)]
 enum Entry {
     /// An access rule.
-    Rule(Box<gr_config::repositories::Repository>),
+    Rule(Box<gr_config::repositories::Rule>),
 
     /// The files it includes, in their order.
     Include(Vec1<Slot>),
@@ -139,10 +140,10 @@ impl Node {
         let entries = entries
             .map(|(index, entry)| {
                 let include = match entry {
-                    gr_config::repositories::RepositoryEntry::Rule(rule) => {
+                    gr_config::repositories::Entry::Rule(rule) => {
                         return Entry::Rule(rule);
                     }
-                    gr_config::repositories::RepositoryEntry::Include(include) => include,
+                    gr_config::repositories::Entry::Include(include) => include,
                 };
                 let mut want = |(file, named): (usize, &gr_config::PathText)| {
                     let way = at.iter().copied();
@@ -174,17 +175,15 @@ impl Node {
     fn done(
         self,
     ) -> Result<
-        Vec<
-            gr_config::repositories::RepositoryEntry<gr_config::repositories::IncludedRepositories>,
-        >,
-        usize,
+        Vec<gr_config::repositories::Entry<gr_config::repositories::Included>>,
+        std::num::NonZeroUsize,
     > {
         let mut entries = Vec::new();
-        let mut wanted = 0;
+        let mut wanted: usize = 0;
         for entry in self.entries {
             let slots = match entry {
                 Entry::Rule(rule) => {
-                    entries.push(gr_config::repositories::RepositoryEntry::Rule(rule));
+                    entries.push(gr_config::repositories::Entry::Rule(rule));
                     continue;
                 }
                 Entry::Include(slots) => slots,
@@ -198,18 +197,17 @@ impl Node {
                 let path = node.path.clone();
                 match node.done() {
                     Ok(held) => files.push(gr_config::repositories::FromFile { path, held }),
-                    Err(more) => wanted += more,
+                    Err(more) => wanted += more.get(),
                 }
             }
             if let Ok(files) = Vec1::try_from(files) {
-                let included = gr_config::repositories::IncludedRepositories(files);
-                entries.push(gr_config::repositories::RepositoryEntry::Include(included));
+                let included = gr_config::repositories::Included(files);
+                entries.push(gr_config::repositories::Entry::Include(included));
             }
         }
-        if wanted == 0 {
-            Ok(entries)
-        } else {
-            Err(wanted)
+        match std::num::NonZeroUsize::new(wanted) {
+            None => Ok(entries),
+            Some(wanted) => Err(wanted),
         }
     }
 }
@@ -239,14 +237,7 @@ impl Walk {
         identity: std::path::PathBuf,
     ) -> Self {
         let mut entries = Vec::new();
-        let config = file.try_map_repositories(|taken| {
-            entries = taken;
-            Ok::<_, std::convert::Infallible>(())
-        });
-        let config = match config {
-            Ok(config) => config,
-            Err(never) => match never {},
-        };
+        let config = file.map_repositories(|taken| entries = taken);
         let mut wanted = Vec::new();
         let read = Read {
             path,
@@ -268,28 +259,28 @@ impl Walk {
     }
 
     /// The place for the file `ticket` is for, and the files that lead to it, from the
-    /// configuration file on.
-    fn place(&mut self, ticket: &Ticket) -> Result<(&mut Slot, Vec1<Leading>), Error> {
+    /// configuration file on, if the walk wants a file there.
+    fn place(&mut self, ticket: &Ticket) -> Option<(&mut Slot, Vec1<Leading>)> {
         let mut node = &mut self.root;
         let mut leading = Vec1::from_one(Leading::from(&*node));
         let (last, way) = ticket.0.split_last();
         for (index, file) in way {
             let Some(Entry::Include(slots)) = node.entries.get_mut(*index) else {
-                return Err(Error::NotWanted);
+                return None;
             };
             let Some(Slot::Read(next)) = slots.get_mut(*file) else {
-                return Err(Error::NotWanted);
+                return None;
             };
             node = next;
             leading.push(Leading::from(&*node));
         }
         let Some(Entry::Include(slots)) = node.entries.get_mut(last.0) else {
-            return Err(Error::NotWanted);
+            return None;
         };
         let Some(slot @ Slot::Wanted) = slots.get_mut(last.1) else {
-            return Err(Error::NotWanted);
+            return None;
         };
-        Ok((slot, leading))
+        Some((slot, leading))
     }
 
     /// The place for the file `ticket` is for, if the file at `path`, which `identity` tells
@@ -300,7 +291,7 @@ impl Walk {
         path: &std::path::Path,
         identity: &std::path::Path,
     ) -> Result<&mut Slot, Error> {
-        let (slot, leading) = self.place(ticket)?;
+        let (slot, leading) = self.place(ticket).ok_or(Error::NotWanted)?;
         let chain = || {
             let leading = leading.iter().map(|file| file.path.clone());
             Chain(Vec1::from_rtail_and_head(leading, path.to_owned()))
@@ -338,14 +329,8 @@ impl Walk {
     /// handed over.
     pub fn finish(
         self,
-    ) -> Result<gr_config::FileConfig<gr_config::repositories::IncludedRepositories>, Error> {
-        let entries = self.root.done().map_err(Error::Unfinished)?;
-        let done = self
-            .config
-            .try_map_repositories(|_| Ok::<_, std::convert::Infallible>(entries));
-        match done {
-            Ok(done) => Ok(done),
-            Err(never) => match never {},
-        }
+    ) -> Result<gr_config::FileConfig<gr_config::repositories::Included>, UnfinishedError> {
+        let entries = self.root.done().map_err(UnfinishedError)?;
+        Ok(self.config.map_repositories(|()| entries))
     }
 }

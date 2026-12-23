@@ -7,8 +7,8 @@ pub struct Identities(std::collections::BTreeMap<gr_policy::IdentityName, Vec<ss
 
 /// The identities as they are written: names, each with lines of keys in OpenSSH form.
 type Written = std::collections::BTreeMap<
-    crate::Parsed<gr_policy::IdentityName>,
-    Vec<crate::Parsed<crate::Key>>,
+    gr_serde_parsed::Parsed<gr_policy::IdentityName>,
+    Vec<gr_serde_parsed::Parsed<crate::Key>>,
 >;
 
 /// One key is listed for two identities.
@@ -28,7 +28,7 @@ impl TryFrom<Written> for Identities {
     fn try_from(written: Written) -> Result<Self, Self::Error> {
         let mut owners = std::collections::HashMap::new();
         let mut identities = std::collections::BTreeMap::new();
-        for (crate::Parsed(identity), lines) in written {
+        for (gr_serde_parsed::Parsed(identity), lines) in written {
             let keys: Vec<_> = lines.into_iter().map(|line| line.0.0).collect();
             for key in &keys {
                 if let Some(first) = owners.insert(key.key_data().clone(), identity.clone()) {

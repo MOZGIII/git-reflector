@@ -81,8 +81,7 @@ fn settings(
 
 /// The reloading of the configuration: what is loaded, and where it goes once it is loaded.
 struct ConfigReload {
-    /// The configuration file. Its path is absolute, so the paths resolved from it are too, as
-    /// change notifications name them.
+    /// The configuration file.
     config_path: gr_absolute_path::AbsolutePath,
 
     /// The configuration in use, with where its paths lead and the files it includes.
@@ -138,8 +137,8 @@ impl gr_config_reload::Reload for ConfigReload {
     /// Loads the configuration again and hands what it gives to the server and the audit log,
     /// or keeps what is in use if it fails to load.
     async fn reload(&self) {
-        let _reloading = self.reloading.lock().await;
-        match self.apply().await {
+        let reloading = self.reloading.lock().await;
+        match self.apply(&reloading).await {
             Ok(_) => {
                 tracing::info!("reloaded the configuration");
                 self.reloaded(gr_config_reload::Outcome::Applied);
@@ -155,8 +154,9 @@ impl gr_config_reload::Reload for ConfigReload {
 impl ConfigReload {
     /// Loads the configuration file and puts it in use: the server and the audit log get
     /// what it gives, and the state shows the settings, if there is a state. If it doesn't
-    /// load, what is in use stays. Called with `reloading` held.
-    async fn apply(&self) -> Result<(), ApplyError> {
+    /// load, what is in use stays. `_reloading` is the reload's turn, which [`Self::reloading`]
+    /// gives.
+    async fn apply(&self, _reloading: &tokio::sync::MutexGuard<'_, ()>) -> Result<(), ApplyError> {
         let config_path = self.config_path.clone();
         let (loaded, warnings) =
             tokio::task::spawn_blocking(move || load(config_path.as_path())).await??;
@@ -237,15 +237,13 @@ pub struct Started {
     /// if that was 0.
     pub addr: std::net::SocketAddr,
 
-    /// The server's task. It ends once the server was told to stop and every connection has
-    /// ended.
-    pub server: tokio::task::JoinHandle<std::io::Result<()>>,
+    /// The server's task: [`gr_ssh_server_bringup::Started::task`].
+    pub server: tokio::task::JoinHandle<()>,
 
     /// The tasks that reload the configuration. They go on until they are aborted.
     pub reload: gr_config_reload_bringup::Started,
 
-    /// The audit log writer's task. It ends once the server has let go of the log, with every
-    /// entry written.
+    /// The audit log writer's task: [`gr_audit_log_bringup::Started::writer`].
     pub audit_log_writer: tokio::task::JoinHandle<()>,
 
     /// The listener that serves the metrics, if the configuration asks for one or a socket
@@ -260,27 +258,17 @@ pub struct Started {
 /// Why a reflector that ran didn't end well.
 #[derive(Debug, thiserror::Error)]
 pub enum EndError {
-    /// The server stopped with an error.
-    #[error("serving on {addr}: {error}")]
-    Server {
-        /// The address it listened on.
-        addr: std::net::SocketAddr,
-
-        /// What failed.
-        error: std::io::Error,
-    },
-
     /// The server's task was cut off, or panicked.
     #[error("the server's task ended early: {0}")]
     ServerTask(tokio::task::JoinError),
 }
 
 impl Started {
-    /// Waits for the server to end, then stops the reloading and waits until the audit log is
-    /// written out.
+    /// Waits for the reflector to end, which it does once its server has, and leaves nothing
+    /// of it running.
     pub async fn ended(self) -> Result<(), EndError> {
         let Self {
-            addr,
+            addr: _,
             server,
             reload,
             audit_log_writer,
@@ -299,9 +287,7 @@ impl Started {
         if let Err(error) = audit_log_writer.await {
             tracing::warn!("the audit log writer failed: {error}");
         }
-        result
-            .map_err(EndError::ServerTask)?
-            .map_err(|error| EndError::Server { addr, error })
+        result.map_err(EndError::ServerTask)
     }
 }
 

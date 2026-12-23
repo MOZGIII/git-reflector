@@ -25,35 +25,31 @@
 //! for apart from the rest and from every other such test, with a word of its own: see
 //! [`alters_host`].
 
-mod container;
-mod process;
+pub mod container;
+pub mod process;
 mod reflector;
-mod site;
+pub mod site;
 
-pub use self::container::{BIN, Container, Image, host_bin};
-pub use self::process::{Held, LIMIT, Ran, Run};
+pub use self::container::Container;
 pub use self::reflector::Reflector;
 pub use self::site::Site;
 
 /// How long a test waits for something it expects before it gives up on it.
 pub const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// The image the worlds are containers of: Debian with git and OpenSSH, and the user `up`,
-/// whose shell is `git-shell`, for the upstream to log in.
-static IMAGE: Image = Image::new(
+/// The image the worlds that are in containers are containers of.
+static IMAGE: crate::container::Image = crate::container::Image::new(
     "git-reflector-e2e",
     include_str!("../images/world.Dockerfile"),
 );
 
 /// What asks for the tests that run in Docker.
-pub(crate) const IN_DOCKER: &str = "GR_E2E";
+const IN_DOCKER: &str = "GR_E2E";
 
 /// What asks for the tests that need a world and nothing else to have it on the host.
 const ON_HOST: &str = "GR_E2E_ON_HOST";
 
-/// Sets a world up in a container: the upstream's repositories and its `sshd`, the agent with
-/// two keys, one the upstream lets in and one it doesn't know, and the clients' keys. It
-/// prints the two fingerprints.
+/// The script that sets a world up in a container.
 const SETUP: &str = include_str!("world-setup.sh");
 
 /// Sets the same up on the host, in the directory `$W` and nowhere else.
@@ -126,7 +122,7 @@ struct HostWorld {
     dir: String,
 
     /// The upstream's `sshd` and the agent.
-    daemons: Vec<Held>,
+    daemons: Vec<crate::process::Handle>,
 }
 
 impl Drop for HostWorld {
@@ -140,7 +136,7 @@ impl Drop for HostWorld {
 
 /// Which of the end-to-end tests were asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Asked {
+enum Asked {
     /// None.
     Nothing,
 
@@ -154,7 +150,7 @@ pub(crate) enum Asked {
 /// Which of the end-to-end tests were asked for, as the environment said when it was first
 /// looked at.
 #[track_caller]
-pub(crate) fn asked() -> Asked {
+fn asked() -> Asked {
     static ASKED: std::sync::OnceLock<Asked> = std::sync::OnceLock::new();
     *ASKED.get_or_init(|| match (flag(IN_DOCKER), flag(ON_HOST)) {
         (true, true) => panic!(
@@ -187,6 +183,11 @@ impl Port {
     /// The port of this number, which isn't 0.
     pub const fn new(number: u16) -> Self {
         Self(std::num::NonZeroU16::new(number).expect("a port is not 0"))
+    }
+
+    /// Its number, for what takes a port as one.
+    pub const fn number(self) -> u16 {
+        self.0.get()
     }
 
     /// The port `places` after this one.
@@ -286,7 +287,7 @@ impl World {
         let mut fingerprints = fingerprints.lines();
         Some(Self {
             dir: "/w".to_owned(),
-            bin: BIN.to_owned(),
+            bin: crate::container::BIN.to_owned(),
             upstream_user: "up".to_owned(),
             upstream_port: Port::new(2201),
             repositories: "/srv/git".to_owned(),
@@ -301,7 +302,9 @@ impl World {
 
     /// Makes a world on the host, in a directory of its own.
     fn on_host() -> Self {
-        let bin = host_bin().canonicalize().expect("the binary's path");
+        let bin = crate::container::host_bin()
+            .canonicalize()
+            .expect("the binary's path");
         let number = HOST_WORLDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // A short path: the agent's and the control API's sockets go under it, and a socket's
         // path has to fit in about a hundred bytes.
@@ -433,11 +436,6 @@ impl World {
         }
     }
 
-    /// The binary under test, as the world has it.
-    pub(crate) fn bin_path(&self) -> &str {
-        &self.bin
-    }
-
     /// Makes an Ed25519 key pair at `name` and `name.pub` in the test's directory, with `name`
     /// as its comment.
     pub fn make_key(&self, name: &str) {
@@ -458,7 +456,7 @@ impl World {
     }
 
     /// `git` with `args` in the upstream repository `name`, such as `myorg/backend`.
-    pub fn upstream_git(&self, name: &str, args: &[&str]) -> Run {
+    pub fn upstream_git(&self, name: &str, args: &[&str]) -> crate::process::Command {
         self.program("git")
             .args(["-c", "safe.directory=*", "-C"])
             .arg(format!("{}/{name}.git", self.repositories))
@@ -575,14 +573,14 @@ impl World {
     }
 
     /// The binary with the configuration at `config` and `args`.
-    pub fn bin_with(&self, config: &str, args: &[&str]) -> Run {
+    pub fn bin_with(&self, config: &str, args: &[&str]) -> crate::process::Command {
         self.program(&self.bin)
             .args(["--config", config])
             .args(args)
     }
 
     /// The binary with the reflector's configuration file and `args`.
-    pub fn bin(&self, args: &[&str]) -> Run {
+    pub fn bin(&self, args: &[&str]) -> crate::process::Command {
         self.bin_with(&self.config_path(), args)
     }
 
@@ -621,7 +619,7 @@ impl World {
     }
 
     /// Stock `git` with `args` as the client `who`, whose `ssh` logs in with `who`'s key.
-    pub fn git(&self, who: &str, args: &[&str]) -> Run {
+    pub fn git(&self, who: &str, args: &[&str]) -> crate::process::Command {
         let ssh = format!("ssh {}", self.ssh_options(who).join(" "));
         self.program("git")
             .env("HOME", &self.at(&format!("home-{who}")))
@@ -642,7 +640,7 @@ impl World {
 
     /// Stock `ssh` to `reflector` as the client `who`. Of `args`, those that start with `-` go
     /// before the host, as options, and the rest after it, as the command.
-    pub fn ssh(&self, who: &str, reflector: &Reflector, args: &[&str]) -> Run {
+    pub fn ssh(&self, who: &str, reflector: &Reflector, args: &[&str]) -> crate::process::Command {
         self.program("ssh")
             .args(self.ssh_options(who))
             .arg("-p")
@@ -654,7 +652,7 @@ impl World {
 
     /// Stock `ssh` straight to the upstream, not through a reflector, logging in with the key
     /// `key` and asking for `command`, or for a shell if there is none.
-    pub fn upstream_ssh(&self, key: &str, command: &[&str]) -> Run {
+    pub fn upstream_ssh(&self, key: &str, command: &[&str]) -> crate::process::Command {
         self.program("ssh")
             .args([
                 "-F",
@@ -686,7 +684,12 @@ impl World {
     /// A bare `git-upload-pack` of `path` on `reflector` as `who`. With nothing on its input
     /// it fails once the refs are advertised, and the advertisement is what shows the request
     /// was served.
-    pub fn upload_pack(&self, who: &str, reflector: &Reflector, path: &str) -> Run {
+    pub fn upload_pack(
+        &self,
+        who: &str,
+        reflector: &Reflector,
+        path: &str,
+    ) -> crate::process::Command {
         self.ssh(who, reflector, &[&format!("git-upload-pack '{path}'")])
     }
 
@@ -694,7 +697,12 @@ impl World {
     /// upload-pack waits for the client's wants until its input closes. Returns once the
     /// upstream's refs have come through, which is when the transfer is under way.
     #[track_caller]
-    pub fn hold_fetch(&self, who: &str, reflector: &Reflector, path: &str) -> Held {
+    pub fn hold_fetch(
+        &self,
+        who: &str,
+        reflector: &Reflector,
+        path: &str,
+    ) -> crate::process::Handle {
         let held = self.upload_pack(who, reflector, path).hold();
         assert!(
             wait_for(|| held.stdout().contains("refs/heads/main")),

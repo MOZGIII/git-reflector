@@ -269,7 +269,11 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                          Applying the changes to the snapshot in order gives the reflector's \
                          state. The response ends when the reflector stops, or when the client \
                          has fallen too far behind; a client that sees it end, or sees a revision \
-                         skipped, asks again and starts from the new snapshot.",
+                         skipped, asks again and starts from the new snapshot. A client that \
+                         answers prompts says so with `prompts=true`: for as long as a stream \
+                         that says so is open, requests that are to be confirmed become prompts \
+                         and wait for an answer; with none open, they are refused at once. Such \
+                         a client says of each prompt that it has it, with `seePrompt`.",
                     )
                     .response_with::<200, (), _>(|response| {
                         response.description(

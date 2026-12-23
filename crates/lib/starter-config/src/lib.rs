@@ -32,7 +32,7 @@ pub enum WriteError {
     /// The file, or its directory, couldn't be written.
     #[error("{}: {error}", path.display())]
     Write {
-        /// The file.
+        /// Where the starter configuration was to be written.
         path: std::path::PathBuf,
 
         /// What failed.

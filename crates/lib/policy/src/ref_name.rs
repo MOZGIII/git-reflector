@@ -34,7 +34,7 @@ impl std::str::FromStr for RefName {
 }
 
 impl RefName {
-    /// The name.
+    /// The full name as text, `refs/` included.
     pub fn as_str(&self) -> &str {
         &self.0
     }

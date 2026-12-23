@@ -14,7 +14,7 @@ impl TempDir {
         Self(dir)
     }
 
-    /// The directory.
+    /// Where the directory is, for as long as this value lives.
     fn path(&self) -> &std::path::Path {
         &self.0
     }
@@ -27,8 +27,8 @@ impl Drop for TempDir {
 }
 
 /// The service path `path` spells on Unix.
-fn unix(path: &str) -> gr_service_definition::ServicePath {
-    gr_service_definition::ServicePath::new(path, gr_service_definition::PathStyle::Unix).unwrap()
+fn unix(path: &str) -> gr_service_definition::Path {
+    gr_service_definition::Path::new(path, gr_service_definition::PathStyle::Unix).unwrap()
 }
 
 /// What a service runs, as the tests have it.
@@ -255,7 +255,7 @@ fn launchd_install_with_socket_activation_has_launchd_listen() {
     let control_dir = home.join("run");
     let control = control_dir.join("control.sock");
     service.sockets.as_mut().unwrap().control =
-        Some(gr_service_definition::ServicePath::of_this_host(&control).unwrap());
+        Some(gr_service_definition::Path::of_this_host(&control).unwrap());
     let applied = apply_definition(&host, install, &service, &|command| {
         command.contains("bootout")
     });
@@ -273,7 +273,7 @@ fn launchd_install_with_socket_activation_has_launchd_listen() {
     );
     let plist = std::fs::read_to_string(home.join("Library/LaunchAgents/git-reflector.plist"));
     let log = home.join("Library/Logs/git-reflector.log");
-    let log = gr_service_definition::ServicePath::of_this_host(&log).unwrap();
+    let log = gr_service_definition::Path::of_this_host(&log).unwrap();
     assert_eq!(plist.unwrap(), service.launchd_plist(&log));
     assert!(service.launchd_plist(&log).contains("<key>Sockets</key>"));
     assert!(control_dir.is_dir());
@@ -410,8 +410,7 @@ fn launchd_install_replaces_the_agent() {
     );
     assert_eq!(
         std::fs::read_to_string(&plist).unwrap(),
-        definition()
-            .launchd_plist(&gr_service_definition::ServicePath::of_this_host(&log).unwrap())
+        definition().launchd_plist(&gr_service_definition::Path::of_this_host(&log).unwrap())
     );
     assert_eq!(
         applied.said.last(),
@@ -484,7 +483,7 @@ fn task_scheduler_install_registers_the_task_and_runs_it() {
         String::from_utf16(&units).unwrap(),
         definition().task_scheduler_xml(
             "S-1-5-21-1-2-3-1001",
-            &gr_service_definition::ServicePath::of_this_host(&log).unwrap()
+            &gr_service_definition::Path::of_this_host(&log).unwrap()
         )
     );
     let line = format!("logs: {}", log.display());

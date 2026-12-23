@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+mitsein = { workspace = true, features = ["schemars", "serde"] }
 schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }

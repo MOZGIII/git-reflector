@@ -3,17 +3,13 @@
 //! a key file and from a stock `ssh-agent`. Every hop uses a post-quantum hybrid key exchange,
 //! and `sshd`, which warns about any other, doesn't warn.
 
-/// Debian sid, whose OpenSSH is 10.6 or later, with git and the user `up`, whose shell is
-/// `git-shell`, for the upstream to log in.
-static IMAGE: gr_e2e::Image = gr_e2e::Image::new(
+/// The image these tests' containers are of, which has the OpenSSH they need.
+static IMAGE: gr_e2e::container::Image = gr_e2e::container::Image::new(
     "git-reflector-e2e-post-quantum",
     include_str!("../images/post-quantum.Dockerfile"),
 );
 
-/// Sets the container up: an upstream `sshd` with an ML-DSA host key that lets in two ML-DSA
-/// keys, one the reflector has in a file and one an agent holds; and a reflector with an
-/// ML-DSA host key only, for a client whose key is ML-DSA. It prints the fingerprints of the
-/// key in the file and of the agent's.
+/// The script that sets a container of [`IMAGE`] up for these tests.
 const SETUP: &str = include_str!("post-quantum-setup.sh");
 
 /// The client's `ssh` to the reflector, with stock settings: nothing here names an algorithm.
@@ -22,7 +18,7 @@ const SSH: &str = "ssh -i /w/client -o IdentitiesOnly=yes -o UserKnownHostsFile=
 
 /// A container that is set up, and the fingerprints of the reflector's two upstream keys.
 struct Setup {
-    /// The container.
+    /// Where the upstream, the agent and the reflector run, and the client's programs.
     container: gr_e2e::Container,
 
     /// The fingerprint of the key the reflector has in a file.
@@ -117,7 +113,7 @@ fn the_reflector_logs_in_upstream_with_an_ml_dsa_key_of_the_agent() {
     };
     let listed = setup
         .container
-        .program(gr_e2e::BIN)
+        .program(gr_e2e::container::BIN)
         .args(["-c", "/w/reflector/config.toml", "agent-keys"])
         .run();
     assert!(

@@ -9,13 +9,13 @@ pub enum Shaped<Flag, Text, List, Table> {
     /// `true` or `false`.
     Flag(Flag),
 
-    /// Text.
+    /// Text, read as `Text`.
     Text(Text),
 
-    /// A list.
+    /// A list, read as `List`.
     List(List),
 
-    /// A table.
+    /// A table, read as `Table`.
     Table(Table),
 }
 
@@ -96,14 +96,14 @@ mod tests {
     #[derive(Debug, PartialEq, Eq, serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Named {
-        /// The key.
+        /// The one key the table takes.
         name: String,
     }
 
     /// A file with one key, which is written as a yes or no, a list of numbers or a table.
     #[derive(Debug, serde::Deserialize)]
     struct File {
-        /// The key.
+        /// A key that takes a yes or no, a list or a table, and no text.
         key: super::Shaped<bool, super::No, Vec<u8>, Named>,
     }
 

@@ -8,7 +8,7 @@ pub const NAME: &str = "git-reflector";
 
 /// The service manager of this platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ServiceManager {
+pub enum Manager {
     /// systemd, running user units.
     Systemd,
 
@@ -19,7 +19,7 @@ pub enum ServiceManager {
     TaskScheduler,
 }
 
-impl ServiceManager {
+impl Manager {
     /// The service manager on this platform, if the reflector supports one.
     pub fn current() -> Option<Self> {
         if cfg!(target_os = "linux") {
@@ -37,7 +37,7 @@ impl ServiceManager {
 /// A path a service definition names: absolute, in text, and without control characters, which
 /// no service file can hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ServicePath {
+pub struct Path {
     /// The path's text.
     text: String,
 
@@ -81,7 +81,7 @@ impl PathStyle {
 
 /// Why a path is none a service definition can name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ServicePathError {
+pub enum PathError {
     /// The path isn't text.
     #[error("{} is not Unicode text, which a service file is", .0.display())]
     NotUnicode(std::path::PathBuf),
@@ -95,14 +95,14 @@ pub enum ServicePathError {
     ControlCharacter(String),
 }
 
-impl ServicePath {
+impl Path {
     /// The service path `path` spells in `style`.
-    pub fn new(path: &str, style: PathStyle) -> Result<Self, ServicePathError> {
+    pub fn new(path: &str, style: PathStyle) -> Result<Self, PathError> {
         if !style.is_absolute(path) {
-            return Err(ServicePathError::NotAbsolute(path.to_owned()));
+            return Err(PathError::NotAbsolute(path.to_owned()));
         }
         if path.chars().any(char::is_control) {
-            return Err(ServicePathError::ControlCharacter(path.to_owned()));
+            return Err(PathError::ControlCharacter(path.to_owned()));
         }
         Ok(Self {
             text: path.to_owned(),
@@ -111,10 +111,10 @@ impl ServicePath {
     }
 
     /// The service path that `path`, a path of the platform this runs on, is.
-    pub fn of_this_host(path: &std::path::Path) -> Result<Self, ServicePathError> {
+    pub fn of_this_host(path: &std::path::Path) -> Result<Self, PathError> {
         let text = path
             .to_str()
-            .ok_or_else(|| ServicePathError::NotUnicode(path.to_owned()))?;
+            .ok_or_else(|| PathError::NotUnicode(path.to_owned()))?;
         Self::new(text, PathStyle::HOST)
     }
 
@@ -130,7 +130,7 @@ impl ServicePath {
     }
 }
 
-impl std::fmt::Display for ServicePath {
+impl std::fmt::Display for Path {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.text)
     }
@@ -140,13 +140,13 @@ impl std::fmt::Display for ServicePath {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Definition {
     /// The reflector's binary.
-    pub exe: ServicePath,
+    pub exe: Path,
 
     /// The configuration file.
-    pub config: ServicePath,
+    pub config: Path,
 
     /// The SSH agent socket to hand the reflector, if the service manager wouldn't.
-    pub agent_socket: Option<ServicePath>,
+    pub agent_socket: Option<Path>,
 
     /// How long the service manager waits for the reflector to stop before it kills it.
     pub stop_timeout: gr_nonzero_duration::NonZeroDuration,
@@ -166,7 +166,7 @@ pub struct HandedSockets {
     pub metrics: Option<std::net::SocketAddr>,
 
     /// The path of the control API's socket, if the API is served.
-    pub control: Option<ServicePath>,
+    pub control: Option<Path>,
 }
 
 /// A systemd socket unit: its file's name, and its text.
@@ -315,7 +315,7 @@ impl Definition {
     }
 
     /// The launchd agent that runs the service, logging to `log`.
-    pub fn launchd_plist(&self, log: &ServicePath) -> String {
+    pub fn launchd_plist(&self, log: &Path) -> String {
         let args = self
             .args()
             .iter()
@@ -365,7 +365,7 @@ impl Definition {
     ///
     /// The reflector is a console program, and a task in the user's session would show its
     /// console as a window. `conhost --headless` gives it a console that has none.
-    pub fn task_scheduler_xml(&self, user: &str, log: &ServicePath) -> String {
+    pub fn task_scheduler_xml(&self, user: &str, log: &Path) -> String {
         let args = [
             self.exe.to_string(),
             "--config".to_owned(),
@@ -558,24 +558,24 @@ fn xml_unescape(text: &str) -> String {
 /// The path of the socket that `plist` has launchd make for the control API, if `plist`, a
 /// launch agent as [`Definition::launchd_plist`] writes one, has launchd make one. An agent
 /// that is installed says so, whatever the configuration has come to say since.
-pub fn launchd_control_socket(plist: &str) -> Option<ServicePath> {
+pub fn launchd_control_socket(plist: &str) -> Option<Path> {
     let (_, after_key) = plist.split_once("<key>SockPathName</key>")?;
     let (_, after_open) = after_key.split_once("<string>")?;
     let (path, _) = after_open.split_once("</string>")?;
     // What isn't a path a definition could have named is no socket of an agent of ours.
-    ServicePath::new(&xml_unescape(path), PathStyle::Unix).ok()
+    Path::new(&xml_unescape(path), PathStyle::Unix).ok()
 }
 
 #[cfg(test)]
 mod tests {
     /// The service path `path` spells on Unix.
-    fn unix(path: &str) -> super::ServicePath {
-        super::ServicePath::new(path, super::PathStyle::Unix).unwrap()
+    fn unix(path: &str) -> super::Path {
+        super::Path::new(path, super::PathStyle::Unix).unwrap()
     }
 
     /// The service path `path` spells on Windows.
-    fn windows(path: &str) -> super::ServicePath {
-        super::ServicePath::new(path, super::PathStyle::Windows).unwrap()
+    fn windows(path: &str) -> super::Path {
+        super::Path::new(path, super::PathStyle::Windows).unwrap()
     }
 
     #[test]
@@ -632,21 +632,19 @@ mod tests {
         assert_eq!(elsewhere.as_host_path(), None);
         for relative in ["", "a", "./a", "~/a", r"C:\a"] {
             assert_eq!(
-                super::ServicePath::new(relative, unix_style),
-                Err(super::ServicePathError::NotAbsolute(relative.to_owned()))
+                super::Path::new(relative, unix_style),
+                Err(super::PathError::NotAbsolute(relative.to_owned()))
             );
         }
         for relative in ["", "a", "/a", "C:a", r"\a", "1:/a"] {
             assert_eq!(
-                super::ServicePath::new(relative, windows_style),
-                Err(super::ServicePathError::NotAbsolute(relative.to_owned()))
+                super::Path::new(relative, windows_style),
+                Err(super::PathError::NotAbsolute(relative.to_owned()))
             );
         }
         assert_eq!(
-            super::ServicePath::new("/a\nb", unix_style),
-            Err(super::ServicePathError::ControlCharacter(
-                "/a\nb".to_owned()
-            ))
+            super::Path::new("/a\nb", unix_style),
+            Err(super::PathError::ControlCharacter("/a\nb".to_owned()))
         );
     }
 

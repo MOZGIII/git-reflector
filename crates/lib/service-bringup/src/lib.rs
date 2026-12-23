@@ -43,7 +43,7 @@ pub enum Error {
 
     /// The file the service logs to is none a service file can name.
     #[error(transparent)]
-    LogPath(#[from] gr_service_definition::ServicePathError),
+    LogPath(#[from] gr_service_definition::PathError),
 
     /// A service manager command couldn't run or failed.
     #[error(transparent)]
@@ -92,14 +92,14 @@ pub enum DefinitionError {
 
     /// A path the service names is none a service file can hold.
     #[error(transparent)]
-    Path(#[from] gr_service_definition::ServicePathError),
+    Path(#[from] gr_service_definition::PathError),
 }
 
 /// A file the service involves couldn't be found, written or removed.
 #[derive(Debug, thiserror::Error)]
 #[error("{}: {error}", path.display())]
 pub struct FileError {
-    /// The file.
+    /// The file or directory the failure is about.
     pub path: std::path::PathBuf,
 
     /// What failed.
@@ -112,7 +112,7 @@ pub enum RunCommandError {
     /// The command couldn't be started.
     #[error("`{command}` didn't run: {error}")]
     NotRun {
-        /// The command.
+        /// The program and its arguments, joined by spaces for showing.
         command: String,
 
         /// What failed.
@@ -122,7 +122,7 @@ pub enum RunCommandError {
     /// The command ran and failed.
     #[error("`{command}` failed: {status}")]
     Failed {
-        /// The command.
+        /// The program and its arguments, joined by spaces for showing.
         command: String,
 
         /// How it ended.
@@ -174,19 +174,19 @@ enum Host {
 impl Host {
     /// This machine, for the current user.
     fn current() -> Result<Self, CurrentHostError> {
-        let manager = gr_service_definition::ServiceManager::current()
-            .ok_or(CurrentHostError::Unsupported)?;
+        let manager =
+            gr_service_definition::Manager::current().ok_or(CurrentHostError::Unsupported)?;
         Ok(match manager {
-            gr_service_definition::ServiceManager::Systemd => Self::Systemd {
+            gr_service_definition::Manager::Systemd => Self::Systemd {
                 units_dir: dirs::config_dir()
                     .ok_or(CurrentHostError::NoServiceDir)?
                     .join("systemd/user"),
             },
-            gr_service_definition::ServiceManager::Launchd => Self::Launchd {
+            gr_service_definition::Manager::Launchd => Self::Launchd {
                 home: dirs::home_dir().ok_or(CurrentHostError::NoServiceDir)?,
                 user_id: user_id()?,
             },
-            gr_service_definition::ServiceManager::TaskScheduler => Self::TaskScheduler {
+            gr_service_definition::Manager::TaskScheduler => Self::TaskScheduler {
                 user: current_user_sid()?,
                 dir: dirs::data_local_dir()
                     .ok_or(CurrentHostError::NoServiceDir)?
@@ -333,7 +333,7 @@ fn apply(
                         home.join(format!("Library/Logs/{}.log", gr_service_definition::NAME));
                     // An agent loaded already has to go before the new one can come in.
                     let _ = run_command(say, execute, "launchctl", &["bootout", &target]);
-                    let log_path = gr_service_definition::ServicePath::of_this_host(&log)?;
+                    let log_path = gr_service_definition::Path::of_this_host(&log)?;
                     write_service_file(&dir, &plist, service.launchd_plist(&log_path))?;
                     run_command(
                         say,
@@ -376,7 +376,7 @@ fn apply(
                         return Err(Error::SocketActivationUnsupported);
                     }
                     let log = dir.join(format!("{name}.log"));
-                    let log_path = gr_service_definition::ServicePath::of_this_host(&log)?;
+                    let log_path = gr_service_definition::Path::of_this_host(&log)?;
                     let xml = service.task_scheduler_xml(user, &log_path);
                     write_service_file(dir, &task, utf16_with_mark(&xml))?;
                     // A reflector that runs is ended before its task is replaced; one that
@@ -440,7 +440,7 @@ fn definition(
     stop_timeout: gr_nonzero_duration::NonZeroDuration,
     socket_activation: bool,
 ) -> Result<gr_service_definition::Definition, DefinitionError> {
-    let service_path = gr_service_definition::ServicePath::of_this_host;
+    let service_path = gr_service_definition::Path::of_this_host;
     // Whole paths, with symlinks followed, in the form programs take: on Windows not the
     // `\\?\` form, which takes no `/` and so breaks the paths a configuration names.
     let exe = std::env::current_exe()

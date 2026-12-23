@@ -1,4 +1,45 @@
-//! Throwaway containers, which the tests run everything in.
+//! Throwaway containers, which the tests that run in Docker run everything in.
+
+/// Why an image couldn't be made.
+#[derive(Debug, thiserror::Error)]
+enum MakeImageError {
+    /// `docker build` couldn't be started.
+    #[error("running docker build: {0}")]
+    Start(#[source] std::io::Error),
+
+    /// `docker build` didn't take the recipe on its input.
+    #[error("handing docker the recipe: {0}")]
+    Recipe(#[source] std::io::Error),
+
+    /// `docker build` couldn't be waited for.
+    #[error("waiting for docker build: {0}")]
+    Wait(#[source] std::io::Error),
+
+    /// `docker build` ran, and failed.
+    #[error("building {tag} failed:\n{stderr}")]
+    Failed {
+        /// The image's name with its tag.
+        tag: String,
+
+        /// What `docker build` wrote to its standard error.
+        stderr: String,
+    },
+}
+
+/// Why the workspace's binary couldn't be built.
+#[derive(Debug, thiserror::Error)]
+enum BuildError {
+    /// `cargo build` couldn't be run.
+    #[error("running cargo build: {0}")]
+    Run(#[source] std::io::Error),
+
+    /// `cargo build` ran, and failed.
+    #[error("building git-reflector failed:\n{stderr}")]
+    Failed {
+        /// What `cargo build` wrote to its standard error.
+        stderr: String,
+    },
+}
 
 /// An image the tests' containers are of, made the first time one is asked for. Docker keeps
 /// it from one run to the next.
@@ -11,7 +52,7 @@ pub struct Image {
     pub recipe: &'static str,
 
     /// Whether it is there, once that has been seen to.
-    made: std::sync::OnceLock<Result<(), String>>,
+    made: std::sync::OnceLock<Result<(), MakeImageError>>,
 }
 
 impl Image {
@@ -38,7 +79,7 @@ impl Image {
     }
 
     /// Makes the image if it isn't there.
-    fn make(&self) -> Result<(), String> {
+    fn make(&self) -> Result<(), MakeImageError> {
         let tag = self.tag();
         if docker(&["image", "inspect", &tag]).is_ok_and(|found| found.status.success()) {
             return Ok(());
@@ -49,21 +90,19 @@ impl Image {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
-            .map_err(|error| format!("running docker build: {error}"))?;
+            .map_err(MakeImageError::Start)?;
         if let Some(mut recipe) = build.stdin.take() {
             std::io::Write::write_all(&mut recipe, self.recipe.as_bytes())
-                .map_err(|error| format!("handing docker the recipe: {error}"))?;
+                .map_err(MakeImageError::Recipe)?;
         }
-        let built = build
-            .wait_with_output()
-            .map_err(|error| format!("waiting for docker build: {error}"))?;
+        let built = build.wait_with_output().map_err(MakeImageError::Wait)?;
         if built.status.success() {
             Ok(())
         } else {
-            Err(format!(
-                "building {tag} failed:\n{}",
-                String::from_utf8_lossy(&built.stderr)
-            ))
+            Err(MakeImageError::Failed {
+                tag,
+                stderr: String::from_utf8_lossy(&built.stderr).into_owned(),
+            })
         }
     }
 }
@@ -83,11 +122,11 @@ fn docker(args: &[&str]) -> std::io::Result<std::process::Output> {
 }
 
 /// Whether the workspace's debug build of the binary is fresh, once that has been seen to.
-static BUILT: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+static BUILT: std::sync::OnceLock<Result<(), BuildError>> = std::sync::OnceLock::new();
 
 /// Builds the workspace's binary, as `cargo build` does, so that what is tested is what the
 /// code now says.
-fn build() -> Result<(), String> {
+fn build() -> Result<(), BuildError> {
     let cargo = match envfury::maybe::<std::path::PathBuf>("CARGO") {
         Ok(Some(cargo)) => cargo,
         _ => "cargo".into(),
@@ -104,14 +143,13 @@ fn build() -> Result<(), String> {
         .arg(manifest)
         .stdin(std::process::Stdio::null())
         .output()
-        .map_err(|error| format!("running cargo build: {error}"))?;
+        .map_err(BuildError::Run)?;
     if built.status.success() {
         Ok(())
     } else {
-        Err(format!(
-            "building git-reflector failed:\n{}",
-            String::from_utf8_lossy(&built.stderr)
-        ))
+        Err(BuildError::Failed {
+            stderr: String::from_utf8_lossy(&built.stderr).into_owned(),
+        })
     }
 }
 
@@ -130,7 +168,7 @@ pub fn host_bin() -> std::path::PathBuf {
 /// A throwaway container with the binary under test in it, at [`BIN`]. It goes with this.
 #[derive(Debug)]
 pub struct Container {
-    /// Its name.
+    /// What Docker knows it by, which is how it is taken away.
     name: String,
 
     /// The container as a place programs run in.

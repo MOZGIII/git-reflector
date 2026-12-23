@@ -53,10 +53,10 @@ impl Path {
     /// regardless of case, `x.GIT` is the repository `x.git` is, and a suffix that was read as
     /// a part of the name would get it past a rule for `x`.
     pub fn parse_with_git_suffix(s: &str) -> Result<(Self, bool), ParsePathError> {
-        /// The suffix.
+        /// The suffix as it is looked for, in the case git writes it in.
         const SUFFIX: &str = ".git";
         let s = s.strip_suffix('/').unwrap_or(s);
-        // Split where the suffix would begin, if that is a place a string can be split at.
+        // The split is where the suffix would begin, if that is a place a string can be split at.
         let split = s.len().checked_sub(SUFFIX.len());
         let (s, git_suffix) = match split.and_then(|at| s.split_at_checked(at)) {
             Some((rest, suffix)) if suffix.eq_ignore_ascii_case(SUFFIX) => (rest, true),

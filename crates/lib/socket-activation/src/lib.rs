@@ -66,7 +66,7 @@ pub enum TakeError {
          socket one address of one family"
     )]
     Several {
-        /// The name.
+        /// What the sockets were handed down as.
         name: Name,
 
         /// How many sockets there are.

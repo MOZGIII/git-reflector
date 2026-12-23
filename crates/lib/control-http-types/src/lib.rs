@@ -11,7 +11,7 @@ pub const STATE_STREAM_PATH: &str = "/state/stream";
 /// The path of one transfer: the transfers' path, then the transfer's name.
 pub const TRANSFER_PATH: &str = "/transfers/{id}";
 
-/// The path of the reflector's metrics, in the Prometheus text format.
+/// The path of the reflector's metrics.
 pub const METRICS_PATH: &str = "/metrics";
 
 /// The path of one prompt: the prompts' path, then the prompt's name.
@@ -81,7 +81,7 @@ pub enum ErrorCode {
 )]
 #[serde(deny_unknown_fields)]
 pub struct AnswerPrompt {
-    /// The answer.
+    /// Whether the prompt's request goes ahead.
     pub answer: PromptAnswer,
 }
 
@@ -111,10 +111,7 @@ pub enum PromptAnswer {
     schemars::JsonSchema,
 )]
 pub struct StreamQuery {
-    /// Whether the client answers prompts. For as long as a stream that says so is open,
-    /// requests that are to be confirmed become prompts; with none, they are refused at
-    /// once. Such a client says of each prompt that it has it, at [`PROMPT_SEEN_PATH`]: a
-    /// prompt no client says that of is closed within seconds.
+    /// Whether the client answers prompts.
     #[serde(default)]
     pub prompts: bool,
 }

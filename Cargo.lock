@@ -1211,6 +1211,7 @@ dependencies = [
  "gr-policy-bringup",
  "gr-ssh-client-core",
  "indoc",
+ "mitsein",
  "rand",
  "ssh-key",
  "thiserror",
@@ -1300,6 +1301,7 @@ dependencies = [
 name = "gr-control-state"
 version = "0.1.0"
 dependencies = [
+ "mitsein",
  "schemars",
  "serde",
  "serde_json",
@@ -1347,6 +1349,7 @@ dependencies = [
  "envfury",
  "indoc",
  "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -2110,6 +2113,7 @@ dependencies = [
  "itertools",
  "schemars",
  "serde",
+ "serde_json",
  "smallvec",
 ]
 

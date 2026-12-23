@@ -3,10 +3,10 @@
 /// What a command sent back.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandOutput {
-    /// Its standard output.
+    /// Everything it wrote to standard output.
     pub stdout: Vec<u8>,
 
-    /// Its standard error.
+    /// Everything it wrote to standard error.
     pub stderr: Vec<u8>,
 
     /// Its exit status, if it sent one.
@@ -22,7 +22,7 @@ impl CommandOutput {
 
 /// A client's SSH connection to the reflector.
 pub struct Client {
-    /// The SSH connection to the reflector.
+    /// The session, logged in, which channels are opened on.
     handle: russh::client::Handle<TrustAll>,
 }
 

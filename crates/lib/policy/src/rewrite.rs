@@ -35,31 +35,28 @@ pub enum ResolveError {
     UnknownUpstream(gr_repo_url::Url),
 }
 
-/// Maps `request` through the first of `rewrites` that takes it.
+/// Maps `request` through the first of `rewrites` that takes it, if any does.
 pub(crate) fn resolve(
     rewrites: &[Rewrite],
     request: &crate::RequestPath,
-) -> Result<gr_repo_url::Url, ResolveError> {
+) -> Option<gr_repo_url::Url> {
     let (path, git_suffix) = (request.path(), request.git_suffix());
-    rewrites
-        .iter()
-        .find_map(|rewrite| match rewrite {
-            Rewrite::Exact {
-                path: rewrite_path,
-                url,
-            } => (rewrite_path == path).then(|| url.clone()),
-            Rewrite::Prefix {
-                path: rewrite_path,
-                url,
-            } => {
-                let rest = match rewrite_path {
-                    Some(prefix) => path.strip_prefix(prefix)?,
-                    None => path.clone(),
-                };
-                Some(url.join(&rest, git_suffix))
-            }
-        })
-        .ok_or_else(|| ResolveError::NoRewrite(request.as_str().to_owned()))
+    rewrites.iter().find_map(|rewrite| match rewrite {
+        Rewrite::Exact {
+            path: rewrite_path,
+            url,
+        } => (rewrite_path == path).then(|| url.clone()),
+        Rewrite::Prefix {
+            path: rewrite_path,
+            url,
+        } => {
+            let rest = match rewrite_path {
+                Some(prefix) => path.strip_prefix(prefix)?,
+                None => path.clone(),
+            };
+            Some(url.join(&rest, git_suffix))
+        }
+    })
 }
 
 #[cfg(test)]
@@ -141,7 +138,7 @@ mod tests {
             let resolved = request
                 .parse()
                 .ok()
-                .and_then(|request| super::resolve(&rewrites(), &request).ok());
+                .and_then(|request| super::resolve(&rewrites(), &request));
             assert_eq!(resolved, None, "{request}");
         }
     }

@@ -24,8 +24,9 @@ On top of the guide:
 - The configuration stops at the bringups. `gr-config` holds the configuration: one value to a
   key, the same however a file spells it, and one that is right on its own. The ways a key can
   be written stay inside the small type that reads it, built of the `gr-serde-*` crates: a
-  value read by the form it has (`-shaped`), a table that is a certain key with its value or else another table (`-key-or`),
-  one value or a list (`-one-or-many`), text read as what it says (`-parsed`). Nothing made of
+  value read by the form it has (`-shaped`), a table that is a certain key with its value or
+  else another table (`-key-or`), one value or a list (`-one-or-many`), text read as what it
+  says (`-parsed`). Nothing made of
   a configuration is kept in it: a `-bringup` crate takes the parts it needs and makes its own
   runtime value of them, as `gr-policy-bringup` makes the policy, looking up what the rules
   name, and `gr-ssh-server-bringup` the server's parameters. Putting included files into a

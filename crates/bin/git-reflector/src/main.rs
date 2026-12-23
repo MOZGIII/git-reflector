@@ -155,7 +155,7 @@ enum KeySource {
     /// Standard input, which the command line spells `-`.
     Stdin,
 
-    /// A file.
+    /// The file at this path, as the command line names it.
     File(std::path::PathBuf),
 }
 
@@ -267,7 +267,7 @@ enum Change {
 
 /// A ref a checked push is to.
 struct PushedRef {
-    /// The ref.
+    /// The ref's full name, such as `refs/heads/main`.
     refname: gr_policy::RefName,
 
     /// What the push does to it, if that is asked about.

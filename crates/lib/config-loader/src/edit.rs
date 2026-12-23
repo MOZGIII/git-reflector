@@ -108,7 +108,7 @@ pub enum AddToFileError {
     /// The configuration file couldn't be read or replaced.
     #[error("{}: {error}", path.display())]
     Io {
-        /// The file.
+        /// The configuration file that was to be edited.
         path: std::path::PathBuf,
 
         /// What failed.
@@ -148,8 +148,7 @@ pub enum AddToFileError {
 /// Adds `key` to `identity` in the configuration file at `config_path`, creating the identity
 /// if needed, unless the identity has it already. The rest of the file stays as it is, and
 /// nothing is written unless the result reads as a configuration. Whether its rules name what
-/// it has is not looked at here, and a key added changes none of that: a caller that wants no
-/// key added to a file the server wouldn't take checks the file first.
+/// it has is not looked at here, and a key added changes none of that.
 pub fn add_identity_key_to_file(
     config_path: &std::path::Path,
     identity: &gr_policy::IdentityName,

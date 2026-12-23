@@ -140,7 +140,7 @@ impl SegmentGlob {
         (!s.contains("**") && crate::address::valid_segment(&probe)).then(|| Self(s.to_owned()))
     }
 
-    /// The glob.
+    /// The glob as it was written, wildcards included.
     pub fn as_str(&self) -> &str {
         &self.0
     }

@@ -1,18 +1,17 @@
-//! The reflector's configuration, as its file says it: [`Config`] has the file's keys, each
-//! read as the thing it says, and is no more than that. What the reflector runs by, the policy
-//! and the parameters of its parts, is made of the parts of this by the bringup crates, each
-//! of what it needs; putting the files a configuration includes into it is
-//! `gr-config-build`'s.
+//! The reflector's configuration: [`Config`] has a configuration file's keys, each with one
+//! value, the same however the file spells it and right on its own, and is no more than that.
+//! Nothing that is made of a configuration is kept here, and no file is read.
 
 pub mod credential;
 pub mod hosts;
 pub mod identities;
 pub mod repositories;
-pub mod rewrites;
+mod rewrites;
 
 use mitsein::prelude::*;
 
-pub use gr_serde_parsed::Parsed;
+pub use self::hosts::Hosts;
+pub use self::identities::Identities;
 
 /// A configuration: the keys of a configuration file. `Repositories` is what `repositories`
 /// holds: entries that may include other files as the file is read, [`FileConfig`], and
@@ -61,18 +60,18 @@ pub struct Config<Repositories = Rules> {
 
     /// The identities and their public keys.
     #[serde(default)]
-    pub identities: identities::Identities,
+    pub identities: Identities,
 
     /// Named lists of upstream credentials, each tried in order.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "credential::lists")]
     pub upstream_credentials: credential::Lists,
 
     /// Upstream hosts, and what is known of each.
     #[serde(default)]
-    pub hosts: hosts::Hosts,
+    pub hosts: Hosts,
 
     /// What may be pushed, under names that rules refer to in their `push`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "repositories::push_presets")]
     pub push_presets: repositories::PushPresets,
 
     /// How upstreams treat repository paths, in order: the first entry that covers a
@@ -81,8 +80,8 @@ pub struct Config<Repositories = Rules> {
     pub upstream_paths: Vec<UpstreamPaths>,
 
     /// Rewrites from request paths to upstream URLs, in order.
-    #[serde(default)]
-    pub rewrites: rewrites::Rewrites,
+    #[serde(default, deserialize_with = "rewrites::read")]
+    pub rewrites: Vec<gr_policy::Rewrite>,
 
     /// Repositories and who may use them how: access rules, in order.
     #[serde(default)]
@@ -114,6 +113,16 @@ where
 impl<Repositories> Config<Repositories> {
     /// This configuration with its `repositories` replaced by what `map` makes of them, and
     /// all else as it was.
+    pub fn map_repositories<To>(self, map: impl FnOnce(Repositories) -> To) -> Config<To> {
+        let mapped = self.try_map_repositories(|held| Ok::<_, std::convert::Infallible>(map(held)));
+        match mapped {
+            Ok(mapped) => mapped,
+            Err(never) => match never {},
+        }
+    }
+
+    /// This configuration with its `repositories` replaced by what `map` makes of them, if it
+    /// makes any, and all else as it was.
     pub fn try_map_repositories<To, Error>(
         self,
         map: impl FnOnce(Repositories) -> Result<To, Error>,
@@ -231,14 +240,14 @@ pub enum GitSuffix {
 }
 
 /// A configuration as one file says it. `Inclusion` is what an entry of `repositories` that
-/// includes files holds: their names, [`repositories::RepositoriesInclude`], as the file is
-/// read, and what they hold, [`repositories::IncludedRepositories`], once they are read too.
-pub type FileConfig<Inclusion = repositories::RepositoriesInclude> =
-    Config<Vec<repositories::RepositoryEntry<Inclusion>>>;
+/// includes files holds: their names, [`repositories::Include`], as the file is
+/// read, and what they hold, [`repositories::Included`], once they are read too.
+pub type FileConfig<Inclusion = repositories::Include> =
+    Config<Vec<repositories::Entry<Inclusion>>>;
 
 /// The access rules of a configuration and of the files it includes, in the order they are
 /// looked at, each with where it was written.
-pub type Rules = Vec<Sourced<repositories::Repository>>;
+pub type Rules = Vec<Sourced<repositories::Rule>>;
 
 /// Where the paths a configuration names lead.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,7 +314,7 @@ pub enum Origin {
         /// includes the file, counted from 0.
         index: usize,
 
-        /// The file.
+        /// The included file the rule is in, by its whole path.
         file: std::path::PathBuf,
 
         /// The rule's place among that file's `repositories`, counted from 0.
@@ -332,7 +341,7 @@ pub struct Sourced<Value> {
     /// Where it was written.
     pub origin: Origin,
 
-    /// The value.
+    /// What was written there.
     pub value: Value,
 }
 
@@ -398,7 +407,7 @@ impl Connections {
     /// The most connections a configuration may allow, in total or per identity.
     pub const MAX: std::num::NonZeroUsize = std::num::NonZeroUsize::new(1_000_000).unwrap();
 
-    /// The number.
+    /// How many connections that is.
     pub fn get(self) -> std::num::NonZeroUsize {
         self.0
     }
@@ -523,7 +532,7 @@ impl TryFrom<String> for PathText {
 }
 
 impl PathText {
-    /// The text.
+    /// The path as the file spells it, not yet led anywhere.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -585,7 +594,7 @@ impl Config {
                 warnings.push(Warning::IdentityWithoutKeys(identity.clone()));
             }
             let named =
-                |rule: &Sourced<repositories::Repository>| rule.value.identities.contains(identity);
+                |rule: &Sourced<repositories::Rule>| rule.value.identities.contains(identity);
             if !access.is_empty() && !access.iter().any(named) {
                 warnings.push(Warning::UnusedIdentity(identity.clone()));
             }

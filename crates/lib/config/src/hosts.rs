@@ -12,12 +12,12 @@ pub struct Hosts(std::collections::HashMap<gr_repo_url::HostSelector, Vec<ssh_ke
 struct Host {
     /// The host's SSH host keys, in OpenSSH form.
     #[serde(default)]
-    keys: Vec<crate::Parsed<crate::Key>>,
+    keys: Vec<gr_serde_parsed::Parsed<crate::Key>>,
 }
 
 /// What is wrong with an entry of `hosts`.
 #[derive(Debug, thiserror::Error)]
-pub enum HostsError {
+pub enum Error {
     /// The host, or its port, is invalid.
     #[error("hosts.{name:?}: {error}")]
     Host {
@@ -40,17 +40,17 @@ pub enum HostsError {
 }
 
 impl TryFrom<std::collections::BTreeMap<String, Host>> for Hosts {
-    type Error = HostsError;
+    type Error = Error;
 
     fn try_from(written: std::collections::BTreeMap<String, Host>) -> Result<Self, Self::Error> {
         let mut hosts = std::collections::HashMap::new();
         for (name, host) in written {
             let selector: gr_repo_url::HostSelector = match name.parse() {
                 Ok(selector) => selector,
-                Err(error) => return Err(HostsError::Host { name, error }),
+                Err(error) => return Err(Error::Host { name, error }),
             };
             if hosts.contains_key(&selector) {
-                return Err(HostsError::Duplicate { name, selector });
+                return Err(Error::Duplicate { name, selector });
             }
             let keys = host.keys.into_iter().map(|line| line.0.0).collect();
             hosts.insert(selector, keys);

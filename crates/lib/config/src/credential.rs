@@ -1,5 +1,7 @@
 //! Upstream credentials.
 
+use mitsein::prelude::*;
+
 /// The name an access rule refers to a credential chain by.
 ///
 /// Letters, digits, `.`, `_` and `-`, starting with a letter, a digit or `_`.
@@ -49,15 +51,10 @@ impl std::fmt::Display for Name {
 
 /// The named lists of upstream credentials, each a list to log in with in order. A key file
 /// is where the file says it is: where that leads is not said here.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
-#[serde(from = "Written")]
-pub struct Lists(std::collections::BTreeMap<Name, List>);
+pub type Lists = std::collections::BTreeMap<Name, List>;
 
 /// A list of credentials, to log in with in order.
-pub type List = mitsein::vec1::Vec1<gr_ssh_client_core::Credential<crate::PathText>>;
-
-/// The lists as they are written.
-type Written = std::collections::BTreeMap<crate::Parsed<Name>, mitsein::vec1::Vec1<Read>>;
+pub type List = Vec1<gr_ssh_client_core::Credential<crate::PathText>>;
 
 /// An upstream credential as it is written: `agent`, or `key_file` with an optional
 /// `passphrase_env`.
@@ -72,12 +69,12 @@ struct Keys {
     key_file: Option<crate::PathText>,
 
     /// The environment variable that holds the key file's passphrase.
-    passphrase_env: Option<crate::Parsed<gr_ssh_client_core::EnvVarName>>,
+    passphrase_env: Option<gr_serde_parsed::Parsed<gr_ssh_client_core::EnvVarName>>,
 }
 
 /// Why a credential entry is invalid.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum CredentialError {
+pub enum EntryError {
     /// Both or neither of `agent` and `key_file` are set.
     #[error("set exactly one of `agent` or `key_file`")]
     NotExactlyOneKind,
@@ -97,31 +94,32 @@ pub enum CredentialError {
 struct Read(gr_ssh_client_core::Credential<crate::PathText>);
 
 impl TryFrom<Keys> for Read {
-    type Error = CredentialError;
+    type Error = EntryError;
 
     fn try_from(keys: Keys) -> Result<Self, Self::Error> {
         credential(keys).map(Self)
     }
 }
 
-impl From<Written> for Lists {
-    fn from(written: Written) -> Self {
-        let lists = written.into_iter().map(|(name, list)| {
-            let list = mitsein::iter1::IntoIterator1::into_iter1(list).map(|read| read.0);
-            (name.0, list.collect1())
-        });
-        Self(lists.collect())
-    }
+/// Reads `upstream_credentials`: each name with its list.
+pub fn lists<'de, Deserializer: serde::Deserializer<'de>>(
+    deserializer: Deserializer,
+) -> Result<Lists, Deserializer::Error> {
+    type Written = std::collections::BTreeMap<gr_serde_parsed::Parsed<Name>, Vec1<Read>>;
+    let written = <Written as serde::Deserialize>::deserialize(deserializer)?;
+    let lists = written.into_iter().map(|(name, list)| {
+        let list = list.into_iter1().map(|read| read.0);
+        (name.0, list.collect1())
+    });
+    Ok(lists.collect())
 }
 
 /// The credential an entry says.
-fn credential(
-    entry: Keys,
-) -> Result<gr_ssh_client_core::Credential<crate::PathText>, CredentialError> {
+fn credential(entry: Keys) -> Result<gr_ssh_client_core::Credential<crate::PathText>, EntryError> {
     match (entry.agent, entry.key_file) {
         (Some(agent), None) => {
             if entry.passphrase_env.is_some() {
-                return Err(CredentialError::PassphraseWithoutKeyFile);
+                return Err(EntryError::PassphraseWithoutKeyFile);
             }
             let key = if agent == "*" {
                 gr_ssh_client_core::AgentKeySelector::Any
@@ -131,7 +129,7 @@ fn credential(
                     .parse::<ssh_key::Fingerprint>()
                     .ok()
                     .filter(|fingerprint| fingerprint.is_sha256())
-                    .ok_or_else(|| CredentialError::Fingerprint(agent.clone()))?;
+                    .ok_or_else(|| EntryError::Fingerprint(agent.clone()))?;
                 gr_ssh_client_core::AgentKeySelector::Fingerprint(fingerprint)
             };
             Ok(gr_ssh_client_core::Credential::Agent(key))
@@ -142,14 +140,6 @@ fn credential(
                 passphrase_env: entry.passphrase_env.map(|name| name.0),
             },
         )),
-        _ => Err(CredentialError::NotExactlyOneKind),
-    }
-}
-
-impl std::ops::Deref for Lists {
-    type Target = std::collections::BTreeMap<Name, List>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
+        _ => Err(EntryError::NotExactlyOneKind),
     }
 }

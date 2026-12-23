@@ -1,5 +1,11 @@
 //! Where the programs of a test run: a container, or the host itself.
 
+/// The perl program that runs a command within a time limit.
+const TIME_LIMIT: &str = include_str!("site-time-limit.pl");
+
+/// How long what listens on a port has to answer with its version line, in seconds.
+const ANSWER_LIMIT: std::num::NonZeroU32 = std::num::NonZeroU32::new(2).expect("not 0");
+
 /// Where a program runs.
 #[derive(Debug, Clone)]
 pub enum Place {
@@ -78,31 +84,25 @@ impl Site {
     }
 
     /// `program`, to be run at the site.
-    pub fn program(&self, program: &str) -> crate::Run {
-        crate::Run::new(self.place.clone(), program)
+    pub fn program(&self, program: &str) -> crate::process::Command {
+        crate::process::Command::new(self.place.clone(), program)
     }
 
     /// `script`, to be run by `bash` at the site.
-    pub fn sh(&self, script: &str) -> crate::Run {
+    pub fn sh(&self, script: &str) -> crate::process::Command {
         self.program("bash").args(["-c", script])
     }
 
     /// `script`, to be run by `bash` at the site and ended, with everything it started, if it
     /// takes longer than `seconds`.
-    pub fn sh_within(&self, seconds: u32, script: &str) -> crate::Run {
-        // `timeout` isn't everywhere, and perl is. The script runs in a process group of its
-        // own, which is what is ended.
-        let limited = indoc::indoc! {r#"
-            my $seconds = shift;
-            my $pid = fork;
-            if (!$pid) { setpgrp(0, 0); exec @ARGV or die }
-            $SIG{ALRM} = sub { kill "KILL", -$pid; exit 124 };
-            alarm $seconds;
-            waitpid $pid, 0;
-            exit($? >> 8 || ($? & 127 ? 1 : 0));
-        "#};
+    pub fn sh_within(
+        &self,
+        seconds: std::num::NonZeroU32,
+        script: &str,
+    ) -> crate::process::Command {
+        // `timeout` isn't everywhere, and perl is.
         self.program("perl")
-            .args(["-e", limited, &seconds.to_string(), "bash", "-c", script])
+            .args(["-e", TIME_LIMIT, &seconds.to_string(), "bash", "-c", script])
     }
 
     /// Writes `text` to the file at `path` at the site.
@@ -143,6 +143,6 @@ impl Site {
     /// line, as a reflector does.
     pub fn answers_ssh(&self, port: crate::Port) -> bool {
         let read = format!("read -r line < /dev/tcp/127.0.0.1/{port} && [[ $line == SSH-2.0-* ]]");
-        self.sh_within(2, &read).run().success
+        self.sh_within(ANSWER_LIMIT, &read).run().success
     }
 }

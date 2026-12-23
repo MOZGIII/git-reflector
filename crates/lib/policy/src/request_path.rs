@@ -39,7 +39,7 @@ impl RequestPath {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid repository path {path:?}: {source}")]
 pub struct ParseError {
-    /// The string.
+    /// The string as it was given, which is what the message quotes.
     pub path: String,
 
     /// What is wrong with it.

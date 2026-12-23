@@ -1,11 +1,13 @@
 //! Tests of how changes apply, and of the messages as JSON.
 
+use mitsein::prelude::*;
+
 /// A transfer by `identity`.
 fn transfer(identity: &str) -> super::Transfer {
     super::Transfer {
         identity: identity.to_owned(),
         peer: "192.0.2.7:50000".parse().unwrap(),
-        service: "git-upload-pack".to_owned(),
+        service: super::GitService::UploadPack,
         repository: "git@github.com:org/repo.git".to_owned(),
         started_at: 1_800_000_000,
         relayed: super::RelayedBytes::default(),
@@ -160,12 +162,12 @@ fn settings_change_as_a_whole() {
         config_file: "/etc/git-reflector/config.toml".to_owned(),
         identities: [("alice".to_owned(), vec!["ssh-ed25519 AAAA".to_owned()])].into(),
         repositories: vec![super::RepositoryRule {
-            identities: vec!["alice".to_owned()],
-            urls: vec!["git@github.com:org/*".to_owned()],
+            identities: Vec1::from_one("alice".to_owned()),
+            urls: Vec1::from_one("git@github.com:org/*".to_owned()),
             upstream_credential: "me".to_owned(),
             fetch: true,
             push: vec![super::PushRule {
-                refs: vec!["*".to_owned()],
+                refs: Vec1::from_one("*".to_owned()),
                 create: true,
                 update: true,
                 delete: false,
@@ -265,7 +267,7 @@ fn a_prompt_opens_and_closes() {
         prompt: super::Prompt {
             identity: "alice".to_owned(),
             peer: "192.0.2.7:50000".parse().unwrap(),
-            service: "git-receive-pack".to_owned(),
+            service: super::GitService::ReceivePack,
             repository: "git@github.com:org/repo.git".to_owned(),
             asked_at: 1_800_000_000,
             expires_at: 1_800_000_060,
@@ -320,4 +322,83 @@ fn a_prompt_opens_and_closes() {
         serde_json::from_str::<super::Change>(&json).unwrap(),
         opened
     );
+}
+
+#[test]
+fn a_credential_is_an_object_with_the_keys_of_its_kind() {
+    let credentials = [
+        (
+            super::Credential::Agent {
+                agent: super::AgentKey::Any,
+            },
+            "{\"agent\":\"*\"}",
+        ),
+        (
+            super::Credential::Agent {
+                agent: super::AgentKey::Fingerprint("SHA256:abc".to_owned()),
+            },
+            "{\"agent\":\"SHA256:abc\"}",
+        ),
+        (
+            super::Credential::KeyFile {
+                key_file: "/etc/gr/key".to_owned(),
+                passphrase_env: None,
+            },
+            "{\"key_file\":\"/etc/gr/key\"}",
+        ),
+        (
+            super::Credential::KeyFile {
+                key_file: "/etc/gr/key".to_owned(),
+                passphrase_env: Some("KEY_PASSPHRASE".to_owned()),
+            },
+            "{\"key_file\":\"/etc/gr/key\",\"passphrase_env\":\"KEY_PASSPHRASE\"}",
+        ),
+    ];
+    for (credential, json) in credentials {
+        assert_eq!(serde_json::to_string(&credential).unwrap(), json);
+        assert_eq!(
+            serde_json::from_str::<super::Credential>(json).unwrap(),
+            credential
+        );
+    }
+    // A list of them is in the settings as it is in a change, which is read from its type on.
+    let settings = super::Settings {
+        upstream_credentials: [(
+            "me".to_owned(),
+            Vec1::from_one(super::Credential::Agent {
+                agent: super::AgentKey::Any,
+            }),
+        )]
+        .into(),
+        ..Default::default()
+    };
+    let change = super::Message::Change(super::RevisedChange {
+        revision: super::Revision(1),
+        change: super::Change::SettingsChanged { settings },
+    });
+    let json = serde_json::to_string(&change).unwrap();
+    assert!(
+        json.ends_with("\"upstream_credentials\":{\"me\":[{\"agent\":\"*\"}]}}}"),
+        "{json}"
+    );
+    assert_eq!(
+        serde_json::from_str::<super::Message>(&json).unwrap(),
+        change
+    );
+}
+
+#[test]
+fn a_git_service_is_the_name_of_its_program() {
+    let services = [
+        (super::GitService::UploadPack, "\"git-upload-pack\""),
+        (super::GitService::UploadArchive, "\"git-upload-archive\""),
+        (super::GitService::ReceivePack, "\"git-receive-pack\""),
+    ];
+    for (service, json) in services {
+        assert_eq!(serde_json::to_string(&service).unwrap(), json);
+        assert_eq!(
+            serde_json::from_str::<super::GitService>(json).unwrap(),
+            service
+        );
+    }
 }

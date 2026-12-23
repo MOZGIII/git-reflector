@@ -49,13 +49,13 @@ pub struct Reflector {
     /// Where it listens.
     pub addr: std::net::SocketAddr,
 
-    /// Its host key.
+    /// The public half of the host key it shows clients.
     pub host_key: ssh_key::PublicKey,
 
-    /// Its audit log.
+    /// The audit log it writes to, kept in memory for a test to read.
     pub audit: crate::MemoryAuditLog,
 
-    /// Its metrics.
+    /// The recorder that counts what it does, for a test to read.
     pub metrics: std::sync::Arc<gr_metrics_prometheus::Recorder>,
 
     /// Its state, as the control API shows it.
@@ -77,7 +77,7 @@ pub struct Reflector {
     params: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Params>>,
 
     /// The server.
-    task: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
+    task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Drop for Reflector {

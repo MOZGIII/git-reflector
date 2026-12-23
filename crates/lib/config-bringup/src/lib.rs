@@ -30,16 +30,15 @@ pub enum LoadError {
     },
 }
 
-/// Makes the policy of `loaded`, as the server does: a configuration whose rules name what
-/// it doesn't have is not one to go by.
+/// Makes the policy of `loaded`: a configuration whose rules name what it doesn't have makes
+/// none, and is not one to go by.
 pub fn check(loaded: gr_config_loader::Loaded) -> Result<Checked, Box<gr_policy_bringup::Error>> {
     let config = &loaded.config;
     let policy = gr_policy_bringup::policy(config, gr_policy_bringup::by_name(config))?;
     Ok(Checked { loaded, policy })
 }
 
-/// Reads the configuration at `config_path`, and checks it: a command that goes by a
-/// configuration goes by one that the server would take.
+/// Reads the configuration at `config_path`, and checks it with [`check`].
 pub fn load(config_path: &std::path::Path) -> Result<Checked, LoadError> {
     let loaded = gr_config_loader::load(config_path)?;
     check(loaded).map_err(|error| LoadError::Invalid {

@@ -52,10 +52,10 @@ const SYSTEM_SID: &str = "S-1-5-18";
 const ADMINISTRATORS_SID: &str = "S-1-5-32-544";
 
 /// Makes the file at `path`, which is there, readable by its owner alone, whatever its
-/// directory would let others do. On Unix a file is made that way to begin with, by its mode,
-/// and this does nothing. On Windows the file's access list is replaced by one for the user
-/// the process runs as, the system and the administrators, with nothing taken from the
-/// directory: `icacls` does it, which every Windows has.
+/// directory would let others do. On Unix this does nothing: a file's privacy there is its
+/// mode, which is set when the file is created. On Windows the file's access list is replaced
+/// by one for the user the process runs as, the system and the administrators, with nothing
+/// taken from the directory: `icacls` does it, which every Windows has.
 pub fn keep_private(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {

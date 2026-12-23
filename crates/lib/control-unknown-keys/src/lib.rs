@@ -12,11 +12,11 @@ pub const KEPT_LIMIT: std::num::NonZeroUsize = std::num::NonZeroUsize::new(32).u
 /// How long a key's line may be for the key to be kept. The longest keys in use, RSA ones of
 /// 16384 bits, take under three thousand characters; what a stranger sends is otherwise only
 /// as short as an SSH packet makes it.
-const KEY_LINE_LIMIT: usize = 8 * 1024;
+const KEY_LINE_LIMIT: std::num::NonZeroUsize = std::num::NonZeroUsize::new(8 * 1024).unwrap();
 
 /// How much of the user name a key was offered with is kept. The server doesn't go by the
 /// name, and a stranger picks its length.
-const USER_NAME_LIMIT: usize = 64;
+const USER_NAME_LIMIT: std::num::NonZeroUsize = std::num::NonZeroUsize::new(64).unwrap();
 
 /// How often at most a key that is offered again becomes a change to the state. A client that
 /// keeps trying offers its key many times a second.
@@ -123,10 +123,10 @@ impl gr_ssh_server::UnknownKeys for UnknownKeys {
             // can't is none anyone could add.
             return;
         };
-        if line.len() > KEY_LINE_LIMIT {
+        if line.len() > KEY_LINE_LIMIT.get() {
             return;
         }
-        let user: String = attempt.user.chars().take(USER_NAME_LIMIT).collect();
+        let user: String = attempt.user.chars().take(USER_NAME_LIMIT.get()).collect();
         let fingerprint = attempt.key.fingerprint(ssh_key::HashAlg::Sha256);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

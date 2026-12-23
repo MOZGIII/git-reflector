@@ -178,7 +178,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
     limits: Limits,
     reports: Reports<Log>,
     shutdown: ShutdownTokens,
-) -> std::io::Result<()> {
+) {
     let Reports {
         audit,
         metrics,
@@ -256,7 +256,6 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
     sessions.close();
     sessions.wait().await;
     tracing::info!("stopped");
-    Ok(())
 }
 
 /// The russh server configuration for each [`gr_ssh_core::KeyExchangePolicy`] setting.

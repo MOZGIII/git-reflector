@@ -9,15 +9,15 @@ gr-config = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-policy = { workspace = true }
 gr-policy-bringup = { workspace = true }
-gr-ssh-client-bringup = { workspace = true }
-gr-ssh-server-bringup = { workspace = true }
 gr-starter-config = { workspace = true }
 
 thiserror = { workspace = true }
 
 [dev-dependencies]
 gr-repo-url = { workspace = true }
+gr-ssh-client-bringup = { workspace = true }
 gr-ssh-client-core = { workspace = true }
+gr-ssh-server-bringup = { workspace = true }
 
 indoc = { workspace = true }
 ssh-key = { workspace = true }

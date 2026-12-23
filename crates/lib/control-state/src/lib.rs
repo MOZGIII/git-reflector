@@ -7,6 +7,8 @@
 //! changes to the snapshot with [`State::apply`] gives the reflector's state at each revision.
 //! A client that sees a revision skipped has lost a change, and asks for a new snapshot.
 
+use mitsein::prelude::*;
+
 #[cfg(test)]
 mod tests;
 
@@ -84,8 +86,7 @@ pub struct State {
     pub settings: Settings,
 
     /// The keys clients offered of late that belong to no identity, for someone to decide
-    /// whether one should. Only so many are kept: a new one pushes the one not seen for the
-    /// longest out.
+    /// whether one should.
     #[serde(default)]
     pub unknown_keys: std::collections::BTreeMap<UnknownKeyId, UnknownKey>,
 
@@ -110,9 +111,8 @@ pub struct Prompt {
     /// The client's address.
     pub peer: std::net::SocketAddr,
 
-    /// The git service asked for, as the program git runs for it: `git-upload-pack` for a
-    /// fetch, `git-receive-pack` for a push.
-    pub service: String,
+    /// The git service asked for, as the program git runs for it.
+    pub service: GitService,
 
     /// The upstream repository, as the policy spells it.
     pub repository: String,
@@ -123,10 +123,27 @@ pub struct Prompt {
     /// When the request stops waiting and is refused, in seconds of Unix time.
     pub expires_at: u64,
 
-    /// Whether a client that answers prompts said it has the prompt. One that no client has
-    /// within a few seconds is closed as unseen: its clients don't take in what they are sent.
+    /// Whether a client that answers prompts said it has the prompt.
     #[serde(default)]
     pub seen: bool,
+}
+
+/// A git service, as the program git runs for it.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub enum GitService {
+    /// What a fetch or a clone asks for.
+    #[serde(rename = "git-upload-pack")]
+    UploadPack,
+
+    /// What `git archive --remote` asks for.
+    #[serde(rename = "git-upload-archive")]
+    UploadArchive,
+
+    /// What a push asks for.
+    #[serde(rename = "git-receive-pack")]
+    ReceivePack,
 }
 
 /// What became of a prompt.
@@ -216,7 +233,7 @@ pub struct Settings {
     /// The lists of upstream credentials, by name, each in the order its credentials are
     /// tried. They name keys, and hold none.
     #[serde(default)]
-    pub upstream_credentials: std::collections::BTreeMap<String, Vec<Credential>>,
+    pub upstream_credentials: std::collections::BTreeMap<String, Vec1<Credential>>,
 }
 
 /// What kind of upstream some repositories are on, and with it how their paths are treated.
@@ -271,8 +288,7 @@ pub enum UpstreamMode {
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 pub struct Host {
-    /// The host's SSH host keys, in OpenSSH form. A host without keys is checked against the
-    /// `known_hosts` file.
+    /// The host's SSH host keys, in OpenSSH form.
     #[serde(default)]
     pub keys: Vec<String>,
 }
@@ -290,23 +306,42 @@ pub enum Case {
     Insensitive,
 }
 
-/// One way the reflector logs in to an upstream: a key the SSH agent holds, or a key file. It
-/// names the key, and holds none.
+/// One way the reflector logs in to an upstream. It names the key, and holds none.
 #[derive(
-    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
-pub struct Credential {
-    /// `*` for any key in the agent, or the `SHA256:` fingerprint of one key.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
+#[serde(untagged)]
+pub enum Credential {
+    /// A key the SSH agent holds.
+    Agent {
+        /// Which of the agent's keys.
+        agent: AgentKey,
+    },
 
-    /// The path of a private key file in OpenSSH form.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key_file: Option<String>,
+    /// A key file.
+    KeyFile {
+        /// The path of a private key file in OpenSSH form.
+        key_file: String,
 
-    /// The name of the environment variable that holds the key file's passphrase.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub passphrase_env: Option<String>,
+        /// The name of the environment variable that holds the key file's passphrase; absent
+        /// for a key file that has none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        passphrase_env: Option<String>,
+    },
+}
+
+/// Which of the keys the SSH agent holds the reflector logs in with.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub enum AgentKey {
+    /// Any key in the agent.
+    #[serde(rename = "*")]
+    Any,
+
+    /// One key, by its `SHA256:` fingerprint.
+    #[serde(untagged)]
+    Fingerprint(String),
 }
 
 /// A rewrite from the path a client asks for to an upstream repository's URL.
@@ -327,11 +362,11 @@ pub struct Rewrite {
 )]
 pub struct RepositoryRule {
     /// The identities the rule is for.
-    pub identities: Vec<String>,
+    pub identities: Vec1<String>,
 
     /// Patterns over the URLs of the repositories the rule is for: it is for a repository that
     /// any of them matches.
-    pub urls: Vec<String>,
+    pub urls: Vec1<String>,
 
     /// The name of the upstream credential list the reflector logs in with.
     pub upstream_credential: String,
@@ -357,7 +392,7 @@ pub struct RepositoryRule {
 )]
 pub struct PushRule {
     /// Globs over the refs; `*` is any ref.
-    pub refs: Vec<String>,
+    pub refs: Vec1<String>,
 
     /// Whether a push may create one of them.
     pub create: bool,
@@ -385,9 +420,8 @@ pub struct Transfer {
     /// The client's address.
     pub peer: std::net::SocketAddr,
 
-    /// The git service asked for, as the program git runs for it: `git-upload-pack` for a
-    /// fetch, `git-receive-pack` for a push.
-    pub service: String,
+    /// The git service asked for, as the program git runs for it.
+    pub service: GitService,
 
     /// The upstream repository, as the policy spells it.
     pub repository: String,
@@ -458,7 +492,7 @@ pub enum Change {
         /// The new transfer's name.
         id: TransferId,
 
-        /// The transfer.
+        /// What the state has under `id` from here on.
         transfer: Transfer,
     },
 
@@ -500,7 +534,7 @@ pub enum Change {
         /// The new prompt's name.
         id: PromptId,
 
-        /// The prompt.
+        /// What the state has under `id` from here on.
         prompt: Prompt,
     },
 
@@ -663,7 +697,7 @@ pub struct Snapshot {
     /// The revision the state is at.
     pub revision: Revision,
 
-    /// The state.
+    /// The whole state, as the changes up to `revision` left it.
     pub state: State,
 }
 
@@ -675,7 +709,7 @@ pub struct RevisedChange {
     /// The state's revision once the change is made.
     pub revision: Revision,
 
-    /// The change.
+    /// What changed between the revision before and this one.
     #[serde(flatten)]
     pub change: Change,
 }

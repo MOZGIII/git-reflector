@@ -15,8 +15,8 @@ pub struct Reflector<'world> {
     /// The file in the world that its log goes to.
     log: String,
 
-    /// The process.
-    process: crate::Held,
+    /// The running `serve`, held for sending it signals and seeing it end.
+    process: crate::process::Handle,
 }
 
 impl<'world> Reflector<'world> {
@@ -42,7 +42,7 @@ impl<'world> Reflector<'world> {
         let serve = "exec \"$0\" --config \"$1\" serve --listen \"$2\" > \"$3\" 2>&1";
         let process = world
             .program("sh")
-            .args(["-c", serve, world.bin_path(), config, &listen, &log])
+            .args(["-c", serve, &world.bin, config, &listen, &log])
             .hold();
         let reflector = Self {
             world,
@@ -99,7 +99,7 @@ impl<'world> Reflector<'world> {
     /// and checks that the client is told only that the upstream couldn't be reached, while
     /// the log has `reason`.
     #[track_caller]
-    pub fn upstream_refused(&self, request: &crate::Run, what: &str, reason: &str) {
+    pub fn upstream_refused(&self, request: &crate::process::Command, what: &str, reason: &str) {
         let before = self.log().len();
         let text = request.denied(what, "couldn't reach the upstream repository");
         assert!(

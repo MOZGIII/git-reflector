@@ -1,11 +1,17 @@
 //! `git-reflector service install`, `status` and `uninstall` against a real systemd, as a user
 //! with a user manager of their own, with and without socket activation.
 
-/// Debian with systemd to boot, and a user `tester` for the service to be of.
-static IMAGE: gr_e2e::Image = gr_e2e::Image::new(
+/// The image of the machines these tests boot.
+static IMAGE: gr_e2e::container::Image = gr_e2e::container::Image::new(
     "git-reflector-e2e-systemd",
     include_str!("../images/systemd.Dockerfile"),
 );
+
+/// The script that says whether the service's metrics answer on their socket.
+const METRICS: &str = include_str!("service-metrics.sh");
+
+/// How long the metrics have to answer, in seconds.
+const METRICS_LIMIT: std::num::NonZeroU32 = std::num::NonZeroU32::new(2).expect("not 0");
 
 /// The service's unit.
 const UNIT: &str = "git-reflector.service";
@@ -34,7 +40,7 @@ const SOCKET_UNITS: [&str; 3] = [
 /// A machine that has booted systemd, with the user's manager up and the starter
 /// configuration written, the control API on in it.
 struct Machine {
-    /// The container.
+    /// Where systemd runs, as the machine's init, and every program of a test.
     container: gr_e2e::Container,
 }
 
@@ -97,7 +103,7 @@ fn boot() -> Option<Machine> {
 
 impl Machine {
     /// `program` with `args` as the user, in reach of their manager.
-    fn as_tester(&self, program: &str, args: &[&str]) -> gr_e2e::Run {
+    fn as_tester(&self, program: &str, args: &[&str]) -> gr_e2e::process::Command {
         let env = ["HOME=/home/tester", "XDG_RUNTIME_DIR=/run/user/1000"];
         self.container
             .program("runuser")
@@ -109,21 +115,21 @@ impl Machine {
 
     /// The binary with `args`, as root, who looks for the control socket where the user's is:
     /// a user that reaches the socket, and isn't the one the reflector runs as.
-    fn as_root_at_the_users_socket(&self, args: &[&str]) -> gr_e2e::Run {
+    fn as_root_at_the_users_socket(&self, args: &[&str]) -> gr_e2e::process::Command {
         self.container
-            .program(gr_e2e::BIN)
+            .program(gr_e2e::container::BIN)
             .env("XDG_RUNTIME_DIR", "/run/user/1000")
             .args(["-c", CONFIG])
             .args(args)
     }
 
     /// The binary with `args`, as the user.
-    fn gr(&self, args: &[&str]) -> gr_e2e::Run {
-        self.as_tester(gr_e2e::BIN, args)
+    fn gr(&self, args: &[&str]) -> gr_e2e::process::Command {
+        self.as_tester(gr_e2e::container::BIN, args)
     }
 
     /// `systemctl --user` with `args`, as the user.
-    fn user_ctl(&self, args: &[&str]) -> gr_e2e::Run {
+    fn user_ctl(&self, args: &[&str]) -> gr_e2e::process::Command {
         self.as_tester("systemctl", &[&["--user"], args].concat())
     }
 
@@ -226,7 +232,7 @@ fn install_runs_the_reflector_as_the_users_service() {
     let unit = machine.container.read(UNIT_FILE);
     let exec = format!(
         "ExecStart=\"{}\" \"--config\" \"{CONFIG}\" \"serve\"",
-        gr_e2e::BIN
+        gr_e2e::container::BIN
     );
     assert!(unit.contains(&exec), "the unit's ExecStart:\n{unit}");
     let enabled = machine.user_ctl(&["is-enabled", UNIT]).run();
@@ -331,13 +337,10 @@ fn with_socket_activation_the_sockets_are_systemds() {
         machine.verifies(UNIT_FILE),
         "systemd finds fault with the service of the sockets"
     );
-    let metrics = indoc::indoc! {r"
-        set -e
-        exec 3<>/dev/tcp/127.0.0.1/9464
-        printf 'GET /metrics HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' >&3
-        grep -q '^git_reflector_build_info' <&3
-    "};
-    let metrics_answer = || machine.container.sh_within(2, metrics).run().success;
+    let metrics_answer = || {
+        let asked = machine.container.sh_within(METRICS_LIMIT, METRICS);
+        asked.run().success
+    };
     assert!(
         gr_e2e::wait_for(metrics_answer),
         "the metrics don't answer on their socket"
@@ -427,7 +430,7 @@ fn paths_said_relative_to_the_configuration_are_whole_in_the_units() {
     machine.edit_config("s|^control_socket = true$|control_socket = \"run/control.sock\"|");
     let install = format!(
         "cd {dir} && exec {} --config config.toml service install --socket-activation",
-        gr_e2e::BIN
+        gr_e2e::container::BIN
     );
     machine
         .as_tester("bash", &["-c", &install])
@@ -505,7 +508,7 @@ fn a_socket_handed_down_by_something_else_is_served_on() {
     let handing = [
         "-l",
         "127.0.0.1:2223",
-        gr_e2e::BIN,
+        gr_e2e::container::BIN,
         "--config",
         CONFIG,
         "serve",

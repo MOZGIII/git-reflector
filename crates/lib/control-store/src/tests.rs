@@ -12,7 +12,7 @@ fn started(id: u64) -> gr_control_state::Change {
         transfer: gr_control_state::Transfer {
             identity: "alice".to_owned(),
             peer: "192.0.2.7:50000".parse().unwrap(),
-            service: "git-upload-pack".to_owned(),
+            service: gr_control_state::GitService::UploadPack,
             repository: "git@github.com:org/repo.git".to_owned(),
             started_at: 1_800_000_000,
             relayed: gr_control_state::RelayedBytes::default(),

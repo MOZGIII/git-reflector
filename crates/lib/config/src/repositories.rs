@@ -7,12 +7,12 @@ use mitsein::prelude::*;
 /// which are `Inclusion`. It is the second if it has the key `include`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(
-    from = "gr_serde_key_or::KeyOr<IncludeKey, Inclusion, Box<Repository>>",
+    from = "gr_serde_key_or::KeyOr<IncludeKey, Inclusion, Box<Rule>>",
     bound(deserialize = "Inclusion: serde::Deserialize<'de>")
 )]
-pub enum RepositoryEntry<Inclusion = RepositoriesInclude> {
+pub enum Entry<Inclusion = Include> {
     /// An access rule.
-    Rule(Box<Repository>),
+    Rule(Box<Rule>),
 
     /// The rules of other files, which go where this entry is.
     Include(Inclusion),
@@ -26,10 +26,10 @@ impl gr_serde_key_or::Key for IncludeKey {
     const KEY: &'static str = "include";
 }
 
-impl<Inclusion> From<gr_serde_key_or::KeyOr<IncludeKey, Inclusion, Box<Repository>>>
-    for RepositoryEntry<Inclusion>
+impl<Inclusion> From<gr_serde_key_or::KeyOr<IncludeKey, Inclusion, Box<Rule>>>
+    for Entry<Inclusion>
 {
-    fn from(read: gr_serde_key_or::KeyOr<IncludeKey, Inclusion, Box<Repository>>) -> Self {
+    fn from(read: gr_serde_key_or::KeyOr<IncludeKey, Inclusion, Box<Rule>>) -> Self {
         match read.value {
             gr_serde_key_or::Either::Key(include) => Self::Include(include),
             gr_serde_key_or::Either::Otherwise(rule) => Self::Rule(rule),
@@ -40,16 +40,15 @@ impl<Inclusion> From<gr_serde_key_or::KeyOr<IncludeKey, Inclusion, Box<Repositor
 /// What an entry of `repositories` that includes files holds as it is written: their names.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(transparent)]
-pub struct RepositoriesInclude {
-    /// The files.
+pub struct Include {
+    /// The files to include, as the entry names them: relative to the file the entry is in.
     pub include: gr_serde_one_or_many::OneOrMany<crate::PathText>,
 }
 
 /// What an entry of `repositories` that includes files holds once they are read: what each
-/// holds, in their order. Reading them is not for the types that hold what a file says, so
-/// whoever reads the configuration file makes these of its [`RepositoriesInclude`]s.
+/// holds, in their order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IncludedRepositories(pub Vec1<FromFile<Vec<RepositoryEntry<IncludedRepositories>>>>);
+pub struct Included(pub Vec1<FromFile<Vec<Entry<Included>>>>);
 
 /// What a file holds, with the file it is from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +56,7 @@ pub struct FromFile<Held> {
     /// The file, by its whole path.
     pub path: std::path::PathBuf,
 
-    /// What it holds.
+    /// What was made of its content.
     pub held: Held,
 }
 
@@ -65,17 +64,17 @@ pub struct FromFile<Held> {
 /// nothing else.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RepositoriesFile {
+pub struct File {
     /// The rules, in order.
     #[serde(default)]
-    pub repositories: Vec<RepositoryEntry>,
+    pub repositories: Vec<Entry>,
 }
 
 /// An access rule: who may use which repositories how, with which upstream credentials.
 /// What it names, the identities, the credential list and the push presets, are names.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(try_from = "Keys")]
-pub struct Repository {
+pub struct Rule {
     /// The identities the rule is for.
     pub identities: Vec1<gr_policy::IdentityName>,
 
@@ -134,14 +133,14 @@ pub enum PushPart {
 #[serde(deny_unknown_fields)]
 struct Keys {
     /// The identities the rule is for.
-    identities: Vec1<crate::Parsed<gr_policy::IdentityName>>,
+    identities: Vec1<gr_serde_parsed::Parsed<gr_policy::IdentityName>>,
 
     /// The patterns. One is written as itself, and the key can then be `url`.
     #[serde(alias = "url")]
-    urls: gr_serde_one_or_many::OneOrMany<crate::Parsed<gr_repo_url::Pattern>>,
+    urls: gr_serde_one_or_many::OneOrMany<gr_serde_parsed::Parsed<gr_repo_url::Pattern>>,
 
     /// The name of the upstream credential list.
-    upstream_credential: crate::Parsed<crate::credential::Name>,
+    upstream_credential: gr_serde_parsed::Parsed<crate::credential::Name>,
 
     /// Whether the identities may fetch; they may if absent.
     fetch: Option<bool>,
@@ -163,7 +162,7 @@ type PushForms = gr_serde_shaped::Shaped<bool, gr_serde_shaped::No, Vec1<PushPar
 /// push may do to refs if not.
 type PushEntryForms = gr_serde_shaped::Shaped<
     gr_serde_shaped::No,
-    crate::Parsed<gr_policy::RefGlob>,
+    gr_serde_parsed::Parsed<gr_policy::RefGlob>,
     gr_serde_shaped::No,
     gr_serde_key_or::KeyOr<PresetKey, String, PushRuleKeys>,
 >;
@@ -190,7 +189,7 @@ struct PresetRef {
 #[serde(deny_unknown_fields)]
 struct PushRuleKeys {
     /// Globs over ref names.
-    refs: Vec1<crate::Parsed<gr_policy::RefGlob>>,
+    refs: Vec1<gr_serde_parsed::Parsed<gr_policy::RefGlob>>,
 
     /// Whether a push may create a ref; it may if absent.
     create: Option<bool>,
@@ -210,7 +209,7 @@ struct PushRuleKeys {
 
 /// What is wrong with an access rule, as its keys say it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum RepositoryError {
+pub enum RuleError {
     /// The rule allows neither fetching nor any push.
     #[error("the rule allows nothing: it has `fetch = false` and no `push`")]
     AllowsNothing,
@@ -222,10 +221,6 @@ pub enum PushError {
     /// `write` is set next to one of the two it stands for.
     #[error("`write` says both `create` and `update`: set it, or them")]
     WriteAndItsParts,
-
-    /// The entry of a preset names a preset.
-    #[error("a preset's entries name no other preset")]
-    PresetInPreset,
 
     /// `readonly` is on next to a key that says what a push may do.
     #[error(
@@ -242,8 +237,8 @@ pub enum PushError {
     AllowsNothing,
 }
 
-impl TryFrom<Keys> for Repository {
-    type Error = RepositoryError;
+impl TryFrom<Keys> for Rule {
+    type Error = RuleError;
 
     fn try_from(keys: Keys) -> Result<Self, Self::Error> {
         let push = match keys.push {
@@ -261,7 +256,7 @@ impl TryFrom<Keys> for Repository {
             (true, None) => Allows::Fetch,
             (true, Some(push)) => Allows::FetchAndPush(push),
             (false, Some(push)) => Allows::Push(push),
-            (false, None) => return Err(RepositoryError::AllowsNothing),
+            (false, None) => return Err(RuleError::AllowsNothing),
         };
         let identities = keys.identities.into_iter1().map(|name| name.0);
         let urls = keys.urls.0.into_iter1().map(|url| url.0);
@@ -325,41 +320,46 @@ fn push_part(entry: PushEntryForms) -> Result<PushPart, PushError> {
 
 /// What may be pushed, under the names rules refer to it by: each a list of refs with what a
 /// push may do to them, as a rule's `push` is one, and none of them naming another.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
-#[serde(from = "std::collections::BTreeMap<String, Vec1<PresetEntry>>")]
-pub struct PushPresets(std::collections::BTreeMap<String, Vec1<gr_policy::access::PushRule>>);
+pub type PushPresets = std::collections::BTreeMap<String, Vec1<gr_policy::access::PushRule>>;
 
 /// An entry of a push preset as it is read: refs with what a push may do to them.
 #[derive(serde::Deserialize)]
 #[serde(try_from = "PushEntryForms")]
 struct PresetEntry(gr_policy::access::PushRule);
 
+/// What is wrong with an entry of a push preset.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+enum PresetEntryError {
+    /// It is wrong as an entry of `push` is.
+    #[error(transparent)]
+    Push(#[from] PushError),
+
+    /// It names a preset.
+    #[error("a preset's entries name no other preset")]
+    NamesPreset,
+}
+
 impl TryFrom<PushEntryForms> for PresetEntry {
-    type Error = PushError;
+    type Error = PresetEntryError;
 
     fn try_from(entry: PushEntryForms) -> Result<Self, Self::Error> {
         match push_part(entry)? {
             PushPart::Rule(rule) => Ok(Self(rule)),
             // A preset is made of entries of its own, and names no other.
-            PushPart::Preset(_) => Err(PushError::PresetInPreset),
+            PushPart::Preset(_) => Err(PresetEntryError::NamesPreset),
         }
     }
 }
 
-impl From<std::collections::BTreeMap<String, Vec1<PresetEntry>>> for PushPresets {
-    fn from(read: std::collections::BTreeMap<String, Vec1<PresetEntry>>) -> Self {
-        let presets = read.into_iter().map(|(name, entries)| {
-            let rules = entries.into_iter1().map(|entry| entry.0);
-            (name, rules.collect1())
-        });
-        Self(presets.collect())
-    }
-}
-
-impl std::ops::Deref for PushPresets {
-    type Target = std::collections::BTreeMap<String, Vec1<gr_policy::access::PushRule>>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
+/// Reads `push_presets`: each name with its entries.
+pub fn push_presets<'de, Deserializer: serde::Deserializer<'de>>(
+    deserializer: Deserializer,
+) -> Result<PushPresets, Deserializer::Error> {
+    type Read = std::collections::BTreeMap<String, Vec1<PresetEntry>>;
+    let read = <Read as serde::Deserialize>::deserialize(deserializer)?;
+    let presets = read.into_iter().map(|(name, entries)| {
+        let rules = entries.into_iter1().map(|entry| entry.0);
+        (name, rules.collect1())
+    });
+    Ok(presets.collect())
 }

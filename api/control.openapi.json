@@ -34,15 +34,15 @@
     "/state/stream": {
       "get": {
         "summary": "The state, then every change to it",
-        "description": "A response that stays open, with one JSON message to a line: first a snapshot of the whole state at some revision, then every change, each with the revision it takes the state to, one more than the one before. Applying the changes to the snapshot in order gives the reflector's state. The response ends when the reflector stops, or when the client has fallen too far behind; a client that sees it end, or sees a revision skipped, asks again and starts from the new snapshot.",
+        "description": "A response that stays open, with one JSON message to a line: first a snapshot of the whole state at some revision, then every change, each with the revision it takes the state to, one more than the one before. Applying the changes to the snapshot in order gives the reflector's state. The response ends when the reflector stops, or when the client has fallen too far behind; a client that sees it end, or sees a revision skipped, asks again and starts from the new snapshot. A client that answers prompts says so with `prompts=true`: for as long as a stream that says so is open, requests that are to be confirmed become prompts and wait for an answer; with none open, they are refused at once. Such a client says of each prompt that it has it, with `seePrompt`.",
         "operationId": "followState",
         "parameters": [
           {
             "in": "query",
             "name": "prompts",
-            "description": "Whether the client answers prompts. For as long as a stream that says so is open,\nrequests that are to be confirmed become prompts; with none, they are refused at\nonce. Such a client says of each prompt that it has it, at [`PROMPT_SEEN_PATH`]: a\nprompt no client says that of is closed within seconds.",
+            "description": "Whether the client answers prompts.",
             "schema": {
-              "description": "Whether the client answers prompts. For as long as a stream that says so is open,\nrequests that are to be confirmed become prompts; with none, they are refused at\nonce. Such a client says of each prompt that it has it, at [`PROMPT_SEEN_PATH`]: a\nprompt no client says that of is closed within seconds.",
+              "description": "Whether the client answers prompts.",
               "type": "boolean",
               "default": false
             },
@@ -255,12 +255,26 @@
   },
   "components": {
     "schemas": {
+      "AgentKey": {
+        "description": "Which of the keys the SSH agent holds the reflector logs in with.",
+        "anyOf": [
+          {
+            "description": "Any key in the agent.",
+            "type": "string",
+            "const": "*"
+          },
+          {
+            "description": "One key, by its `SHA256:` fingerprint.",
+            "type": "string"
+          }
+        ]
+      },
       "AnswerPrompt": {
         "description": "The body of a request that answers a prompt.",
         "type": "object",
         "properties": {
           "answer": {
-            "description": "The answer.",
+            "description": "Whether the prompt's request goes ahead.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/PromptAnswer"
@@ -289,31 +303,46 @@
         ]
       },
       "Credential": {
-        "description": "One way the reflector logs in to an upstream: a key the SSH agent holds, or a key file. It\nnames the key, and holds none.",
-        "type": "object",
-        "properties": {
-          "agent": {
-            "description": "`*` for any key in the agent, or the `SHA256:` fingerprint of one key.",
-            "type": [
-              "string",
-              "null"
+        "description": "One way the reflector logs in to an upstream. It names the key, and holds none.",
+        "anyOf": [
+          {
+            "description": "A key the SSH agent holds.",
+            "type": "object",
+            "properties": {
+              "agent": {
+                "description": "Which of the agent's keys.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentKey"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "agent"
             ]
           },
-          "key_file": {
-            "description": "The path of a private key file in OpenSSH form.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "passphrase_env": {
-            "description": "The name of the environment variable that holds the key file's passphrase.",
-            "type": [
-              "string",
-              "null"
+          {
+            "description": "A key file.",
+            "type": "object",
+            "properties": {
+              "key_file": {
+                "description": "The path of a private key file in OpenSSH form.",
+                "type": "string"
+              },
+              "passphrase_env": {
+                "description": "The name of the environment variable that holds the key file's passphrase; absent\nfor a key file that has none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "key_file"
             ]
           }
-        }
+        ]
       },
       "Ending": {
         "description": "How a transfer ended.",
@@ -463,6 +492,26 @@
           "error"
         ]
       },
+      "GitService": {
+        "description": "A git service, as the program git runs for it.",
+        "oneOf": [
+          {
+            "description": "What a fetch or a clone asks for.",
+            "type": "string",
+            "const": "git-upload-pack"
+          },
+          {
+            "description": "What `git archive --remote` asks for.",
+            "type": "string",
+            "const": "git-upload-archive"
+          },
+          {
+            "description": "What a push asks for.",
+            "type": "string",
+            "const": "git-receive-pack"
+          }
+        ]
+      },
       "GitSuffix": {
         "description": "Whether a `.git` suffix tells two repositories apart on an upstream.",
         "oneOf": [
@@ -483,7 +532,7 @@
         "type": "object",
         "properties": {
           "keys": {
-            "description": "The host's SSH host keys, in OpenSSH form. A host without keys is checked against the\n`known_hosts` file.",
+            "description": "The host's SSH host keys, in OpenSSH form.",
             "type": "array",
             "default": [],
             "items": {
@@ -556,13 +605,17 @@
             "type": "string"
           },
           "seen": {
-            "description": "Whether a client that answers prompts said it has the prompt. One that no client has\nwithin a few seconds is closed as unseen: its clients don't take in what they are sent.",
+            "description": "Whether a client that answers prompts said it has the prompt.",
             "type": "boolean",
             "default": false
           },
           "service": {
-            "description": "The git service asked for, as the program git runs for it: `git-upload-pack` for a\nfetch, `git-receive-pack` for a push.",
-            "type": "string"
+            "description": "The git service asked for, as the program git runs for it.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GitService"
+              }
+            ]
           }
         },
         "required": [
@@ -653,7 +706,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "minItems": 1
           },
           "update": {
             "description": "Whether a push may move one of them.",
@@ -709,7 +763,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "minItems": 1
           },
           "push": {
             "description": "What the identities may push, in order: the first entry that is for a ref says what a\npush may do to it, and a ref that none is for may not be pushed to. Empty if they may\npush nothing.",
@@ -728,7 +783,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "minItems": 1
           }
         },
         "required": [
@@ -765,7 +821,7 @@
                 ]
               },
               "transfer": {
-                "description": "The transfer.",
+                "description": "What the state has under `id` from here on.",
                 "allOf": [
                   {
                     "$ref": "#/components/schemas/Transfer"
@@ -902,7 +958,7 @@
                 ]
               },
               "prompt": {
-                "description": "The prompt.",
+                "description": "What the state has under `id` from here on.",
                 "allOf": [
                   {
                     "$ref": "#/components/schemas/Prompt"
@@ -1091,7 +1147,8 @@
               "type": "array",
               "items": {
                 "$ref": "#/components/schemas/Credential"
-              }
+              },
+              "minItems": 1
             },
             "default": {}
           },
@@ -1130,7 +1187,7 @@
             ]
           },
           "state": {
-            "description": "The state.",
+            "description": "The whole state, as the changes up to `revision` left it.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/State"
@@ -1181,7 +1238,7 @@
             }
           },
           "unknown_keys": {
-            "description": "The keys clients offered of late that belong to no identity, for someone to decide\nwhether one should. Only so many are kept: a new one pushes the one not seen for the\nlongest out.",
+            "description": "The keys clients offered of late that belong to no identity, for someone to decide\nwhether one should.",
             "type": "object",
             "additionalProperties": {
               "$ref": "#/components/schemas/UnknownKey"
@@ -1198,7 +1255,7 @@
         "type": "object",
         "properties": {
           "prompts": {
-            "description": "Whether the client answers prompts. For as long as a stream that says so is open,\nrequests that are to be confirmed become prompts; with none, they are refused at\nonce. Such a client says of each prompt that it has it, at [`PROMPT_SEEN_PATH`]: a\nprompt no client says that of is closed within seconds.",
+            "description": "Whether the client answers prompts.",
             "type": "boolean",
             "default": false
           }
@@ -1229,8 +1286,12 @@
             "type": "string"
           },
           "service": {
-            "description": "The git service asked for, as the program git runs for it: `git-upload-pack` for a\nfetch, `git-receive-pack` for a push.",
-            "type": "string"
+            "description": "The git service asked for, as the program git runs for it.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GitService"
+              }
+            ]
           },
           "started_at": {
             "description": "When the transfer started, in seconds of Unix time.",

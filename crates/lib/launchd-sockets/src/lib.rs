@@ -12,7 +12,7 @@ use std::os::fd::FromRawFd as _;
 #[derive(Debug, thiserror::Error)]
 #[error("taking the sockets launchd has as {name:?}: {error}")]
 pub struct ActivateError {
-    /// The name.
+    /// What the sockets were asked for as: their name in the job's `Sockets`.
     pub name: String,
 
     /// What launchd answered.

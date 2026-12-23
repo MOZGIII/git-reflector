@@ -10,7 +10,7 @@
 
 /// What names the key that tells the two apart.
 pub trait Key {
-    /// The key.
+    /// The key's name, as a file writes it.
     const KEY: &'static str;
 }
 
@@ -21,7 +21,7 @@ pub struct KeyOr<Named, Value, Otherwise> {
     /// The one it is.
     pub value: Either<Value, Otherwise>,
 
-    /// The key.
+    /// Which key tells the two apart: it is in the type alone.
     key: std::marker::PhantomData<Named>,
 }
 
@@ -107,7 +107,7 @@ struct Rest<Named, Table> {
     /// The table, at the first key's value.
     table: Table,
 
-    /// The key.
+    /// Which key is refused among the rest: it is in the type alone.
     key: std::marker::PhantomData<Named>,
 }
 
@@ -180,7 +180,7 @@ mod tests {
             let error = entry(mixed).unwrap_err().to_string();
             assert!(error.contains(alone), "{error}");
         }
-        // Otherwise it it is the other, and what is wrong is said where it is.
+        // Otherwise it is the other, and what is wrong is said where it is.
         let error = entry("numbers = [1, 256]").unwrap_err().to_string();
         assert!(error.contains("line 1, column 15"), "{error}");
         // A table of nothing is the one without.

@@ -1,5 +1,6 @@
-//! Loading the reflector's configuration: finding the file, parsing it into
-//! [`gr_config::FileConfig`] in the format its extension names, and checking it.
+//! Loading the reflector's configuration: finding the file, reading it as a
+//! [`gr_config::FileConfig`] in the format its extension names, and reading the files it
+//! includes into it.
 
 pub mod edit;
 
@@ -253,10 +254,10 @@ pub enum LoadError {
     /// The file couldn't be read.
     #[error("reading {}: {error}", path.display())]
     Read {
-        /// The file.
+        /// The configuration file that was to be read.
         path: std::path::PathBuf,
 
-        /// Why.
+        /// What the file system said.
         error: std::io::Error,
     },
 
@@ -268,7 +269,23 @@ pub enum LoadError {
 /// Why a file that a configuration file includes, itself or through others, couldn't be had.
 #[derive(Debug, thiserror::Error)]
 pub enum IncludeError {
-    /// The included file couldn't be read.
+    /// The included file couldn't be read, or doesn't hold what one holds.
+    #[error(transparent)]
+    File(#[from] ReadIncludedError),
+
+    /// The files include each other in a way they may not.
+    #[error(transparent)]
+    Walk(#[from] gr_config_build::include_repositories::Error),
+
+    /// Files that are included were left unread.
+    #[error(transparent)]
+    Unfinished(#[from] gr_config_build::include_repositories::UnfinishedError),
+}
+
+/// Why one file that is included couldn't be read as one.
+#[derive(Debug, thiserror::Error)]
+pub enum ReadIncludedError {
+    /// The file couldn't be read.
     #[error(
         "reading {}, which {} includes at repositories[{index}]: {error}",
         file.display(),
@@ -278,21 +295,17 @@ pub enum IncludeError {
         /// The file the `include` is in.
         path: std::path::PathBuf,
 
-        /// The place of the entry there.
+        /// The place there, counted from 0, of the entry that includes the file.
         index: usize,
 
         /// The included file.
         file: std::path::PathBuf,
 
-        /// Why.
+        /// What the file system said.
         error: std::io::Error,
     },
 
-    /// The files include each other in a way they may not.
-    #[error(transparent)]
-    Walk(#[from] gr_config_build::IncludeError),
-
-    /// What the included file holds isn't access rules as they are written.
+    /// What the file holds isn't access rules as they are written.
     #[error(transparent)]
     Parse(#[from] ParseTextError),
 }
@@ -318,14 +331,14 @@ pub enum ParseTextError {
         path.display()
     )]
     UnknownFormat {
-        /// The file.
+        /// The file whose name ends in none of the extensions that are known.
         path: std::path::PathBuf,
     },
 
     /// The text isn't of the configuration's shape.
     #[error("{}: {error}", path.display())]
     Parse {
-        /// The file.
+        /// The file whose text is wrong.
         path: std::path::PathBuf,
 
         /// What is wrong with it.
@@ -337,7 +350,7 @@ pub enum ParseTextError {
 /// what tells where its paths lead.
 #[derive(Debug, Clone)]
 pub struct Loaded {
-    /// The configuration.
+    /// What the file and the files it includes say, as one configuration.
     pub config: gr_config::Config,
 
     /// Where the paths it names lead: relative ones to the file's directory, and `~/` to the
@@ -437,18 +450,18 @@ fn identity(path: &std::path::Path) -> std::path::PathBuf {
 /// Reads the file at `path`, which a walk wants and `identity` tells from others, in the
 /// format its extension names.
 fn read_wanted(
-    wanted: &gr_config_build::Wanted,
+    wanted: &gr_config_build::include_repositories::Wanted,
     path: &std::path::Path,
     identity: &std::path::Path,
-) -> Result<gr_config_build::Read, IncludeError> {
-    let text = std::fs::read_to_string(path).map_err(|error| IncludeError::Read {
+) -> Result<gr_config_build::include_repositories::Read, ReadIncludedError> {
+    let text = std::fs::read_to_string(path).map_err(|error| ReadIncludedError::Read {
         path: wanted.from.clone(),
         index: wanted.index,
         file: path.to_owned(),
         error,
     })?;
-    let held: gr_config::repositories::RepositoriesFile = parse_as(path, &text)?;
-    Ok(gr_config_build::Read {
+    let held: gr_config::repositories::File = parse_as(path, &text)?;
+    Ok(gr_config_build::include_repositories::Read {
         path: path.to_owned(),
         identity: identity.to_owned(),
         entries: held.repositories,
@@ -456,7 +469,7 @@ fn read_wanted(
 }
 
 /// Reads `text` as the content of the configuration file at `path`, in the format its
-/// extension names, without checking it. The files it includes are not read.
+/// extension names. The files it includes are not read.
 pub fn parse_text(
     path: &std::path::Path,
     text: &str,

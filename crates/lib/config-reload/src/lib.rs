@@ -331,7 +331,7 @@ mod tests {
 
     /// A reload that reads one file, and reports the port in it if it holds one.
     struct FileReload {
-        /// The file.
+        /// The file it reads and watches.
         path: std::path::PathBuf,
 
         /// Where the port of each reload goes.

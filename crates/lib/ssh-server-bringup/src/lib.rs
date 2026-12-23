@@ -89,13 +89,12 @@ pub struct Started {
     /// was 0.
     pub addr: std::net::SocketAddr,
 
-    /// Where the server gets its parameters. New ones apply to the connections accepted after
-    /// them.
+    /// Where the server gets its parameters. [`gr_ssh_server::Params`] says when new ones
+    /// apply.
     pub params: tokio::sync::watch::Sender<std::sync::Arc<gr_ssh_server::Params>>,
 
-    /// The server's task. It ends once the server was told to stop and every connection has
-    /// ended.
-    pub task: tokio::task::JoinHandle<std::io::Result<()>>,
+    /// The server's task, which runs [`gr_ssh_server::serve_on`].
+    pub task: tokio::task::JoinHandle<()>,
 }
 
 /// The server couldn't listen on its address.

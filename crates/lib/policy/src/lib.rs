@@ -229,7 +229,8 @@ impl<Credential> Policy<Credential> {
         &self,
         request: &RequestPath,
     ) -> Result<gr_repo_url::Url, rewrite::ResolveError> {
-        let repo = crate::rewrite::resolve(&self.rewrites, request)?;
+        let repo = crate::rewrite::resolve(&self.rewrites, request)
+            .ok_or_else(|| rewrite::ResolveError::NoRewrite(request.as_str().to_owned()))?;
         // A repository on an upstream of no known kind is none the rules can be held to.
         if self.match_options(&repo).is_none() {
             return Err(rewrite::ResolveError::UnknownUpstream(repo));

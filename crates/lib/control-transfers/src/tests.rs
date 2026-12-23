@@ -30,7 +30,7 @@ fn a_transfer_is_in_the_state_from_its_start_to_its_end() {
     let (id, transfer) = state.transfers.iter().next().unwrap();
     assert_eq!(*id, gr_control_state::TransferId(1));
     assert_eq!(transfer.identity, "alice");
-    assert_eq!(transfer.service, "git-upload-pack");
+    assert_eq!(transfer.service, gr_control_state::GitService::UploadPack);
     assert_eq!(transfer.repository, "git@github.com:org/repo.git");
     assert!(transfer.started_at > 1_700_000_000);
 

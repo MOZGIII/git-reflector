@@ -34,8 +34,8 @@ pub enum AccessError {
     UnknownIdentity(gr_policy::IdentityName),
 
     /// The rule names a credential list there is none of.
-    #[error("unknown upstream_credential {0:?}: define it under [upstream_credentials]")]
-    UnknownCredential(String),
+    #[error("unknown upstream_credential {:?}: define it under [upstream_credentials]", .0.as_str())]
+    UnknownCredential(gr_config::credential::Name),
 
     /// `push` names a preset the configuration doesn't have.
     #[error("push: there is no push preset {0:?}")]
@@ -47,7 +47,7 @@ pub enum AccessError {
         /// The entry's place in the list, counted from 0.
         index: usize,
 
-        /// The name.
+        /// The name of the preset that isn't there.
         name: String,
     },
 
@@ -112,7 +112,7 @@ pub fn by_name(
 
 /// The access rule `rule` says, with what it names looked up in `config`.
 fn access<Credential>(
-    rule: &gr_config::repositories::Repository,
+    rule: &gr_config::repositories::Rule,
     config: &gr_config::Config,
     credential: &mut impl FnMut(&gr_config::credential::Name) -> Option<Credential>,
 ) -> Result<gr_policy::access::Rule<Credential>, AccessError> {
@@ -121,7 +121,7 @@ fn access<Credential>(
         return Err(AccessError::UnknownIdentity(unknown.clone()));
     }
     let Some(upstream_credential) = credential(&rule.upstream_credential) else {
-        let name = rule.upstream_credential.to_string();
+        let name = rule.upstream_credential.clone();
         return Err(AccessError::UnknownCredential(name));
     };
     let preset = |name: &String| config.push_presets.get(name).cloned();

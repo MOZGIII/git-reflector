@@ -9,7 +9,6 @@ gr-metrics-http = { workspace = true }
 gr-metrics-prometheus = { workspace = true }
 
 hyper = { workspace = true }
-
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt"] }
 tracing = { workspace = true }

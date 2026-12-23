@@ -218,7 +218,7 @@ async fn a_transfer_is_in_the_state_and_one_is_terminated_alone() {
     let state = reflector.state.snapshot().state;
     let transfer = &state.transfers[&first_id];
     assert_eq!(transfer.identity, "alice");
-    assert_eq!(transfer.service, "git-upload-pack");
+    assert_eq!(transfer.service, gr_control_state::GitService::UploadPack);
     assert!(transfer.repository.ends_with("/srv/repo"), "{transfer:?}");
     // A request the policy refuses is no transfer.
     let refused = alice.run("git-upload-pack '/nowhere/x'", b"").await;
@@ -385,7 +385,7 @@ async fn a_request_that_is_to_be_confirmed_waits_for_its_answer() {
                 .await
                 .expect("the request never asked");
             assert_eq!(prompt.identity, "alice");
-            assert_eq!(prompt.service, "git-receive-pack");
+            assert_eq!(prompt.service, gr_control_state::GitService::ReceivePack);
             assert!(prompt.repository.ends_with("/srv/confirmed"), "{prompt:?}");
             // While it waits, it is no transfer, and the upstream hasn't heard of it.
             assert!(reflector.state.snapshot().state.transfers.is_empty());

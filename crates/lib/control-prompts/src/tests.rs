@@ -72,7 +72,7 @@ async fn a_prompt_waits_in_the_state_for_its_answer() {
             let id = opened(&store).await;
             let prompt = store.snapshot().state.prompts[&id].clone();
             assert_eq!(prompt.identity, "alice");
-            assert_eq!(prompt.service, "git-receive-pack");
+            assert_eq!(prompt.service, gr_control_state::GitService::ReceivePack);
             assert_eq!(prompt.expires_at, prompt.asked_at + 60);
             prompts.answer(id, allow).unwrap();
             // The first answer is the answer.

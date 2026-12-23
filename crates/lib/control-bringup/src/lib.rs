@@ -1,6 +1,8 @@
 //! Bringup for the control API: the reflector's state, what puts the server's transfers in it,
 //! the settings as the state shows them, and the local socket the API is served on.
 
+use mitsein::prelude::*;
+
 /// The control API, as it runs.
 #[derive(Debug)]
 pub struct Started {
@@ -131,8 +133,8 @@ pub fn settings<Credential>(
     named: impl Fn(&Credential) -> String,
 ) -> gr_control_state::Settings {
     let rule = |rule: &gr_policy::access::Rule<Credential>| gr_control_state::RepositoryRule {
-        identities: rule.identities.iter().map(ToString::to_string).collect(),
-        urls: rule.urls.iter().map(ToString::to_string).collect(),
+        identities: rule.identities.iter1().map(ToString::to_string).collect1(),
+        urls: rule.urls.iter1().map(ToString::to_string).collect1(),
         upstream_credential: named(&rule.upstream_credential),
         fetch: rule.allows.fetch(),
         push: shown_push(rule.allows.push()),
@@ -176,9 +178,9 @@ pub fn settings<Credential>(
             .iter()
             .map(|(name, list)| {
                 let list = list
-                    .iter()
+                    .iter1()
                     .map(|credential| shown_credential(credential, bases));
-                (name.to_string(), list.collect())
+                (name.to_string(), list.collect1())
             })
             .collect(),
     }
@@ -198,10 +200,11 @@ fn shown_push(push: gr_policy::access::Pushing<'_>) -> Vec<gr_control_state::Pus
     };
     let shown = rules.0.iter().map(|rule| gr_control_state::PushRule {
         refs: match &rule.refs {
-            gr_policy::access::RefFilter::Any => vec!["*".to_owned()],
-            gr_policy::access::RefFilter::Matching(globs) => {
-                globs.iter().map(|glob| glob.as_str().to_owned()).collect()
-            }
+            gr_policy::access::RefFilter::Any => Vec1::from_one("*".to_owned()),
+            gr_policy::access::RefFilter::Matching(globs) => globs
+                .iter1()
+                .map(|glob| glob.as_str().to_owned())
+                .collect1(),
         },
         create: rule.pushes.allows(gr_policy::access::RefChange::Create),
         update: rule.pushes.allows(gr_policy::access::RefChange::Update),
@@ -235,29 +238,30 @@ fn shown_credential(
     bases: &gr_config::Bases,
 ) -> gr_control_state::Credential {
     match credential {
-        gr_ssh_client_core::Credential::Agent(key) => gr_control_state::Credential {
-            agent: Some(match key {
-                gr_ssh_client_core::AgentKeySelector::Any => "*".to_owned(),
+        gr_ssh_client_core::Credential::Agent(key) => gr_control_state::Credential::Agent {
+            agent: match key {
+                gr_ssh_client_core::AgentKeySelector::Any => gr_control_state::AgentKey::Any,
                 gr_ssh_client_core::AgentKeySelector::Fingerprint(fingerprint) => {
-                    fingerprint.to_string()
+                    gr_control_state::AgentKey::Fingerprint(fingerprint.to_string())
                 }
-            }),
-            key_file: None,
-            passphrase_env: None,
+            },
         },
-        gr_ssh_client_core::Credential::KeyFile(key_file) => gr_control_state::Credential {
-            agent: None,
-            key_file: Some(bases.resolve(&key_file.path).display().to_string()),
-            passphrase_env: key_file
-                .passphrase_env
-                .as_ref()
-                .map(|name| name.as_str().to_owned()),
-        },
+        gr_ssh_client_core::Credential::KeyFile(key_file) => {
+            gr_control_state::Credential::KeyFile {
+                key_file: bases.resolve(&key_file.path).display().to_string(),
+                passphrase_env: key_file
+                    .passphrase_env
+                    .as_ref()
+                    .map(|name| name.as_str().to_owned()),
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use mitsein::prelude::*;
+
     #[tokio::test]
     async fn the_state_has_the_settings_from_the_start() {
         let dir = std::env::temp_dir().join(format!("gr-control-bringup-{}", std::process::id()));
@@ -358,7 +362,7 @@ mod tests {
         assert_eq!(rule.upstream_credential, "me");
         // Every entry is shown in full, with what it leaves out said.
         let push = |refs: &str, create, update, delete| gr_control_state::PushRule {
-            refs: vec![refs.to_owned()],
+            refs: Vec1::from_one(refs.to_owned()),
             create,
             update,
             delete,
@@ -395,9 +399,18 @@ mod tests {
             Some(gr_control_state::GitSuffix::Ignored)
         );
         let list = &settings.upstream_credentials["me"];
-        assert_eq!(list[0].agent.as_deref(), Some("*"));
-        // A path is shown whole.
-        assert_eq!(list[1].key_file.as_deref(), Some("/etc/gr/k"));
-        assert_eq!(list[1].passphrase_env.as_deref(), Some("P"));
+        assert_eq!(
+            list,
+            &[
+                gr_control_state::Credential::Agent {
+                    agent: gr_control_state::AgentKey::Any,
+                },
+                // A path is shown whole.
+                gr_control_state::Credential::KeyFile {
+                    key_file: "/etc/gr/k".to_owned(),
+                    passphrase_env: Some("P".to_owned()),
+                },
+            ]
+        );
     }
 }

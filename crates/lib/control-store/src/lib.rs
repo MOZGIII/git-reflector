@@ -21,10 +21,10 @@ pub struct Store {
 /// What a [`Store`] changes under its lock.
 #[derive(Debug, Default)]
 struct Inner {
-    /// The state.
+    /// The state as the changes so far left it.
     state: gr_control_state::State,
 
-    /// The state's revision.
+    /// How many changes the state has had: the revision of the last one.
     revision: gr_control_state::Revision,
 
     /// Where each follower's changes go.

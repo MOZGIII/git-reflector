@@ -74,7 +74,7 @@ struct BuildLabels {
     version: String,
 }
 
-/// A counter family.
+/// The counters of one metric, one for each set of `Labels` the metric was counted with.
 type Counters<Labels> = prometheus_client::metrics::family::Family<
     Labels,
     prometheus_client::metrics::counter::Counter,
