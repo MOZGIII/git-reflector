@@ -3,6 +3,14 @@ name = "git-reflector"
 version = "0.1.0"
 edition = "2024"
 publish = false
+repository = "https://github.com/MOZGIII/git-reflector"
+
+# For `cargo binstall --git`, which installs the binary of the release whose tag is this
+# version: where a release has its archives, and that the binary is at an archive's top.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }.tar.gz"
+pkg-fmt = "tgz"
+bin-dir = "{ bin }{ binary-ext }"
 
 [dependencies]
 gr-absolute-path = { workspace = true }

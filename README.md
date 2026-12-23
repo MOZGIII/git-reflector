@@ -60,6 +60,14 @@ Running it again installs the latest release over the one that is there. Each re
 archives the script takes, and a `.sha256` beside each, for installing by hand; that is the way
 on Windows.
 
+With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), which takes the binary
+of the release that the version in the repository names, and builds it where there is none
+for the machine:
+
+```bash
+cargo binstall --git https://github.com/MOZGIII/git-reflector git-reflector
+```
+
 With Homebrew, on macOS on Apple silicon and on Linux:
 
 ```bash
