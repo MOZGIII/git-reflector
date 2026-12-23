@@ -63,7 +63,8 @@ TOML (`.toml`) or YAML (`.yaml` or `.yml`); the file's extension says which. It 
 directory is looked in too, after that one, for a configuration that is kept there:
 `~/.config/git-reflector/` on Linux, `~/Library/Application Support/git-reflector/` on macOS
 and `%APPDATA%\git-reflector\` on Windows. `-c FILE` or `GIT_REFLECTOR_CONFIG` names a file
-instead. `init` writes a TOML starter config, in `~/.git-reflector/`.
+instead. `init` writes a TOML starter config, in `~/.git-reflector/`. `config-path` prints the
+path of the file in use, and with `--default` the path a new one goes to.
 
 A configuration that is wrong is refused by every command that goes by one, as it is by the
 server. What is wrong with a value is said with the key it is at, with the keys and the places

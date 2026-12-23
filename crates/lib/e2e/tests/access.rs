@@ -17,6 +17,14 @@ fn check_policy_says_what_the_policy_decides() {
         .bin(&["config-path"])
         .ok("printing the configuration's path");
     assert_eq!(path.trim_end(), world.config_path());
+    // Where a new one goes is another question, with an answer whatever file is in use.
+    let default = world
+        .bin(&["config-path", "--default"])
+        .ok("printing where a new configuration goes");
+    assert!(
+        default.trim_end().ends_with("/.git-reflector/config.toml"),
+        "{default}"
+    );
     let check = |args: &[&str]| world.bin(&[&["check-policy"], args].concat());
     let backend = "/up/myorg/backend";
     let hers = "refs/heads/agent/x";
