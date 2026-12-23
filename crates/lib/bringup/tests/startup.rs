@@ -497,3 +497,27 @@ async fn a_reflector_serves_on_the_sockets_it_is_handed() {
     assert!(socket.exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A configuration whose rule names what it doesn't have is refused as it is loaded for the
+/// server, and what is wrong is said with the file it is in.
+#[test]
+fn a_rule_that_names_what_isnt_there_is_refused_with_its_file() {
+    let dir = temp_dir("unknown-name");
+    let path = dir.join("config.toml");
+    let text = indoc::indoc! {r#"
+        [upstream_credentials]
+        up = [{ agent = "*" }]
+        [[repositories]]
+        identities = ["nobody"]
+        url = "git@h.example:x/y"
+        upstream_credential = "up"
+    "#};
+    std::fs::write(&path, text).unwrap();
+    let error = gr_bringup::load(&path).unwrap_err().to_string();
+    let expected = format!(
+        "{}: repositories[0]: unknown identity \"nobody\"",
+        path.display()
+    );
+    assert_eq!(error, expected);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

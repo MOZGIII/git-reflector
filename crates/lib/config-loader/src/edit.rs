@@ -140,14 +140,16 @@ pub enum AddToFileError {
     #[error(transparent)]
     Config(crate::TextError),
 
-    /// The configuration would be invalid with the key added.
+    /// The configuration wouldn't read as one with the key added.
     #[error("adding the key would leave the configuration invalid: {0}")]
     Invalid(crate::TextError),
 }
 
 /// Adds `key` to `identity` in the configuration file at `config_path`, creating the identity
 /// if needed, unless the identity has it already. The rest of the file stays as it is, and
-/// nothing is written unless the result is a valid configuration.
+/// nothing is written unless the result reads as a configuration. Whether its rules name what
+/// it has is not looked at here, and a key added changes none of that: a caller that wants no
+/// key added to a file the server wouldn't take checks the file first.
 pub fn add_identity_key_to_file(
     config_path: &std::path::Path,
     identity: &gr_policy::IdentityName,

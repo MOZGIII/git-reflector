@@ -21,8 +21,14 @@ pub enum LoadError {
     Config(#[from] gr_config_loader::LoadError),
 
     /// A rule of the configuration names what the configuration doesn't have.
-    #[error(transparent)]
-    Policy(#[from] gr_policy_bringup::Error),
+    #[error("{}: {error}", path.display())]
+    Policy {
+        /// The configuration file.
+        path: std::path::PathBuf,
+
+        /// What is wrong.
+        error: Box<gr_policy_bringup::Error>,
+    },
 
     /// A file the configuration names couldn't be read.
     #[error(transparent)]
@@ -53,7 +59,11 @@ pub fn load(config_path: &std::path::Path) -> Result<(Loaded, Vec<LoadWarning>),
         .map(LoadWarning::from)
         .chain(file_warnings.into_iter().map(LoadWarning::from))
         .collect();
-    let params = gr_ssh_server_bringup::params(config, bases, files.key_files, files.known_hosts)?;
+    let params = gr_ssh_server_bringup::params(config, bases, files.key_files, files.known_hosts)
+        .map_err(|error| LoadError::Policy {
+        path: config_path.to_owned(),
+        error: Box::new(error),
+    })?;
     Ok((Loaded { loaded, params }, warnings))
 }
 
@@ -156,13 +166,22 @@ impl ConfigReload {
             tracing::warn!("{warning}");
         }
         {
-            let old = self.loaded.borrow();
-            let old = &old.config;
+            let old_loaded = self.loaded.borrow();
+            let old = &old_loaded.config;
+            // Where a path leads is what counts, and not how it is spelled.
+            let control_socket =
+                |loaded: &gr_config_loader::Loaded| gr_config_loader::control_socket(loaded).ok();
+            let host_keys = |loaded: &gr_config_loader::Loaded| {
+                gr_ssh_server_bringup::host_keys::paths(&loaded.config, &loaded.bases)
+            };
             for (field, changed) in [
                 ("listen", old.listen != new.listen),
                 ("metrics_listen", old.metrics_listen != new.metrics_listen),
-                ("control_socket", old.control_socket != new.control_socket),
-                ("host_keys", old.host_keys != new.host_keys),
+                (
+                    "control_socket",
+                    control_socket(&old_loaded) != control_socket(&loaded),
+                ),
+                ("host_keys", host_keys(&old_loaded) != host_keys(&loaded)),
                 (
                     "limits",
                     // The upstream timeout applies to each request, and so changes at once.
