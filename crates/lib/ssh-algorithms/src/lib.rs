@@ -18,6 +18,46 @@ const LARGE_CURVE_KEX: [russh::kex::Name; 2] = [
     russh::kex::ECDH_SHA2_NISTP521,
 ];
 
+/// The types of host key, most preferred first: the post-quantum composites, then the curves
+/// the CNSA suites have, then the rest.
+const HOST_KEYS: [russh::keys::Algorithm; 9] = [
+    russh::keys::Algorithm::MlDsa87P384,
+    russh::keys::Algorithm::MlDsa44Ed25519,
+    russh::keys::Algorithm::Ecdsa {
+        curve: russh::keys::EcdsaCurve::NistP384,
+    },
+    russh::keys::Algorithm::Ecdsa {
+        curve: russh::keys::EcdsaCurve::NistP521,
+    },
+    russh::keys::Algorithm::Ed25519,
+    russh::keys::Algorithm::Ecdsa {
+        curve: russh::keys::EcdsaCurve::NistP256,
+    },
+    russh::keys::Algorithm::Rsa {
+        hash: Some(russh::keys::HashAlg::Sha512),
+    },
+    russh::keys::Algorithm::Rsa {
+        hash: Some(russh::keys::HashAlg::Sha256),
+    },
+    russh::keys::Algorithm::Rsa { hash: None },
+];
+
+/// The types of host key to ask a host for, most preferred first, where `known` are the types
+/// of the keys that are known for it: those come first, so that a host with a key that is
+/// known and one that isn't shows the one that is, and among them, as among the rest, the
+/// order is that of preference. An RSA key is known for each of the ways it signs.
+pub fn host_keys_for(known: &[russh::keys::Algorithm]) -> Vec<russh::keys::Algorithm> {
+    let is_known = |algorithm: &&russh::keys::Algorithm| {
+        known.iter().any(|known| match (known, algorithm) {
+            (russh::keys::Algorithm::Rsa { .. }, russh::keys::Algorithm::Rsa { .. }) => true,
+            _ => known == *algorithm,
+        })
+    };
+    let first = HOST_KEYS.iter().filter(is_known);
+    let rest = HOST_KEYS.iter().filter(|algorithm| !is_known(algorithm));
+    first.chain(rest).cloned().collect()
+}
+
 /// The ciphers, most preferred first: those with 256-bit keys only, AES before ChaCha20.
 const CIPHERS: [russh::cipher::Name; 3] = [
     russh::cipher::AES_256_GCM,
@@ -27,7 +67,8 @@ const CIPHERS: [russh::cipher::Name; 3] = [
 
 /// The preferred algorithms for `key_exchange`: russh's defaults, with every post-quantum hybrid
 /// key exchange first, and the classical ones after them, those over the larger curves
-/// first, or not at all, and with the ciphers that have 256-bit keys. The markers russh lists among the key exchanges, for extension
+/// first, or not at all, with the ciphers that have 256-bit keys, and with the post-quantum
+/// types of host key before the others. The markers russh lists among the key exchanges, for extension
 /// negotiation and strict key exchange, stay either way.
 pub fn preferred(key_exchange: gr_ssh_core::KeyExchangePolicy) -> russh::Preferred {
     let is_marker = |name: &russh::kex::Name| {
@@ -53,6 +94,7 @@ pub fn preferred(key_exchange: gr_ssh_core::KeyExchangePolicy) -> russh::Preferr
     let kex: Vec<russh::kex::Name> = POST_QUANTUM_KEX.into_iter().chain(others).collect();
     russh::Preferred {
         kex: kex.into(),
+        key: std::borrow::Cow::Borrowed(&HOST_KEYS),
         cipher: std::borrow::Cow::Borrowed(&CIPHERS),
         ..russh::Preferred::DEFAULT
     }
@@ -114,6 +156,38 @@ mod tests {
                 "aes256-gcm@openssh.com",
                 "chacha20-poly1305@openssh.com",
                 "aes256-ctr"
+            ]
+        );
+    }
+
+    #[test]
+    fn host_keys_that_are_known_come_first_and_post_quantum_ones_lead() {
+        let names = |known: &[russh::keys::Algorithm]| -> Vec<String> {
+            let order = super::host_keys_for(known);
+            order.iter().map(ToString::to_string).collect()
+        };
+        // With nothing known, the order is that of preference.
+        let all = names(&[]);
+        assert_eq!(all[0], "ssh-mldsa87-p384");
+        assert_eq!(all[1], "ssh-mldsa44-ed25519");
+        assert_eq!(all.len(), 9);
+        // A type that is known comes before one that is preferred and isn't.
+        let ed25519 = names(&[russh::keys::Algorithm::Ed25519]);
+        assert_eq!(ed25519[0], "ssh-ed25519");
+        assert_eq!(ed25519[1], "ssh-mldsa87-p384");
+        assert_eq!(ed25519.len(), 9);
+        // Among the known, the post-quantum one leads; an RSA key is known however it signs.
+        let known = [
+            russh::keys::Algorithm::Rsa { hash: None },
+            russh::keys::Algorithm::MlDsa44Ed25519,
+        ];
+        assert_eq!(
+            names(&known)[..4],
+            [
+                "ssh-mldsa44-ed25519",
+                "rsa-sha2-512",
+                "rsa-sha2-256",
+                "ssh-rsa"
             ]
         );
     }

@@ -1319,3 +1319,35 @@ async fn a_client_hears_how_its_request_exited_before_it_hears_that_nothing_more
         "{entry:?}"
     );
 }
+
+/// An upstream has host keys of more than one type, and each of them is the one it is known
+/// by for someone: the reflector asks for the type it knows, and not for the one it likes
+/// best or the one the SSH library lists first, which it would turn down for not being known.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upstream_is_known_by_either_of_its_host_keys() {
+    for post_quantum in [false, true] {
+        let upstream_key = gr_testkit::keys::generate();
+        let upstream = gr_testkit::FakeUpstream::start(
+            gr_testkit::fake_upstream::LoginReply::Accept,
+            gr_testkit::fake_upstream::ExecReply::Run,
+            receive_pack,
+        )
+        .await;
+        let alice_key = gr_testkit::keys::generate();
+        // The standard configuration pins the Ed25519 key.
+        let mut config = gr_testkit::Scenario::config(&upstream, &alice_key, "");
+        if post_quantum {
+            let pinned = gr_testkit::keys::line(&upstream.host_key);
+            let other = gr_testkit::keys::line(&upstream.post_quantum_host_key);
+            assert!(config.contains(&pinned));
+            config = config.replace(&pinned, &other);
+        }
+        let key_files = gr_testkit::reflector::key_files([("upstream_key", &upstream_key)]);
+        let reflector = gr_testkit::Reflector::start(&config, key_files).await;
+        let alice = gr_testkit::Client::connect(reflector.addr, &alice_key).await;
+        let output = alice
+            .run("git-receive-pack '/up/repo'", gr_testkit::pkt::FLUSH)
+            .await;
+        assert_eq!(output.exit_status, Some(0), "{post_quantum}: {output:?}");
+    }
+}

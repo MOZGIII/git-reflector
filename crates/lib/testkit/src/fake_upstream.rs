@@ -114,8 +114,11 @@ pub struct FakeUpstream {
     /// Where it listens.
     pub addr: std::net::SocketAddr,
 
-    /// Its host key.
+    /// Its host key, of Ed25519.
     pub host_key: ssh_key::PublicKey,
+
+    /// Its other host key, of ML-DSA-44 with Ed25519: a host has keys of more than one type.
+    pub post_quantum_host_key: ssh_key::PublicKey,
 
     /// The commands it was asked to run, in order.
     commands: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
@@ -150,9 +153,11 @@ impl FakeUpstream {
     {
         let host_key = crate::keys::generate();
         let public = host_key.public_key().clone();
+        let post_quantum_host_key = crate::keys::generate_post_quantum();
+        let post_quantum_public = post_quantum_host_key.public_key().clone();
         let config = std::sync::Arc::new(russh::server::Config {
             methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]),
-            keys: vec![host_key],
+            keys: vec![host_key, post_quantum_host_key],
             auth_rejection_time: std::time::Duration::ZERO,
             auth_rejection_time_initial: Some(std::time::Duration::ZERO),
             ..Default::default()
@@ -197,6 +202,7 @@ impl FakeUpstream {
         Self {
             addr,
             host_key: public,
+            post_quantum_host_key: post_quantum_public,
             commands,
             received,
             variables,

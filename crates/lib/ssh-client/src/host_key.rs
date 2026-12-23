@@ -82,4 +82,16 @@ impl<'a> Trust<'a> {
             (None, None) => Self::NoKeys,
         }
     }
+
+    /// The types of the keys that are known for the host `host` on `port`.
+    pub fn algorithms(&self, host: &str, port: std::num::NonZeroU16) -> Vec<ssh_key::Algorithm> {
+        match self {
+            Self::Pinned(keys) => keys
+                .iter()
+                .map(ssh_key::public::KeyData::algorithm)
+                .collect(),
+            Self::KnownHosts(known_hosts) => known_hosts.algorithms(host, port),
+            Self::NoKeys => Vec::new(),
+        }
+    }
 }

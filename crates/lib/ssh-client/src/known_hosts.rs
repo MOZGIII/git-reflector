@@ -57,6 +57,17 @@ impl KnownHosts {
         (Self { entries }, skipped)
     }
 
+    /// The types of the keys the entries list for the host `host` on `port`, revoked ones
+    /// and those of certificate authorities left out.
+    pub fn algorithms(&self, host: &str, port: std::num::NonZeroU16) -> Vec<ssh_key::Algorithm> {
+        let name = entry_name(host, port);
+        let listed = self
+            .entries
+            .iter()
+            .filter(|entry| entry.marker().is_none() && matches_host(entry.host_patterns(), &name));
+        listed.map(|entry| entry.public_key().algorithm()).collect()
+    }
+
     /// What the entries say about `key` for the host `host` on `port`.
     pub fn standing(
         &self,
@@ -64,11 +75,7 @@ impl KnownHosts {
         port: std::num::NonZeroU16,
         key: &ssh_key::PublicKey,
     ) -> KeyStanding {
-        let name = if port.get() == 22 {
-            host.to_owned()
-        } else {
-            format!("[{host}]:{port}")
-        };
+        let name = entry_name(host, port);
         let mut standing = KeyStanding::Unknown;
         for entry in &self.entries {
             if !matches_host(entry.host_patterns(), &name) {
@@ -90,6 +97,16 @@ impl KnownHosts {
             }
         }
         standing
+    }
+}
+
+/// The name `known_hosts` has for the host `host` on `port`: `host`, or `[host]:port` for a
+/// port that isn't SSH's own.
+fn entry_name(host: &str, port: std::num::NonZeroU16) -> String {
+    if port.get() == 22 {
+        host.to_owned()
+    } else {
+        format!("[{host}]:{port}")
     }
 }
 

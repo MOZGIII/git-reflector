@@ -278,6 +278,10 @@ leaves no classical fallback. Ciphers have 256-bit keys: AES-256-GCM, then ChaCh
 then AES-256-CTR. Host keys, client keys and upstream keys, in key files or in the SSH agent,
 can be ML-DSA-44 with Ed25519 (`ssh-mldsa44-ed25519`) or ML-DSA-87 with P-384.
 
+An upstream is asked for a host key of a type that is pinned for it or in `known_hosts` before
+any other, and among those for a post-quantum one first: an upstream with an ML-DSA key and an
+Ed25519 key is known by whichever of them is known here, and by the ML-DSA one if both are.
+
 What the CNSA 2.0 suite names is ML-KEM-1024 for key exchange and ML-DSA-87 for signatures, and
 of the curves P-384 and P-521; the NSA's advisory of December 2026 asks to look for what is
 outside it. Here that is `mlkem1024nistp384-sha384` and an ML-DSA-87 key with P-384. OpenSSH 10.6

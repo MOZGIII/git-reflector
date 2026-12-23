@@ -179,11 +179,18 @@ pub async fn connect(
     let port = address.port.get();
     let target_name = format!("{}:{port}", address.host);
 
+    // The host is asked for a key of a type that is known for it before any other: one that
+    // has a key that is known and a key that isn't would else be turned down for the second.
+    let known = target.host_key_trust.algorithms(host, address.port);
+    let preferred = russh::Preferred {
+        key: gr_ssh_algorithms::host_keys_for(&known).into(),
+        ..gr_ssh_algorithms::preferred(target.key_exchange)
+    };
     let config = std::sync::Arc::new(russh::client::Config {
         inactivity_timeout: Some(INACTIVITY_TIMEOUT.get()),
         keepalive_interval: Some(gr_ssh_core::KEEPALIVE_INTERVAL.get()),
         keepalive_max: gr_ssh_core::KEEPALIVE_MAX.get(),
-        preferred: gr_ssh_algorithms::preferred(target.key_exchange),
+        preferred,
         // Small packets go out at once: held back for the acknowledgement of the one before,
         // each waits tens of milliseconds, a few times in every request.
         nodelay: true,
