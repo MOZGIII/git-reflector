@@ -57,43 +57,92 @@ jobs:
       - name: Run cargo ${{ matrix.plan.mode.cargoCommand }}
         run: cargo ${{ matrix.plan.mode.cargoCommand }} ${{ matrix.plan.mode.cargoArgs }} ${{ matrix.plan.mode.passZigbuildTarget && matrix.plan.platform.buildTarget && format('--target={0}', matrix.plan.platform.buildTarget) || '' }}
 
+      # The tests in containers build nothing: they take the binary this platform's
+      # `cargo zigbuild` made, which runs on the containers' older glibc, and the
+      # end-to-end tests its `cargo test` made, and run the one against the other.
+      - name: Upload the binary for the tests in containers
+        if: ${{ matrix.plan.platform.cacheKey == 'ubuntu2604-amd64' && matrix.plan.mode.cargoCommand == 'zigbuild' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-binary
+          path: target/${{ matrix.plan.platform.buildTargetDir }}/debug/git-reflector
+          if-no-files-found: error
+          retention-days: 1
+
+      # The tests were built by the step before this, so this builds nothing, and says
+      # where the executables of the end-to-end tests are.
+      - name: Collect the end-to-end tests
+        if: ${{ matrix.plan.platform.cacheKey == 'ubuntu2604-amd64' && matrix.plan.mode.cargoCommand == 'test' }}
+        run: |
+          mkdir e2e-tests
+          cargo test ${{ matrix.plan.mode.cargoArgs }} --no-run --message-format=json |
+            jq -r '
+              select(.reason == "compiler-artifact" and .profile.test)
+              | select(.target.kind | index("test"))
+              | select(.manifest_path | endswith("/crates/lib/e2e/Cargo.toml"))
+              | .executable
+            ' |
+            xargs -I{} cp {} e2e-tests/
+          ls -l e2e-tests
+          test -n "$(ls e2e-tests)"
+
+      - name: Upload the end-to-end tests
+        if: ${{ matrix.plan.platform.cacheKey == 'ubuntu2604-amd64' && matrix.plan.mode.cargoCommand == 'test' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-tests
+          path: e2e-tests
+          if-no-files-found: error
+          retention-days: 1
+
   # The tests that run the built binary in throwaway containers: against stock `git` and
-  # OpenSSH, against an OpenSSH with post-quantum keys, and against a real systemd.
+  # OpenSSH, against an OpenSSH with post-quantum keys, and against a real systemd. Nothing
+  # is built here: the binary and the tests are those the `test` job made on this platform.
   container-tests:
     name: tests in containers
+    needs:
+      - test
+    # The other platforms' jobs have no say in this one, which fails by itself if what it
+    # needs wasn't made.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 50
     permissions:
       contents: read
-    env:
-      # The containers are Debian, with an older glibc than the runner's, so the binary is
-      # built as the `cargo zigbuild` mode builds it on this platform, for the same target
-      # and from that mode's cache.
-      BUILD_TARGET: x86_64-unknown-linux-gnu.2.17
-      BINARY: target/x86_64-unknown-linux-gnu/debug/git-reflector
     steps:
+      # The tests read files of the repository as they run, from where they were built,
+      # which is this same path on a runner.
       - name: Checkout
         uses: actions/checkout@v7
         timeout-minutes: 5
 
-      - uses: ./.github/actions/common-setup
+      - name: Download the binary
+        uses: actions/download-artifact@v8
         with:
-          platformCacheKey: ubuntu2604-amd64
-          modeCacheKey: zigbuild
-          cacheRestoreOnly: true
-          buildEnvScript: .github/scripts/build_env/ubuntu.sh
-        timeout-minutes: 10
+          name: e2e-binary
+          path: e2e-binary
 
-      - name: Build the binary
-        run: cargo zigbuild --locked --package git-reflector --target="$BUILD_TARGET"
+      - name: Download the end-to-end tests
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-tests
+          path: e2e-tests
 
-      # The tests are the `gr-e2e` crate's: they run on the runner, and what they test runs
-      # in containers, each test in one of its own.
+      # Each test has a container of its own, so a test file's tests run side by side; the
+      # files run one after another, and all of them run whichever fails.
       - name: End-to-end tests
-        run: cargo test --locked --package gr-e2e
+        run: |
+          chmod +x e2e-binary/git-reflector e2e-tests/*
+          failed=0
+          for tests in e2e-tests/*; do
+            echo "::group::$(basename "$tests")"
+            "$tests" || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
         env:
           GR_E2E: "true"
-          GIT_REFLECTOR_BIN: ${{ github.workspace }}/${{ env.BINARY }}
+          GIT_REFLECTOR_BIN: ${{ github.workspace }}/e2e-binary/git-reflector
         timeout-minutes: 30
 
   downloadable-utils:
