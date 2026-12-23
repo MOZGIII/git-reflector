@@ -69,7 +69,7 @@ cargo sort --check --workspace --grouped
 cargo shear
 typos
 cargo deny check
-shellcheck crates/lib/e2e/src/*.sh crates/lib/e2e/tests/*.sh
+shellcheck install.sh build-utils/archive-binaries crates/lib/e2e/src/*.sh crates/lib/e2e/tests/*.sh
 hadolint crates/lib/e2e/images/*.Dockerfile
 ```
 

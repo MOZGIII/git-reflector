@@ -41,6 +41,25 @@ git clone ssh://git@gw:2222/github/myorg/backend
 - **Control API.** What it is doing now, ending a transfer, and confirming requests that a rule
   wants confirmed, over HTTP on a local socket.
 
+## Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MOZGIII/git-reflector/master/install.sh | sh
+```
+
+That downloads the latest release's binary for this machine, checks it against the checksum the
+release has for it, and puts it in `~/.local/bin`, as the user who runs it: nothing is run as
+root. There are binaries for Linux on x86-64 and on ARM, with glibc 2.17 or later, and for macOS
+on Apple silicon. [`install.sh`](install.sh) goes by these, from the environment:
+
+- `GIT_REFLECTOR_VERSION`: the release to install, as its tag says it, such as `v1.2.3`.
+- `GIT_REFLECTOR_INSTALL_DIR`: where the binary goes.
+- `GIT_REFLECTOR_RELEASES`: where the releases are downloaded from, for a mirror.
+
+Running it again installs the latest release over the one that is there. Each release has the
+archives the script takes, and a `.sha256` beside each, for installing by hand; that is the way
+on Windows.
+
 ## Quick start
 
 ```bash
