@@ -61,10 +61,9 @@ impl Client {
     ///
     /// If it can't connect or log in.
     pub async fn connect(addr: std::net::SocketAddr, key: &ssh_key::PrivateKey) -> Self {
-        let config = std::sync::Arc::new(russh::client::Config {
-            nodelay: true,
-            ..Default::default()
-        });
+        let mut config = russh::client::Config::default();
+        config.nodelay = true;
+        let config = std::sync::Arc::new(config);
         let mut handle = russh::client::connect(config, addr, TrustAll)
             .await
             .expect("connecting to the reflector");

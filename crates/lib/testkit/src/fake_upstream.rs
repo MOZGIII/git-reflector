@@ -155,13 +155,12 @@ impl FakeUpstream {
         let public = host_key.public_key().clone();
         let post_quantum_host_key = crate::keys::generate_post_quantum();
         let post_quantum_public = post_quantum_host_key.public_key().clone();
-        let config = std::sync::Arc::new(russh::server::Config {
-            methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]),
-            keys: vec![host_key, post_quantum_host_key],
-            auth_rejection_time: std::time::Duration::ZERO,
-            auth_rejection_time_initial: Some(std::time::Duration::ZERO),
-            ..Default::default()
-        });
+        let mut config = russh::server::Config::default();
+        config.methods = russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]);
+        config.keys = vec![host_key, post_quantum_host_key];
+        config.auth_rejection_time = std::time::Duration::ZERO;
+        config.auth_rejection_time_initial = Some(std::time::Duration::ZERO);
+        let config = std::sync::Arc::new(config);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("binding the fake upstream");

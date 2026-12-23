@@ -186,16 +186,15 @@ pub async fn connect(
         key: gr_ssh_algorithms::host_keys_for(&known).into(),
         ..gr_ssh_algorithms::preferred(target.key_exchange)
     };
-    let config = std::sync::Arc::new(russh::client::Config {
-        inactivity_timeout: Some(INACTIVITY_TIMEOUT.get()),
-        keepalive_interval: Some(gr_ssh_core::KEEPALIVE_INTERVAL.get()),
-        keepalive_max: gr_ssh_core::KEEPALIVE_MAX.get(),
-        preferred,
-        // Small packets go out at once: held back for the acknowledgement of the one before,
-        // each waits tens of milliseconds, a few times in every request.
-        nodelay: true,
-        ..Default::default()
-    });
+    let mut config = russh::client::Config::default();
+    config.inactivity_timeout = Some(INACTIVITY_TIMEOUT.get());
+    config.keepalive_interval = Some(gr_ssh_core::KEEPALIVE_INTERVAL.get());
+    config.keepalive_max = gr_ssh_core::KEEPALIVE_MAX.get();
+    config.preferred = preferred;
+    // Small packets go out at once: held back for the acknowledgement of the one before, each
+    // waits tens of milliseconds, a few times in every request.
+    config.nodelay = true;
+    let config = std::sync::Arc::new(config);
     let (check, rejection) = HostKeyChecker::new(&target);
     let connecting = russh::client::connect(config, (host, port), check);
     let handle = match tokio::time::timeout(target.timeout.get(), connecting).await {

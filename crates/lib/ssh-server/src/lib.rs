@@ -271,18 +271,17 @@ impl SessionConfigs {
     /// The configurations for a server with `host_keys`.
     fn new(host_keys: &Slice1<ssh_key::PrivateKey>) -> Self {
         let config = |key_exchange| {
-            std::sync::Arc::new(russh::server::Config {
-                methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]),
-                keys: host_keys.to_vec(),
-                auth_rejection_time: AUTH_REJECTION_TIME.get(),
-                auth_rejection_time_initial: Some(std::time::Duration::ZERO),
-                inactivity_timeout: Some(INACTIVITY_TIMEOUT.get()),
-                keepalive_interval: Some(gr_ssh_core::KEEPALIVE_INTERVAL.get()),
-                keepalive_max: gr_ssh_core::KEEPALIVE_MAX.get(),
-                nodelay: true,
-                preferred: gr_ssh_algorithms::preferred(key_exchange),
-                ..Default::default()
-            })
+            let mut config = russh::server::Config::default();
+            config.methods = russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]);
+            config.keys = host_keys.to_vec();
+            config.auth_rejection_time = AUTH_REJECTION_TIME.get();
+            config.auth_rejection_time_initial = Some(std::time::Duration::ZERO);
+            config.inactivity_timeout = Some(INACTIVITY_TIMEOUT.get());
+            config.keepalive_interval = Some(gr_ssh_core::KEEPALIVE_INTERVAL.get());
+            config.keepalive_max = gr_ssh_core::KEEPALIVE_MAX.get();
+            config.nodelay = true;
+            config.preferred = gr_ssh_algorithms::preferred(key_exchange);
+            std::sync::Arc::new(config)
         };
         Self {
             post_quantum_first: config(gr_ssh_core::KeyExchangePolicy::PostQuantumFirst),
