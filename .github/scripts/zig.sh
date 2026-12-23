@@ -11,7 +11,10 @@ case "$(uname -s)" in
 "MINGW"* | "MSYS"*)
   INSTALL_PATH="C:/zig"
   EXTRACT_DIR="$(mktemp -d)"
-  unzip -q -o -d "$EXTRACT_DIR" "$FILE"
+  # A runner's shell has no `unzip`, and its own `tar` reads no zip archives: the `tar` that
+  # comes with Windows does, and takes its paths as Windows writes them.
+  "$(cygpath --unix "$SYSTEMROOT")/System32/tar.exe" \
+    -xf "$(cygpath --windows "$FILE")" -C "$(cygpath --windows "$EXTRACT_DIR")"
   mkdir -p "$(dirname "$INSTALL_PATH")"
   mv "$EXTRACT_DIR/$(basename "$FILE" .zip)" "$INSTALL_PATH"
   ;;

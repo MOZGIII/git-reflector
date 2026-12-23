@@ -11,7 +11,10 @@ case "$(uname -s)" in
 "MINGW"* | "MSYS"*)
   INSTALL_PATH="$HOME/.cargo/bin"
   mkdir -p "$INSTALL_PATH"
-  unzip -q -o -d "$INSTALL_PATH" "$FILE" cargo-zigbuild.exe
+  # A runner's shell has no `unzip`, and its own `tar` reads no zip archives: the `tar` that
+  # comes with Windows does, and takes its paths as Windows writes them.
+  "$(cygpath --unix "$SYSTEMROOT")/System32/tar.exe" \
+    -xf "$(cygpath --windows "$FILE")" -C "$(cygpath --windows "$INSTALL_PATH")" cargo-zigbuild.exe
   ;;
 *)
   # The archive holds the binary in a directory named after the release.
