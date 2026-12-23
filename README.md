@@ -66,8 +66,9 @@ With Homebrew, on macOS on Apple silicon and on Linux:
 brew install MOZGIII/tap/git-reflector
 ```
 
-The formula installs the same binaries, and is written anew by each release.
-`git-reflector service install` runs the reflector as a service; `brew services` doesn't.
+The formula installs the same binaries. The tap writes it for a release, with a workflow of
+its own that a release here asks for, or that is started by hand. `git-reflector service
+install` runs the reflector as a service; `brew services` doesn't.
 
 ## Quick start
 

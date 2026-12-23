@@ -3,14 +3,12 @@
 # with the checksum the release has for it.
 #
 #   usage: homebrew-formula <the release's tag, such as v1.2.3> <a directory with the release's
-#          `.sha256` files>
-#
-# The repository the releases are in is `GITHUB_REPOSITORY`, as `owner/name`.
+#          `.sha256` files> <the repository the releases are in, as owner/name>
 set -euo pipefail
 
 TAG="${1?the tag of the release}"
 CHECKSUMS_DIR="${2?the directory with the checksums of the release}"
-REPOSITORY="${GITHUB_REPOSITORY?}"
+REPOSITORY="${3?the repository the releases are in}"
 
 VERSION="${TAG#v}"
 RELEASE="https://github.com/${REPOSITORY}/releases/download/${TAG}"
