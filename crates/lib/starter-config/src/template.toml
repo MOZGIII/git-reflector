@@ -16,11 +16,11 @@
 
 listen = "127.0.0.1:2222"
 # The reflector's own SSH host keys. A missing one is generated, of the type its file name says:
-# mldsa44 (ML-DSA-44 with Ed25519, post-quantum, which OpenSSH 10.6 and later use), mldsa87
-# (ML-DSA-87 with P-384), ed25519, ecdsa (P-256) or rsa (4096 bits), as in OpenSSH's
-# ssh_host_<type>_key. Clients pick a type they know; ones that know only RSA, for example, need
-# an RSA key here too.
-host_keys = ["host_mldsa44-ed25519_key", "host_ed25519_key"]
+# mldsa87 (ML-DSA-87 with P-384, post-quantum, the pair of the CNSA 2.0 suite), mldsa44
+# (ML-DSA-44 with Ed25519, post-quantum, which OpenSSH 10.6 and later use), ed25519, ecdsa
+# (P-256) or rsa (4096 bits), as in OpenSSH's ssh_host_<type>_key. Clients pick a type they
+# know; ones that know only RSA, for example, need an RSA key here too.
+host_keys = ["host_mldsa87-p384_key", "host_mldsa44-ed25519_key", "host_ed25519_key"]
 # SSH key exchange, with clients and with upstreams: "post-quantum-first" takes classical ones
 # from peers without a post-quantum hybrid; "post-quantum-only" turns those peers away.
 key_exchange = "post-quantum-first"

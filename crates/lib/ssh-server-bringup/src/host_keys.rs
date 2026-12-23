@@ -58,7 +58,7 @@ pub fn load_or_create(
 
 /// The type of key a host key file's name says, as OpenSSH names them: `ssh_host_ed25519_key`,
 /// `ssh_host_ecdsa_key`, `ssh_host_rsa_key`, and for ML-DSA `ssh_host_mldsa44-ed25519_key` and
-/// `ssh_host_mldsa87_key`.
+/// `ssh_host_mldsa87-p384_key`.
 fn algorithm(path: &std::path::Path) -> Option<ssh_key::Algorithm> {
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
     // The ML-DSA composites first: their names hold the classical half's name too.
@@ -138,6 +138,10 @@ mod tests {
         );
         assert_eq!(
             algorithm("ssh_host_mldsa87_key"),
+            Some(ssh_key::Algorithm::MlDsa87P384)
+        );
+        assert_eq!(
+            algorithm("host_mldsa87-p384_key"),
             Some(ssh_key::Algorithm::MlDsa87P384)
         );
         assert_eq!(algorithm("rsa/host_key"), None, "only the file name counts");

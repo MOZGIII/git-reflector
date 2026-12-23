@@ -259,8 +259,9 @@ only, and wins over `[hosts."git.example"]` there.
 
 ### Host keys
 
-The reflector's own SSH host keys are `host_keys`: in the starter config an ML-DSA-44 key for
-clients with OpenSSH 10.6 or later, and an Ed25519 key for the rest, generated on first run. List
+The reflector's own SSH host keys are `host_keys`: in the starter config an ML-DSA-87 key with
+P-384, an ML-DSA-44 key with Ed25519 for clients with OpenSSH 10.6 or later, and an Ed25519 key
+for the rest, generated on first run. List
 others to serve clients that need another key type, or to rotate keys without breaking clients'
 `known_hosts`. A missing key is generated, of the type its file name says, as in OpenSSH's
 `ssh_host_ed25519_key`: `mldsa44`, `mldsa87`, `ed25519`, `ecdsa` or `rsa`.
@@ -268,11 +269,20 @@ others to serve clients that need another key type, or to rotate keys without br
 ### Key exchange
 
 Every SSH connection, client to reflector and reflector to upstream, prefers a post-quantum hybrid
-key exchange: `mlkem768x25519-sha256`, as OpenSSH 10 does by default, or `sntrup761x25519-sha512`
-for older OpenSSH. With `key_exchange = "post-quantum-only"` the reflector takes nothing else, so a
-peer without a post-quantum key exchange can't connect. Host keys, client keys and upstream keys,
-in key files or in the SSH agent, can be ML-DSA-44 with Ed25519 (`ssh-mldsa44-ed25519`) or
-ML-DSA-87 with P-384.
+key exchange: `mlkem1024nistp384-sha384` with a peer that has it, then `mlkem768x25519-sha256`, as
+OpenSSH 10 does by default, or `sntrup761x25519-sha512` for older OpenSSH. A peer with none of
+them gets a classical one, over P-384 or P-521 before Curve25519, and never Diffie-Hellman over a
+finite field. With `key_exchange = "post-quantum-only"` the reflector takes nothing but the
+hybrids, so a peer without a post-quantum key exchange can't connect: that is the setting that
+leaves no classical fallback. Ciphers have 256-bit keys: AES-256-GCM, then ChaCha20-Poly1305,
+then AES-256-CTR. Host keys, client keys and upstream keys, in key files or in the SSH agent,
+can be ML-DSA-44 with Ed25519 (`ssh-mldsa44-ed25519`) or ML-DSA-87 with P-384.
+
+What the CNSA 2.0 suite names is ML-KEM-1024 for key exchange and ML-DSA-87 for signatures, and
+of the curves P-384 and P-521; the NSA's advisory of December 2026 asks to look for what is
+outside it. Here that is `mlkem1024nistp384-sha384` and an ML-DSA-87 key with P-384. OpenSSH 10.6
+has neither, so a connection with it uses ML-KEM-768 with X25519 and an ML-DSA-44 key with
+Ed25519: post-quantum, and not of that suite.
 
 ### Reload
 
