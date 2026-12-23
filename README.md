@@ -17,7 +17,7 @@ git clone ssh://git@gw:2222/github/myorg/backend
   └─ own key ─────────────────▶ 1. key → identity         [identities]
                                 2. path → upstream repo   [[rewrites]]
                                 3. allowed? credential?   [[repositories]]
-                                4. on push: check refs    push             
+                                4. on push: check each ref  push = [...]
                                 5. connect ───────────────▶ git@github.com:myorg/backend
                                    with the credential      host key checked per [hosts]
 ```
@@ -111,6 +111,38 @@ url = "git@github.com:someone/their-lib"
 upstream_credential = "lib-deploy"  # no `push`: read-only
 ```
 
+### Identities
+
+An identity is a name with the public keys of whoever logs in as it, and a key is of one
+identity. The keys can be in other files as well, and identities can be in other files
+themselves:
+
+```toml
+identities_from = "teams/identities.toml"   # or a list of files
+
+[identities]
+dev-box = ["ssh-ed25519 AAAA… dev-box"]
+ci = [
+  "ssh-ed25519 AAAA… ci-1",
+  { keys_from = "keys/ci.pub" },            # or a list of files
+]
+```
+
+A file that `keys_from` names holds keys, and how it is read goes by its extension. One with
+an extension of a configuration format, `.json`, `.jsonc`, `.yaml`, `.yml` or `.toml`, is a
+list of keys, or a table with the list as its `keys`, which is how TOML says one. Any other
+is read as `authorized_keys` is: a key to a line, with empty lines and those that start with
+`#` left out. A line with options before its key is refused, as the reflector goes by none of
+them.
+
+A file that `identities_from` names holds `identities`, written as here, and
+`identities_from` for files of more, and nothing else. An identity that more than one file
+has is one identity with the keys of each, and a key that two identities have is refused,
+with the files that list it. A path is relative to the file that names it, files of
+identities go eight deep at most and none comes back to itself, and a change to any of these
+files is picked up as a change to the configuration is. `identities add` writes to the
+configuration file itself.
+
 ### Upstream credentials
 
 Each credential name maps to a list, tried in order on one upstream connection until a login
@@ -132,6 +164,10 @@ urls = ["git@github.com:myorg/backend", "git@github.com:myorg/frontend"]
 upstream_credential = "me"
 push = true
 ```
+
+A repository URL is `user@host:path` or `ssh://user@host[:port]/path`; `git+ssh://` and
+`ssh+git://` are read as `ssh://`. In a pattern, `*` in the place of the user matches any
+user: `*@github.com:myorg/*`. The host and the port are always as written.
 
 A rule lets its identities fetch, and push nothing, unless it says otherwise:
 
@@ -201,38 +237,6 @@ including file's is, and a change to any of them is picked up as a change to the
 is. `check-policy` names a rule by the file it is written in; the audit log has its place
 among all the rules, in the order they are looked at.
 
-Identities can have their keys in other files as well, and be in other files themselves:
-
-```toml
-identities_from = "teams/identities.toml"   # or a list of files
-
-[identities]
-dev-box = ["ssh-ed25519 AAAA… dev-box"]
-ci = [
-  "ssh-ed25519 AAAA… ci-1",
-  { keys_from = "keys/ci.pub" },            # or a list of files
-]
-```
-
-A file that `keys_from` names holds keys, and how it is read goes by its extension. One with
-an extension of a configuration format, `.json`, `.jsonc`, `.yaml`, `.yml` or `.toml`, is a
-list of keys, or a table with the list as its `keys`, which is how TOML says one. Any other
-is read as `authorized_keys` is: a key to a line, with empty lines and those that start with
-`#` left out. A line with options before its key is refused, as the reflector goes by none of
-them.
-
-A file that `identities_from` names holds `identities`, written as here, and
-`identities_from` for files of more, and nothing else. An identity that more than one file
-has is one identity with the keys of each, and a key is of one identity, whichever files say
-it. What holds for included rules holds for all of these files: a path is relative to the
-file that names it, files of identities go eight deep at most and none comes back to itself,
-and a change to any of them is picked up as a change to the configuration is.
-`identities add` writes to the configuration file itself.
-
-A repository URL is `user@host:path` or `ssh://user@host[:port]/path`; `git+ssh://` and
-`ssh+git://` are read as `ssh://`. In a pattern, `*` in the place of the user matches any
-user: `*@github.com:myorg/*`. The host and the port are always as written.
-
 ### What kind of upstream a repository is on
 
 A client chooses how it spells a repository's path, and the upstream decides which repository
@@ -288,15 +292,14 @@ only, and wins over `[hosts."git.example"]` there.
 ### Host keys
 
 The reflector's own SSH host keys are `host_keys`: in the starter config an ML-DSA-87 key with
-P-384, an ML-DSA-44 key with Ed25519 for clients with OpenSSH 10.6 or later, and an Ed25519 key
-for the rest, generated on first run. List
-others to serve clients that need another key type, or to rotate keys without breaking clients'
-`known_hosts`. A missing key is generated, of the type its file name says, as in OpenSSH's
-`ssh_host_ed25519_key`: `mldsa44`, `mldsa87`, `ed25519`, `ecdsa` or `rsa`. An ECDSA key is over
-P-384, or over the curve its name has too, `p256`, `p384` or `p521`, as in
-`ssh_host_ecdsa-p521_key`.
+P-384, an ML-DSA-44 key with Ed25519 for clients with OpenSSH 10.6 or later, and an Ed25519 key for
+the rest, generated on first run. List others to serve clients that need another key type, or to
+rotate keys without breaking clients' `known_hosts`. A missing key is generated, of the type its
+file name says, as in OpenSSH's `ssh_host_ed25519_key`: `mldsa44`, `mldsa87`, `ed25519`, `ecdsa` or
+`rsa`. An ECDSA key is over P-384, or over the curve its name has too, `p256`, `p384` or `p521`, as
+in `ssh_host_ecdsa-p521_key`.
 
-### Key exchange
+### Key exchange and algorithms
 
 Every SSH connection, client to reflector and reflector to upstream, prefers a post-quantum hybrid
 key exchange: `mlkem1024nistp384-sha384` with a peer that has it, then `mlkem768x25519-sha256`, as
@@ -320,20 +323,21 @@ Ed25519: post-quantum, and not of that suite.
 
 ### Reload
 
-The reflector loads its config again, with the key files and `known_hosts` it names, when one of
-those files changes or, on Unix, on SIGHUP. A file that is a symlink is followed, so a change behind it
-counts too, as does a swap of a symlink on the way, as when Kubernetes updates a mounted
-ConfigMap. Keys, rewrites and rules change without a restart; `listen`, `host_keys` and `limits`
-take one. A config that fails to load leaves the one in use.
+The reflector loads its config again, with every file it includes or names, the files of rules, of
+identities and of keys, the upstream key files and `known_hosts`, when one of those files changes
+or, on Unix, on SIGHUP. A file that is a symlink is followed, so a change behind it counts too, as
+does a swap of a symlink on the way, as when Kubernetes updates a mounted ConfigMap. Identities,
+keys, rewrites and rules change without a restart; `listen`, `metrics_listen`, `control_socket`,
+`host_keys` and `limits` take one, and a reload that finds one of them changed says so. A config
+that fails to load leaves the one in use.
 
 ### Limits and the audit log
 
-`[limits]` caps the open connections in total (512) and per identity (64), and disconnects a
-client that hasn't logged in within 30 seconds. One connection runs at most 16 commands at once,
-which isn't configurable. `upstream_timeout_seconds` (30) is how long an
-upstream gets to connect, to log the reflector in, and to start a command; unlike the other
-limits it changes without a restart. The largest values allowed are a million connections and a
-day.
+`[limits]` caps the open connections in total (512) and per identity (64), and disconnects a client
+that hasn't logged in within 30 seconds. One connection runs at most 16 commands at once, which
+isn't configurable. `upstream_timeout_seconds` (30) is how long an upstream gets to connect, to log
+the reflector in, and to start a command; unlike the other limits it changes without a restart. The
+largest values allowed are a million connections and a day.
 
 `audit_log` gets one JSON line per request, written once the request is over: identity,
 repository, decision (`allow`, `deny` or `error`), the rule and credential that applied, a reason
@@ -378,15 +382,14 @@ HTTP, to the user the reflector runs as and nobody else: the socket has mode 060
 connection's user is checked. Without the key there is no socket, and a change to it takes a
 restart.
 
-On Windows the API is on a named pipe: `control_socket` names it if it starts with `\\.\pipe\`,
-and any other path is turned into a pipe's name, the same way by the reflector and by its
-clients. The pipe is for the user that runs the reflector and nobody else: its
-security names that user as its owner and as the only one with access, whether the reflector
-runs elevated or not, so nobody else can open it, and it refuses clients on other machines.
-Another user can still make a pipe of that name while the reflector isn't running. The
-reflector then doesn't start, and a client checks that the pipe it reached belongs to its own
-user before it sends anything. That side is built and type-checked, and hasn't run on a Windows
-machine.
+On Windows the API is on a named pipe: `control_socket` names it if it starts with `\\.\pipe\`, and
+any other path is turned into a pipe's name, the same way by the reflector and by its clients. The
+pipe is for the user that runs the reflector and nobody else: its security names that user as its
+owner and as the only one with access, whether the reflector runs elevated or not, so nobody else
+can open it, and it refuses clients on other machines. Another user can still make a pipe of that
+name while the reflector isn't running. The reflector then doesn't start, and a client checks that
+the pipe it reached belongs to its own user before it sends anything. That side is built and
+type-checked, and hasn't run on a Windows machine.
 
 The reflector has one state document. It holds the transfers in progress (who asked, from
 where, for which service and repository, since when, and how many bytes have gone each way) and
@@ -398,26 +401,24 @@ fingerprint, how often and when it was offered, and from where: the last 32, so 
 decide whether one should belong to an identity. Once the configuration file gives such a key
 to an identity, it is off that list.
 
-And it holds the prompts: requests that wait for someone to say whether they may go ahead. An
-access rule with `confirm = true` allows what it allows only once that is confirmed. Such a
-request waits, for a minute at most (`confirm_timeout_seconds` under `[limits]`), as a prompt in
-the state with who asks for what, and goes
-ahead or is refused by the first answer. It waits only while a client is there that answers
-prompts, which a client says by opening the stream with `?prompts=true`; with none, and with no
-control API at all, the request is refused at once. A client that answers prompts says of each
-one that it has it, with `POST /prompts/{id}/seen`, as soon as it gets it. An open stream
-doesn't show that its client still takes in what it is sent, so a prompt that no client says
-this of within five seconds is closed as `unseen`, and its request refused as with nobody to
-ask, without waiting out the minute.
+And it holds the prompts: requests that wait for someone to say whether they may go ahead. An access
+rule with `confirm = true` allows what it allows only once that is confirmed. Such a request waits,
+for a minute at most (`confirm_timeout_seconds` under `[limits]`), as a prompt in the state with who
+asks for what, and goes ahead or is refused by the first answer. It waits only while a client is
+there that answers prompts, which a client says by opening the stream with `?prompts=true`; with
+none, and with no control API at all, the request is refused at once. A client that answers prompts
+says of each one that it has it, with `POST /prompts/{id}/seen`, as soon as it gets it. An open
+stream doesn't show that its client still takes in what it is sent, so a prompt that no client says
+this of within five seconds is closed as `unseen`, and its request refused as with nobody to ask,
+without waiting out the minute.
 
-The settings in the state are what the reflector runs by, as it made them of its configuration
-file and the files that one includes: the identities and their keys, the access rules, the
-rewrites, the upstream hosts and the lists of upstream credentials, which name keys and hold
-none. They are shown as they hold, not as they were typed: a path is whole, a rewrite is as a
-file would say it, and a rule has what a push preset it names says. The API shows them and
-changes none of them. The reflector runs from
-its configuration file and nothing else, and reads it again when it changes; what is to change
-goes into the file, by hand, by whatever manages it, or for a client's key with
+The settings in the state are what the reflector runs by, as it made them of its configuration file
+and the files that one includes: the identities and their keys, the access rules, the rewrites, the
+upstream hosts and the lists of upstream credentials, which name keys and hold none. They are shown
+as they hold, not as they were typed: a path is whole, a rewrite is as a file would say it, and a
+rule has what a push preset it names says. The API shows them and changes none of them. The
+reflector runs from its configuration file and nothing else, and reads it again when it changes;
+what is to change goes into the file, by hand, by whatever manages it, or for a client's key with
 `git-reflector identities add`.
 
 | Request | |
@@ -438,10 +439,9 @@ snapshot; a client 1024 changes behind is dropped for that. The `instance` in a 
 one run of the reflector, and revisions and transfer names mean nothing across runs.
 
 [`api/control.openapi.json`](api/control.openapi.json) is the same description, for clients not
-built from this code. The `git-reflector control` subcommands use the API and print JSON:
-`state`, `follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`,
-`openapi` (the description a running reflector serves),
-and `metrics`; and `curl --unix-socket control.sock
+built from this code. The `git-reflector control` subcommands use the API and print JSON: `state`,
+`follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`, `openapi` (the
+description a running reflector serves), and `metrics`; and `curl --unix-socket control.sock
 http://localhost/state` reads it with no client at all.
 
 ## Running as a service
@@ -490,8 +490,7 @@ manager's, so they stay open while the reflector restarts or is stopped: a clien
 then waits for the reflector, or starts it, and isn't refused. An `install` without the option
 takes the sockets away again. The addresses are written at install, so a change to them in the
 configuration needs another `install`. The control socket the service manager makes is its
-user's alone, like the one the reflector makes. The launchd side is built and type-checked, and
-hasn't run on a Mac.
+user's alone, like the one the reflector makes.
 
 ## On Windows
 
@@ -567,11 +566,12 @@ debug build of the binary, which they build first, or the one `GIT_REFLECTOR_BIN
 to be one that runs on Debian. They are in `crates/lib/e2e/tests`:
 
 - `access`, `lifecycle` and `operations` run the whole path: stock `git` and `ssh` → reflector →
-  an OpenSSH upstream, logged in through a real `ssh-agent`. They cover clone, fetch, protocol
-  v0 and v2, shallow clones, pushes, signed pushes, ref rules, deletions, key-file credentials,
-  a wrong agent key, known_hosts and pinned host keys, paths in another case, no shell, exec,
-  forwarding or sftp, path and quote injection, live config reload, post-quantum-only key
-  exchange, stopping, the limits, the metrics, the control API and the audit log.
+  an OpenSSH upstream, logged in through a real `ssh-agent`. They cover clone, fetch, protocol v0
+  and v2, shallow clones, pushes, signed pushes, ref rules, deletions, an identity's keys in a
+  file, key-file credentials, a wrong agent key, known_hosts and pinned host keys, paths in
+  another case, no shell, exec, forwarding or sftp, path and quote injection, live config reload,
+  post-quantum-only key exchange, stopping, the limits, the metrics, the control API and the audit
+  log.
 - `post_quantum` checks post-quantum interop with OpenSSH 10.6 or later, in Debian sid, both
   ways: ML-DSA host and login keys, upstream logins from a key file and from `ssh-agent`, and
   ML-KEM key exchange.
