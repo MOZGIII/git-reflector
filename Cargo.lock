@@ -1006,6 +1006,7 @@ dependencies = [
  "gr-ssh-client",
  "gr-ssh-server-bringup",
  "gr-starter-config",
+ "indoc",
  "serde_json",
  "ssh-key",
  "strum",

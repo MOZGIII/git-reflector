@@ -461,12 +461,13 @@ fn shown(file: &std::path::Path, index: usize, entry: &serde_json::Value) -> ser
     serde_json::json!({ "file": file.display().to_string(), "index": index, "entry": entry })
 }
 
-/// The `repositories show` command.
-fn show(
+/// What `repositories show` prints: the entry `wanted` names, or those of `file`, or with
+/// neither the rules of every file, each as [`shown`] has it.
+fn listed(
     config_path: &std::path::Path,
     file: Option<std::path::PathBuf>,
     wanted: Option<&Wanted>,
-) -> Result<(), Error> {
+) -> Result<Vec<serde_json::Value>, Error> {
     let checked = gr_config_bringup::load(config_path)?;
     let mut printed = Vec::new();
     match (wanted, file) {
@@ -517,6 +518,16 @@ fn show(
             }
         }
     }
+    Ok(printed)
+}
+
+/// The `repositories show` command.
+fn show(
+    config_path: &std::path::Path,
+    file: Option<std::path::PathBuf>,
+    wanted: Option<&Wanted>,
+) -> Result<(), Error> {
+    let printed = listed(config_path, file, wanted)?;
     let mut out = std::io::stdout().lock();
     serde_json::to_writer_pretty(&mut out, &printed)
         .map_err(|error| Error::Output(error.into()))?;
@@ -606,3 +617,6 @@ pub fn run(
     }
     Ok(std::process::ExitCode::SUCCESS)
 }
+
+#[cfg(test)]
+mod tests;

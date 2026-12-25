@@ -45,6 +45,7 @@ tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 gr-control-http = { workspace = true }
 
 envfury = { workspace = true }
+indoc = { workspace = true }
 
 [lints]
 workspace = true

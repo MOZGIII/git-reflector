@@ -239,6 +239,78 @@ fn a_list_in_one_value_is_edited_as_one() {
 }
 
 #[test]
+fn a_rule_with_a_table_under_a_header_of_its_own_keeps_it() {
+    let text = indoc::indoc! {r#"
+        [[repositories]]
+        identities = ["alice"]
+        url = "git@github.com:org/one"
+        upstream_credential = "me"
+
+        # what one may be pushed
+        [repositories.push]
+        preset = "branches-only"
+
+        [[repositories]]
+        identities = ["alice"]
+        url = "git@github.com:org/two"
+        upstream_credential = "me"
+
+        [repositories.push]
+        preset = "tags-only"
+
+        [limits]
+        connections = 2
+    "#};
+    let toml = crate::Format::Toml;
+    let presets = |text: &str| -> Vec<String> {
+        let entries = super::entries(toml, text).unwrap();
+        let preset = |entry: &serde_json::Value| match entry["push"]["preset"].as_str() {
+            Some(preset) => preset.to_owned(),
+            None => "none".to_owned(),
+        };
+        entries.iter().map(preset).collect()
+    };
+    for (index, order, pushes) in [
+        (
+            0,
+            ["new", "one", "two"],
+            ["none", "branches-only", "tags-only"],
+        ),
+        (
+            1,
+            ["one", "new", "two"],
+            ["branches-only", "none", "tags-only"],
+        ),
+        (
+            2,
+            ["one", "two", "new"],
+            ["branches-only", "tags-only", "none"],
+        ),
+    ] {
+        let insert = super::Change::Insert {
+            index,
+            entry: rule("bob", "new"),
+        };
+        let new = super::change_text(toml, text, &insert).unwrap();
+        assert_eq!(names(toml, &new), order, "{new}");
+        // Each table is still its own rule's.
+        assert_eq!(presets(&new), pushes, "{new}");
+        assert!(new.contains("# what one may be pushed") && new.contains("[limits]"));
+    }
+    // Put in another's place, or taken out, a rule goes with what was under it.
+    let replace = super::Change::Replace {
+        index: 0,
+        entry: rule("bob", "new"),
+    };
+    let new = super::change_text(toml, text, &replace).unwrap();
+    assert_eq!(names(toml, &new), ["new", "two"], "{new}");
+    assert_eq!(presets(&new), ["none", "tags-only"], "{new}");
+    let new = super::change_text(toml, text, &super::Change::Remove { index: 0 }).unwrap();
+    assert_eq!(names(toml, &new), ["two"], "{new}");
+    assert_eq!(presets(&new), ["tags-only"], "{new}");
+}
+
+#[test]
 fn what_a_format_cant_say_or_be_edited_in_is_refused() {
     let mut with_null = rule("bob", "new");
     with_null.insert("confirm".to_owned(), serde_json::Value::Null);
