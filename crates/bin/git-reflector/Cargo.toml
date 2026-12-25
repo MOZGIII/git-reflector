@@ -17,6 +17,7 @@ bin-dir = "{ bin }{ binary-ext }"
 gr-absolute-path = { workspace = true }
 gr-bringup = { workspace = true }
 gr-client-git-config = { workspace = true }
+gr-config = { workspace = true }
 gr-config-bringup = { workspace = true }
 gr-config-loader = { workspace = true }
 gr-control-client = { workspace = true }

@@ -83,7 +83,7 @@ install` runs the reflector as a service; `brew services` doesn't.
 ```bash
 git-reflector init                  # writes a starter config and generates the host keys
 git-reflector agent-keys            # fingerprints of the keys in your SSH agent
-git-reflector identities add dev-box dev-box.pub   # a client's public key, as identity dev-box
+git-reflector identities add dev-box --key-file dev-box.pub   # a client's public key, as identity dev-box
 $EDITOR "$(git-reflector config-path)"             # credentials, rewrites and repositories
 git-reflector validate
 git-reflector check-policy dev-box /github/myorg/backend write --ref refs/heads/main
@@ -564,10 +564,12 @@ run.
 ## On each client
 
 1. Give it its own key pair, and add the public key to an identity:
-   `git-reflector identities add dev-box dev-box.pub`. That keeps the rest of the configuration
-   file, comments included, as it is; in a YAML configuration, it prints the lines to add. With
-   `-` in place of the file, the key is read from standard input. A configuration the server
-   wouldn't take is put right first: nothing is added to one.
+   `git-reflector identities add dev-box --key-file dev-box.pub`. That keeps the rest of the
+   configuration file, comments included, as it is; in a YAML configuration, it prints the lines
+   to add. The file holds a key to a line, as `authorized_keys` does, and `-` in its place is
+   standard input; `--key "ssh-ed25519 AAAA… dev-box"` takes a key as it is, with no file. Either
+   may be given more than once, and the keys are added together or not at all. A configuration
+   the server wouldn't take is put right first: nothing is added to one.
 2. Trust the reflector: `git-reflector host-key "[192.0.2.10]:2222" >> ~/.ssh/known_hosts` (run
    it on the reflector's host, then copy the lines over, one per host key).
 3. Point git at the reflector, in one of two ways:

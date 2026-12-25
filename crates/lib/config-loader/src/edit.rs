@@ -1,4 +1,4 @@
-//! Adding a client's public key to an identity in a configuration's text, keeping the text's
+//! Adding clients' public keys to an identity in a configuration's text, keeping the text's
 //! comments and layout.
 
 /// Why a key couldn't be added to a configuration's text.
@@ -124,36 +124,47 @@ pub enum AddToFileError {
     KeyTaken(gr_policy::IdentityName),
 
     /// The configuration file can't be edited in its format.
-    #[error("{error}; add the key by hand, under identities:\n  {identity}:\n    - \"{key}\"")]
+    #[error(
+        "{error}; add by hand, under identities:\n  {identity}:{}",
+        by_hand(keys)
+    )]
     Edit {
         /// Why it can't.
         error: Error,
 
-        /// The identity the key was to go to.
+        /// The identity the keys were to go to.
         identity: gr_policy::IdentityName,
 
-        /// The key's line.
-        key: String,
+        /// The lines of the keys that were to be added.
+        keys: Vec<String>,
     },
 
     /// The configuration file is invalid as it is.
     #[error(transparent)]
     Config(crate::TextError),
 
-    /// The configuration wouldn't read as one with the key added.
-    #[error("adding the key would leave the configuration invalid: {0}")]
+    /// The configuration wouldn't read as one with the keys added.
+    #[error("adding to the identity would leave the configuration invalid: {0}")]
     Invalid(crate::TextError),
 }
 
-/// Adds `key` to `identity` in the configuration file at `config_path`, creating the identity
-/// if needed, unless the identity has it already. The rest of the file stays as it is, and
-/// nothing is written unless the result reads as a configuration. Whether its rules name what
-/// it has is not looked at here, and a key added changes none of that.
-pub fn add_identity_key_to_file(
+/// The lines that list `keys` for an identity, as someone would write them by hand.
+fn by_hand(keys: &[String]) -> String {
+    keys.iter()
+        .map(|key| format!("\n    - \"{key}\""))
+        .collect()
+}
+
+/// Adds `keys` to `identity` in the configuration file at `config_path`, creating the
+/// identity if needed, each unless the identity has it already: what came of each is said in
+/// their order. The rest of the file stays as it is, and nothing is written unless the result
+/// reads as a configuration, so either every key that was to be added is, or none. Whether
+/// its rules name what it has is not looked at here, and a key added changes none of that.
+pub fn add_identity_keys_to_file(
     config_path: &std::path::Path,
     identity: &gr_policy::IdentityName,
-    key: &ssh_key::PublicKey,
-) -> Result<KeyAddition, AddToFileError> {
+    keys: &[ssh_key::PublicKey],
+) -> Result<Vec<KeyAddition>, AddToFileError> {
     let io = |error| AddToFileError::Io {
         path: config_path.to_owned(),
         error,
@@ -172,24 +183,47 @@ pub fn add_identity_key_to_file(
         AddToFileError::Config(unknown.into())
     })?;
     let config = crate::load_text(config_path, &old).map_err(AddToFileError::Config)?;
-    let has =
-        |keys: &Vec<ssh_key::PublicKey>| keys.iter().any(|of| of.key_data() == key.key_data());
-    let mut owners = config.config.identities.iter();
-    match owners.find(|(_, keys)| has(keys)).map(|(owner, _)| owner) {
-        Some(owner) if owner == identity => return Ok(KeyAddition::AlreadyThere),
-        Some(owner) => return Err(AddToFileError::KeyTaken(owner.clone())),
-        None => {}
+    // The keys that are to go into the file, each once, and what comes of every key.
+    let mut lines = Vec::new();
+    let mut adding = Vec::<&ssh_key::public::KeyData>::new();
+    let mut additions = Vec::new();
+    for key in keys {
+        let has =
+            |keys: &Vec<ssh_key::PublicKey>| keys.iter().any(|of| of.key_data() == key.key_data());
+        let mut owners = config.config.identities.iter();
+        match owners.find(|(_, keys)| has(keys)).map(|(owner, _)| owner) {
+            Some(owner) if owner == identity => {
+                additions.push(KeyAddition::AlreadyThere);
+                continue;
+            }
+            Some(owner) => return Err(AddToFileError::KeyTaken(owner.clone())),
+            None => {}
+        }
+        if !adding.contains(&key.key_data()) {
+            adding.push(key.key_data());
+            lines.push(key.to_openssh().map_err(AddToFileError::Encode)?);
+        }
+        additions.push(KeyAddition::Added);
     }
-    let line = key.to_openssh().map_err(AddToFileError::Encode)?;
-    let new =
-        add_identity_key(format, &old, identity, &line).map_err(|error| AddToFileError::Edit {
-            error,
-            identity: identity.clone(),
-            key: line.clone(),
-        })?;
+    if lines.is_empty() {
+        return Ok(additions);
+    }
+    let mut new = old;
+    for line in &lines {
+        new = match add_identity_key(format, &new, identity, line) {
+            Ok(new) => new,
+            Err(error) => {
+                return Err(AddToFileError::Edit {
+                    error,
+                    identity: identity.clone(),
+                    keys: lines,
+                });
+            }
+        };
+    }
     crate::load_text(config_path, &new).map_err(AddToFileError::Invalid)?;
     gr_atomic_file::replace(&target, new.as_bytes()).map_err(io)?;
-    Ok(KeyAddition::Added)
+    Ok(additions)
 }
 
 #[cfg(test)]
@@ -323,13 +357,26 @@ mod tests {
         let line = key.public_key().to_openssh().unwrap();
 
         let alice = "alice".parse().unwrap();
-        let added =
-            super::add_identity_key_to_file(&dir.join("config.toml"), &alice, key.public_key());
-        assert_eq!(added.unwrap(), super::KeyAddition::Added);
-        // Adding it again changes nothing.
-        let again =
-            super::add_identity_key_to_file(&dir.join("config.toml"), &alice, key.public_key());
-        assert_eq!(again.unwrap(), super::KeyAddition::AlreadyThere);
+        let config_path = dir.join("config.toml");
+        let keys = [key.public_key().clone()];
+        let added = super::add_identity_keys_to_file(&config_path, &alice, &keys);
+        assert_eq!(added.unwrap(), [super::KeyAddition::Added]);
+        // Adding it again changes nothing, and with another, given twice, adds that one once.
+        let other =
+            ssh_key::PrivateKey::random(&mut rand::rng(), ssh_key::Algorithm::Ed25519).unwrap();
+        let other = other.public_key().clone();
+        let keys = [keys[0].clone(), other.clone(), other.clone()];
+        let again = super::add_identity_keys_to_file(&config_path, &alice, &keys);
+        assert_eq!(
+            again.unwrap(),
+            [
+                super::KeyAddition::AlreadyThere,
+                super::KeyAddition::Added,
+                super::KeyAddition::Added
+            ]
+        );
+        let text = std::fs::read_to_string(dir.join("real.toml")).unwrap();
+        assert_eq!(text.matches(&other.to_openssh().unwrap()).count(), 1);
         assert!(
             std::fs::symlink_metadata(dir.join("config.toml"))
                 .unwrap()

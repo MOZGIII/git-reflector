@@ -143,18 +143,35 @@ enum Subcommand {
 /// What to do with identities.
 #[derive(Debug, clap::Subcommand)]
 enum IdentitiesCommand {
-    /// Adds a client's public key to an identity, creating the identity if needed. The rest of
+    /// Adds clients' public keys to an identity, creating the identity if needed. The rest of
     /// the configuration file, comments included, stays as it is.
     Add {
-        /// The identity to add the key to.
+        /// The identity to add the keys to.
         name: gr_policy::IdentityName,
 
-        /// The public key file, such as ~/.ssh/id_ed25519.pub, or - to read the key from stdin.
-        key: KeySource,
+        /// A public key, as a line in OpenSSH form says one: its type, the key and a comment
+        /// if any. May be given more than once.
+        #[arg(
+            long = "key",
+            value_name = "KEY",
+            value_parser = parse_public_key,
+            required_unless_present = "key_files"
+        )]
+        keys: Vec<ssh_key::PublicKey>,
+
+        /// A file of public keys, such as ~/.ssh/id_ed25519.pub, with a key to a line as in
+        /// authorized_keys, or - to read the keys from stdin. May be given more than once.
+        #[arg(long = "key-file", value_name = "FILE")]
+        key_files: Vec<KeySource>,
     },
 }
 
-/// Where `identities add` reads the public key from.
+/// Reads a public key an argument holds, as a line in OpenSSH form says one.
+fn parse_public_key(argument: &str) -> Result<ssh_key::PublicKey, gr_config::KeyError> {
+    argument.parse::<gr_config::Key>().map(|key| key.0)
+}
+
+/// Where `identities add` reads public keys from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum KeySource {
     /// Standard input, which the command line spells `-`.
@@ -452,38 +469,38 @@ enum AgentKeysCommandError {
 /// Why `identities add` failed.
 #[derive(Debug, thiserror::Error)]
 enum IdentitiesAddCommandError {
-    /// The key couldn't be read.
+    /// The keys couldn't be read.
     #[error("reading {origin}: {error}")]
-    ReadKey {
-        /// Where the key was to come from.
+    ReadKeys {
+        /// Where the keys were to come from.
         origin: KeySource,
 
         /// What failed.
         error: std::io::Error,
     },
 
-    /// What was read holds no key: it is empty, or blank lines only.
+    /// What was read holds no key: it is empty, or blank lines and comments only.
     #[error("{origin}: no public key in it")]
     NoKey {
-        /// Where the key was to come from.
+        /// Where the keys were to come from.
         origin: KeySource,
     },
 
-    /// The key isn't an OpenSSH public key.
-    #[error("{origin}: not an OpenSSH public key: {error}")]
-    PublicKey {
-        /// Where the key came from.
+    /// A line of what was read isn't an OpenSSH public key.
+    #[error("{origin}: {error}")]
+    KeyLine {
+        /// Where the keys came from.
         origin: KeySource,
 
-        /// Why it isn't one.
-        error: ssh_key::Error,
+        /// The line, and why it is no key.
+        error: gr_config::identities::KeyLineError,
     },
 
     /// The configuration isn't one to go by, so nothing is added to it.
     #[error(transparent)]
     Config(#[from] gr_config_bringup::LoadError),
 
-    /// The key couldn't be added to the configuration file.
+    /// The keys couldn't be added to the configuration file.
     #[error(transparent)]
     File(#[from] gr_config_loader::edit::AddToFileError),
 }
@@ -602,8 +619,13 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
             // The agent's keys are worth listing without a configuration, too.
             Subcommand::AgentKeys => print_agent_keys(find_config(config).ok().as_deref())?,
             Subcommand::Identities {
-                command: IdentitiesCommand::Add { name, key },
-            } => identities_add(&find_config(config)?, &name, &key)?,
+                command:
+                    IdentitiesCommand::Add {
+                        name,
+                        keys,
+                        key_files,
+                    },
+            } => identities_add(&find_config(config)?, &name, keys, &key_files)?,
             Subcommand::Service { command } => service(&find_config(config)?, command)?,
             Subcommand::Control { command } => control(&find_config(config)?, command)?,
         },
@@ -1089,48 +1111,54 @@ fn service(
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// The `identities add` command: reads a public key, and adds it to an identity in the
-/// configuration file.
+/// The `identities add` command: reads the public keys, those given first and then those of
+/// each file, and adds them to an identity in the configuration file.
 fn identities_add(
     config_path: &std::path::Path,
     identity: &gr_policy::IdentityName,
-    key_source: &KeySource,
+    mut keys: Vec<ssh_key::PublicKey>,
+    key_files: &[KeySource],
 ) -> Result<std::process::ExitCode, IdentitiesAddCommandError> {
-    let read = match key_source {
-        KeySource::Stdin => {
-            let mut text = String::new();
-            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map(|_| text)
-        }
-        KeySource::File(path) => std::fs::read_to_string(path),
-    };
-    let text = read.map_err(|error| IdentitiesAddCommandError::ReadKey {
-        origin: key_source.clone(),
-        error,
-    })?;
-    let line = text
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .ok_or_else(|| IdentitiesAddCommandError::NoKey {
-            origin: key_source.clone(),
-        })?;
-    let key = ssh_key::PublicKey::from_openssh(line).map_err(|error| {
-        IdentitiesAddCommandError::PublicKey {
-            origin: key_source.clone(),
+    for key_file in key_files {
+        let read = match key_file {
+            KeySource::Stdin => {
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map(|_| text)
+            }
+            KeySource::File(path) => std::fs::read_to_string(path),
+        };
+        let text = read.map_err(|error| IdentitiesAddCommandError::ReadKeys {
+            origin: key_file.clone(),
             error,
+        })?;
+        let of_file = gr_config::identities::authorized_keys(&text).map_err(|error| {
+            IdentitiesAddCommandError::KeyLine {
+                origin: key_file.clone(),
+                error,
+            }
+        })?;
+        if of_file.is_empty() {
+            return Err(IdentitiesAddCommandError::NoKey {
+                origin: key_file.clone(),
+            });
         }
-    })?;
-    let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
+        keys.extend(of_file);
+    }
     // A file the server wouldn't take is put right first, and not written to.
     gr_config_bringup::load(config_path)?;
-    match gr_config_loader::edit::add_identity_key_to_file(config_path, identity, &key)? {
-        gr_config_loader::edit::KeyAddition::AlreadyThere => {
-            println!("{identity} has key {fingerprint} already");
+    let additions =
+        gr_config_loader::edit::add_identity_keys_to_file(config_path, identity, &keys)?;
+    for (key, addition) in keys.iter().zip(additions) {
+        let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
+        match addition {
+            gr_config_loader::edit::KeyAddition::AlreadyThere => {
+                println!("{identity} has key {fingerprint} already");
+            }
+            gr_config_loader::edit::KeyAddition::Added => println!(
+                "added key {fingerprint} to identity {identity} in {}",
+                config_path.display()
+            ),
         }
-        gr_config_loader::edit::KeyAddition::Added => println!(
-            "added key {fingerprint} to identity {identity} in {}",
-            config_path.display()
-        ),
     }
     Ok(std::process::ExitCode::SUCCESS)
 }

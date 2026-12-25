@@ -991,6 +991,7 @@ dependencies = [
  "gr-absolute-path",
  "gr-bringup",
  "gr-client-git-config",
+ "gr-config",
  "gr-config-bringup",
  "gr-config-loader",
  "gr-control-client",

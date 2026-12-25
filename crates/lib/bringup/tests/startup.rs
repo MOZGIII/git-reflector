@@ -358,12 +358,12 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
         // read again: the guest logs in, the key is no longer kept as unknown, and the state
         // shows the file's settings as they are now.
         let guest = "guest".parse().unwrap();
-        let added = gr_config_loader::edit::add_identity_key_to_file(
+        let added = gr_config_loader::edit::add_identity_keys_to_file(
             &config_path,
             &guest,
-            guest_key.public_key(),
+            &[guest_key.public_key().clone()],
         );
-        assert_eq!(added.unwrap(), gr_config_loader::edit::KeyAddition::Added);
+        assert_eq!(added.unwrap(), [gr_config_loader::edit::KeyAddition::Added]);
         let known = async {
             loop {
                 let (_, state) = unix_http(&socket, "GET", "/state", None).await;

@@ -390,7 +390,13 @@ fn keys_of_no_identity_are_kept_for_someone_to_decide() {
         "the key wasn't kept again"
     );
     world
-        .bin(&["identities", "add", "guest", &world.at("stranger.pub")])
+        .bin(&[
+            "identities",
+            "add",
+            "guest",
+            "--key-file",
+            &world.at("stranger.pub"),
+        ])
         .ok("adding the key to an identity in the configuration file");
     let guest_known = || {
         let state = state();
