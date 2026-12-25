@@ -3,7 +3,7 @@
   "info": {
     "title": "git-reflector control API",
     "description": "Shows what a running git-reflector does and acts on it. Served over HTTP on a local socket, to the reflector's own user.",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "servers": [
     {
