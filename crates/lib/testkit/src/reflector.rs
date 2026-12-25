@@ -67,6 +67,9 @@ pub struct Reflector {
     /// The keys it turned away for belonging to no identity.
     pub unknown_keys: std::sync::Arc<gr_control_unknown_keys::UnknownKeys>,
 
+    /// The requests its access rules refused.
+    pub access_refusals: std::sync::Arc<gr_control_access_refusals::AccessRefusals>,
+
     /// The requests that wait to be confirmed, and what answers one.
     pub prompts: gr_control_prompts::Prompts,
 
@@ -106,6 +109,9 @@ impl Reflector {
         let unknown_keys = std::sync::Arc::new(gr_control_unknown_keys::UnknownKeys::new(
             std::sync::Arc::clone(&state),
         ));
+        let access_refusals = std::sync::Arc::new(gr_control_access_refusals::AccessRefusals::new(
+            std::sync::Arc::clone(&state),
+        ));
         let prompts =
             gr_control_prompts::Prompts::new(std::sync::Arc::clone(&state), crate::WAIT_TIMEOUT);
         let shutdown = gr_ssh_server::ShutdownTokens::default();
@@ -121,7 +127,10 @@ impl Reflector {
                 unknown_keys: std::sync::Arc::<gr_control_unknown_keys::UnknownKeys>::clone(
                     &unknown_keys,
                 ),
-                access_refusals: std::sync::Arc::new(()),
+                access_refusals:
+                    std::sync::Arc::<gr_control_access_refusals::AccessRefusals>::clone(
+                        &access_refusals,
+                    ),
                 confirmations: std::sync::Arc::new(prompts.clone()),
             },
             shutdown.clone(),
@@ -136,6 +145,7 @@ impl Reflector {
             state,
             transfers,
             unknown_keys,
+            access_refusals,
             prompts,
             shutdown,
             params: started.params,

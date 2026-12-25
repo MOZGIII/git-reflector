@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 gr-config = { workspace = true }
+gr-control-access-refusals = { workspace = true }
 gr-control-http = { workspace = true }
 gr-control-prompts = { workspace = true }
 gr-control-socket = { workspace = true }

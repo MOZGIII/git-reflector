@@ -15,6 +15,9 @@ pub struct Started {
     /// What the server tells of the keys that belong to no identity.
     pub unknown_keys: std::sync::Arc<gr_control_unknown_keys::UnknownKeys>,
 
+    /// What the server tells of the requests the access rules refuse.
+    pub access_refusals: std::sync::Arc<gr_control_access_refusals::AccessRefusals>,
+
     /// What the server asks before a request goes ahead that a rule wants confirmed.
     pub prompts: gr_control_prompts::Prompts,
 
@@ -98,6 +101,9 @@ pub fn start_on(listener: gr_control_socket::Listener, version: &str, parts: Par
     let unknown_keys = std::sync::Arc::new(gr_control_unknown_keys::UnknownKeys::new(
         std::sync::Arc::clone(&store),
     ));
+    let access_refusals = std::sync::Arc::new(gr_control_access_refusals::AccessRefusals::new(
+        std::sync::Arc::clone(&store),
+    ));
     let prompts = gr_control_prompts::Prompts::new(std::sync::Arc::clone(&store), prompt_timeout);
     let api = gr_control_http::Api {
         store: std::sync::Arc::clone(&store),
@@ -114,6 +120,7 @@ pub fn start_on(listener: gr_control_socket::Listener, version: &str, parts: Par
         store,
         transfers,
         unknown_keys,
+        access_refusals,
         prompts,
         socket: None,
         task,

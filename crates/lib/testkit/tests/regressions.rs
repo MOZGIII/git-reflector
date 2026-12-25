@@ -329,6 +329,68 @@ async fn a_key_that_belongs_to_no_identity_is_in_the_state() {
     alice.vanish().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_access_rules_refuse_is_in_the_state() {
+    // Alice may fetch from one repository under `/other/` and no more of them.
+    let scenario = pushing(
+        r#"
+        [[rewrites]]
+        path = "/other/*"
+        url = "{upstream}/other/*"
+        [[repositories]]
+        identities = ["alice"]
+        url = "{upstream}/other/fetched"
+        upstream_credential = "up"
+        "#,
+    )
+    .await;
+    let alice = scenario.alice().await;
+    let refused = |command: &'static str| {
+        let alice = &alice;
+        async move {
+            let output = alice.run(command, gr_testkit::pkt::FLUSH).await;
+            assert_ne!(output.exit_status, Some(0), "{command}: {output:?}");
+        }
+    };
+    refused("git-upload-pack '/other/unknown'").await;
+    refused("git-receive-pack '/other/unknown'").await;
+    refused("git-receive-pack '/other/fetched'").await;
+    // A path that names no repository leaves no rule to write, and what is allowed none.
+    refused("git-upload-pack '/nowhere/repo'").await;
+    let output = alice
+        .run("git-receive-pack '/up/repo'", gr_testkit::pkt::FLUSH)
+        .await;
+    assert_eq!(output.exit_status, Some(0), "{output:?}");
+
+    let state = scenario.reflector.state.snapshot().state;
+    let kept: Vec<_> = state.access_refusals.values().collect();
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    let unknown = kept[0];
+    assert_eq!(unknown.identity, "alice");
+    assert!(
+        unknown.repository.ends_with("/other/unknown"),
+        "{unknown:?}"
+    );
+    assert_eq!(
+        unknown.reason,
+        gr_control_state::AccessRefusalReason::UnknownRepository
+    );
+    assert!(unknown.read && unknown.write);
+    assert_eq!(unknown.attempts, 2);
+    assert!(unknown.last_peer.ip().is_loopback());
+    let not_allowed = kept[1];
+    assert!(
+        not_allowed.repository.ends_with("/other/fetched"),
+        "{not_allowed:?}"
+    );
+    assert_eq!(
+        not_allowed.reason,
+        gr_control_state::AccessRefusalReason::NotAllowed
+    );
+    assert!(!not_allowed.read && not_allowed.write);
+    alice.vanish().await;
+}
+
 /// A rule for alice that wants every request for `/srv/confirmed` confirmed.
 const CONFIRMED_RULE: &str = r#"
 [[repositories]]

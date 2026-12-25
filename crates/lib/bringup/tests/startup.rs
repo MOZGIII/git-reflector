@@ -381,6 +381,52 @@ async fn a_reflector_starts_from_its_files_serves_reloads_and_stops() {
             .await
             .expect("the key in the file never came into use");
         assert!(gr_testkit::Client::logs_in(started.addr, &guest_key).await);
+        // No rule names the guest, so what it asks for is refused, and the refusal is in the
+        // state, for someone to decide about.
+        let guest_client = gr_testkit::Client::connect(started.addr, &guest_key).await;
+        let refused = guest_client.run(fetch, b"").await;
+        assert_ne!(refused.exit_status, Some(0), "{refused:?}");
+        let (_, state) = unix_http(&socket, "GET", "/state", None).await;
+        let state: serde_json::Value = serde_json::from_str(&state).unwrap();
+        // Alice's fetch from where she may only push is there from before.
+        let of_guest = |state: &serde_json::Value| -> Vec<serde_json::Value> {
+            let refusals = state["state"]["access_refusals"].as_object().unwrap();
+            let of_guest = refusals.values().filter(|kept| kept["identity"] == "guest");
+            of_guest.cloned().collect()
+        };
+        let refusals = of_guest(&state);
+        assert_eq!(refusals.len(), 1, "{state}");
+        let refusal = &refusals[0];
+        assert_eq!(refusal["reason"], "unknown_repository");
+        assert_eq!(refusal["read"], true);
+        // A rule for the guest goes into the file, and the file is read again: the refusal
+        // is no longer kept, and the guest fetches.
+        let mut with_rule = std::fs::read_to_string(&config_path).unwrap();
+        with_rule.push_str(&indoc::formatdoc! {r#"
+            [[repositories]]
+            identities = ["guest"]
+            url = "ssh://git@127.0.0.1:{port}/srv/*"
+            upstream_credential = "up"
+            "#,
+            port = upstream.addr.port(),
+        });
+        std::fs::write(&config_path, with_rule).unwrap();
+        let allowed = async {
+            loop {
+                let (_, state) = unix_http(&socket, "GET", "/state", None).await;
+                let state: serde_json::Value = serde_json::from_str(&state).unwrap();
+                if of_guest(&state).is_empty() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(gr_testkit::WAIT_TIMEOUT.get(), allowed)
+            .await
+            .expect("the rule in the file never came into use");
+        let output = guest_client.run(fetch, b"").await;
+        assert_eq!(output.exit_status, Some(0), "{output:?}");
+        guest_client.vanish().await;
         // The connection that was open through all of it still works.
         let output = alice.run(fetch, b"").await;
         assert_eq!(output.exit_status, Some(0), "{output:?}");

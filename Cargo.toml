@@ -19,6 +19,7 @@ gr-config-build = { path = "crates/lib/config-build" }
 gr-config-loader = { path = "crates/lib/config-loader" }
 gr-config-reload = { path = "crates/lib/config-reload" }
 gr-config-reload-bringup = { path = "crates/lib/config-reload-bringup" }
+gr-control-access-refusals = { path = "crates/lib/control-access-refusals" }
 gr-control-bringup = { path = "crates/lib/control-bringup" }
 gr-control-client = { path = "crates/lib/control-client" }
 gr-control-http = { path = "crates/lib/control-http" }

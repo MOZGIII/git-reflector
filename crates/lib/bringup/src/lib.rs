@@ -110,6 +110,9 @@ struct ControlState {
 
     /// The unknown keys kept, which lose a key once the settings have it.
     unknown_keys: std::sync::Arc<gr_control_unknown_keys::UnknownKeys>,
+
+    /// The access refusals kept, which lose what the settings allow.
+    access_refusals: std::sync::Arc<gr_control_access_refusals::AccessRefusals>,
 }
 
 /// Why the settings couldn't be loaded and put in use.
@@ -220,6 +223,10 @@ impl ConfigReload {
             .map(|key| key.fingerprint(ssh_key::HashAlg::Sha256))
             .collect();
         control.unknown_keys.forget_known(&known);
+        // What the rules allow now is no longer one to decide about either.
+        control
+            .access_refusals
+            .recheck(&self.params.borrow().policy);
         let settings = settings(self.config_path.as_path(), &loaded, &self.params.borrow());
         control.store.set_settings(settings);
     }
@@ -431,6 +438,12 @@ pub async fn start(
         }
         None => std::sync::Arc::new(()),
     };
+    let access_refusals: std::sync::Arc<dyn gr_ssh_server::AccessRefusals> = match &control {
+        Some(control) => std::sync::Arc::<gr_control_access_refusals::AccessRefusals>::clone(
+            &control.access_refusals,
+        ),
+        None => std::sync::Arc::new(()),
+    };
     // Without the control API there is nobody to ask, and a rule that wants its requests
     // confirmed allows none.
     let confirmations: std::sync::Arc<dyn gr_ssh_server::Confirmations> = match &control {
@@ -444,7 +457,7 @@ pub async fn start(
         metrics: server_metrics,
         activity,
         unknown_keys,
-        access_refusals: std::sync::Arc::new(()),
+        access_refusals,
         confirmations,
     };
     let server = match handed_ssh {
@@ -486,6 +499,7 @@ pub async fn start(
         control: control.as_ref().map(|control| ControlState {
             store: std::sync::Arc::clone(&control.store),
             unknown_keys: std::sync::Arc::clone(&control.unknown_keys),
+            access_refusals: std::sync::Arc::clone(&control.access_refusals),
         }),
     };
     let reload = gr_config_reload_bringup::start(reload);

@@ -1067,6 +1067,7 @@ dependencies = [
  "gr-config-loader",
  "gr-config-reload",
  "gr-config-reload-bringup",
+ "gr-control-access-refusals",
  "gr-control-bringup",
  "gr-control-http",
  "gr-control-socket",
@@ -1197,11 +1198,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "gr-control-access-refusals"
+version = "0.1.0"
+dependencies = [
+ "gr-control-state",
+ "gr-control-store",
+ "gr-nonzero-duration",
+ "gr-policy",
+ "gr-repo-url",
+ "gr-ssh-server",
+ "mitsein",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "gr-control-bringup"
 version = "0.1.0"
 dependencies = [
  "gr-config",
  "gr-config-build",
+ "gr-control-access-refusals",
  "gr-control-http",
  "gr-control-prompts",
  "gr-control-socket",
@@ -1652,6 +1669,7 @@ dependencies = [
  "futures",
  "gr-audit-log",
  "gr-config-loader",
+ "gr-control-access-refusals",
  "gr-control-prompts",
  "gr-control-state",
  "gr-control-store",
