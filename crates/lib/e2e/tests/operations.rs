@@ -407,6 +407,35 @@ fn keys_of_no_identity_are_kept_for_someone_to_decide() {
         "the settings don't have the guest:\n{}",
         state()
     );
+    // Another key is put in the place of the guest's, by the line itself: the first is a
+    // stranger's again.
+    world.make_key("visitor");
+    let visitor = format!("{} visitor", world.public_key("visitor"));
+    world
+        .bin(&["identities", "set", "guest", "--key", &visitor])
+        .ok("putting another key in the place of the guest's");
+    assert!(
+        gr_e2e::wait_for(|| state().contains(&world.public_key("visitor"))),
+        "the settings don't have the guest's new key:\n{}",
+        state()
+    );
+    knock();
+    assert!(
+        !state().contains(r#""unknown_keys":{}"#),
+        "the guest's first key isn't a stranger's again"
+    );
+    // An identity no rule names is taken out whole.
+    world
+        .bin(&["identities", "remove", "guest"])
+        .ok("taking the guest out of the configuration file");
+    assert!(
+        gr_e2e::wait_for(|| !state().contains(r#""guest":["#)),
+        "the settings still have the guest:\n{}",
+        state()
+    );
+    world
+        .bin(&["identities", "remove", "alice"])
+        .denied("taking out an identity that rules name", "unknown identity");
 }
 
 #[test]

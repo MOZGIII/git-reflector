@@ -92,6 +92,157 @@ fn add_jsonc(text: &str, identity: &str, key: &str) -> Result<String, JsoncError
     Ok(root.to_string())
 }
 
+/// What taking an identity, or a key of one, out of a text came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Removed {
+    /// It is out: the text without it.
+    Done(String),
+
+    /// The text lists no such identity.
+    NoIdentity,
+
+    /// The text lists the identity, and no such key for it.
+    NoKey,
+}
+
+/// Puts `keys`, key lines, in the place of what `text` lists for `identity` under
+/// `identities`, creating either if missing.
+fn set_identity_text(
+    format: crate::Format,
+    text: &str,
+    identity: &str,
+    keys: &[String],
+) -> Result<String, Error> {
+    match format {
+        crate::Format::Toml => {
+            let mut document: toml_edit::DocumentMut = text
+                .parse()
+                .map_err(|error| TomlError::Parse(Box::new(error)))?;
+            let identities = document
+                .entry("identities")
+                .or_insert_with(toml_edit::table)
+                .as_table_like_mut()
+                .ok_or_else(|| TomlError::Shape("identities".to_owned()))?;
+            let listed: toml_edit::Array = keys.iter().collect();
+            let mut listed = toml_edit::Value::Array(listed);
+            match identities.get_mut(identity) {
+                // The entry stays where it is, with the comments before and after it.
+                Some(entry) => {
+                    if let Some(old) = entry.as_value() {
+                        *listed.decor_mut() = old.decor().clone();
+                    }
+                    *entry = toml_edit::Item::Value(listed);
+                }
+                None => {
+                    identities.insert(identity, toml_edit::Item::Value(listed));
+                }
+            }
+            Ok(document.to_string())
+        }
+        crate::Format::Jsonc => {
+            let root = jsonc_parser::cst::CstRootNode::parse(text, &crate::jsonc_options())
+                .map_err(|error| JsoncError::Parse(Box::new(error)))?;
+            let config = root
+                .object_value_or_create()
+                .ok_or_else(|| JsoncError::Shape("the top level".to_owned()))?;
+            let identities = config
+                .object_value_or_create("identities")
+                .ok_or_else(|| JsoncError::Shape("identities".to_owned()))?;
+            let listed = keys
+                .iter()
+                .map(|key| jsonc_parser::cst::CstInputValue::String(key.clone()));
+            let listed = jsonc_parser::cst::CstInputValue::Array(listed.collect());
+            match identities.get(identity) {
+                Some(entry) => entry.set_value(listed),
+                None => {
+                    identities.append(identity, listed);
+                }
+            }
+            Ok(root.to_string())
+        }
+        crate::Format::Yaml => Err(Error::Yaml),
+    }
+}
+
+/// Takes `identity` out of what `text` lists under `identities`, or, with `key`, the keys
+/// of it that are written out there and whose lines `key` takes.
+fn remove_identity_text(
+    format: crate::Format,
+    text: &str,
+    identity: &str,
+    key: Option<&dyn Fn(&str) -> bool>,
+) -> Result<Removed, Error> {
+    match format {
+        crate::Format::Toml => {
+            let mut document: toml_edit::DocumentMut = text
+                .parse()
+                .map_err(|error| TomlError::Parse(Box::new(error)))?;
+            let Some(identities) = document.get_mut("identities") else {
+                return Ok(Removed::NoIdentity);
+            };
+            let identities = identities
+                .as_table_like_mut()
+                .ok_or_else(|| TomlError::Shape("identities".to_owned()))?;
+            let Some(key) = key else {
+                return Ok(match identities.remove(identity) {
+                    Some(_) => Removed::Done(document.to_string()),
+                    None => Removed::NoIdentity,
+                });
+            };
+            let Some(listed) = identities.get_mut(identity) else {
+                return Ok(Removed::NoIdentity);
+            };
+            let listed = listed
+                .as_array_mut()
+                .ok_or_else(|| TomlError::Shape(format!("identities.{identity}")))?;
+            let before = listed.len();
+            listed.retain(|entry| !entry.as_str().is_some_and(key));
+            if listed.len() == before {
+                return Ok(Removed::NoKey);
+            }
+            Ok(Removed::Done(document.to_string()))
+        }
+        crate::Format::Jsonc => {
+            let root = jsonc_parser::cst::CstRootNode::parse(text, &crate::jsonc_options())
+                .map_err(|error| JsoncError::Parse(Box::new(error)))?;
+            let config = root
+                .object_value()
+                .ok_or_else(|| JsoncError::Shape("the top level".to_owned()))?;
+            let Some(identities) = config.get("identities") else {
+                return Ok(Removed::NoIdentity);
+            };
+            let identities = identities
+                .object_value()
+                .ok_or_else(|| JsoncError::Shape("identities".to_owned()))?;
+            let Some(entry) = identities.get(identity) else {
+                return Ok(Removed::NoIdentity);
+            };
+            let Some(key) = key else {
+                entry.remove();
+                return Ok(Removed::Done(root.to_string()));
+            };
+            let listed = entry
+                .array_value()
+                .ok_or_else(|| JsoncError::Shape(format!("identities.{identity}")))?;
+            let mut any = false;
+            for element in listed.elements() {
+                let line = element
+                    .as_string_lit()
+                    .and_then(|line| line.decoded_value().ok());
+                if line.is_some_and(|line| key(&line)) {
+                    element.remove();
+                    any = true;
+                }
+            }
+            if !any {
+                return Ok(Removed::NoKey);
+            }
+            Ok(Removed::Done(root.to_string()))
+        }
+        crate::Format::Yaml => Err(Error::Yaml),
+    }
+}
+
 /// A file of a configuration that is being edited: locked, so that no other edit comes
 /// between, with what it holds and the configuration as it is.
 #[derive(Debug)]
@@ -355,6 +506,130 @@ pub fn add_identity_keys(
     Ok((Some(new), additions))
 }
 
+/// Why an identity's keys couldn't be put in the place of those it had.
+#[derive(Debug, thiserror::Error)]
+pub enum SetKeysError {
+    /// A key couldn't be written as an OpenSSH public key line.
+    #[error("encoding the key: {0}")]
+    Encode(ssh_key::Error),
+
+    /// The file can't be edited in its format.
+    #[error(
+        "{error}; write by hand, under identities:\n  {identity}:{}",
+        by_hand(keys)
+    )]
+    Edit {
+        /// Why it can't.
+        error: Error,
+
+        /// The identity the keys were to be of.
+        identity: gr_policy::IdentityName,
+
+        /// The lines of the keys.
+        keys: Vec<String>,
+    },
+}
+
+/// The text of the file `editing` is of with `keys`, each once, as all that the file lists
+/// for `identity`, creating the identity if needed. What other files of the configuration
+/// list for it stays its too. The rest of the file stays as it is.
+pub fn set_identity_keys(
+    editing: &Editing,
+    identity: &gr_policy::IdentityName,
+    keys: &[ssh_key::PublicKey],
+) -> Result<String, SetKeysError> {
+    let mut lines = Vec::new();
+    let mut listed = Vec::<&ssh_key::public::KeyData>::new();
+    for key in keys {
+        if !listed.contains(&key.key_data()) {
+            listed.push(key.key_data());
+            lines.push(key.to_openssh().map_err(SetKeysError::Encode)?);
+        }
+    }
+    set_identity_text(editing.format, &editing.text, identity.as_str(), &lines).map_err(|error| {
+        SetKeysError::Edit {
+            error,
+            identity: identity.clone(),
+            keys: lines,
+        }
+    })
+}
+
+/// Says which key of an identity is meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeySelector {
+    /// This key, whatever its comment.
+    Key(ssh_key::PublicKey),
+
+    /// The key with this fingerprint.
+    Fingerprint(ssh_key::Fingerprint),
+}
+
+impl KeySelector {
+    /// Whether `key` is the one meant.
+    fn takes(&self, key: &ssh_key::PublicKey) -> bool {
+        match self {
+            Self::Key(meant) => meant.key_data() == key.key_data(),
+            Self::Fingerprint(meant) => key.fingerprint(meant.algorithm()) == *meant,
+        }
+    }
+}
+
+/// Why an identity, or a key of one, couldn't be taken out of a file.
+#[derive(Debug, thiserror::Error)]
+pub enum RemoveIdentityError {
+    /// The file lists no such identity.
+    #[error("{} lists no identity {identity}", file.display())]
+    NoIdentity {
+        /// The identity.
+        identity: gr_policy::IdentityName,
+
+        /// The file that was to be edited.
+        file: std::path::PathBuf,
+    },
+
+    /// The file lists the identity, and doesn't write that key out for it.
+    #[error("{} writes no such key out for identity {identity}", file.display())]
+    NoKey {
+        /// The identity.
+        identity: gr_policy::IdentityName,
+
+        /// The file that was to be edited.
+        file: std::path::PathBuf,
+    },
+
+    /// The file can't be edited in its format.
+    #[error("{0}; take it out by hand")]
+    Edit(Error),
+}
+
+/// The text of the file `editing` is of without `identity`, or, with `key`, without that
+/// key of it, which the file writes out for it. The rest of the file stays as it is.
+pub fn remove_identity(
+    editing: &Editing,
+    identity: &gr_policy::IdentityName,
+    key: Option<&KeySelector>,
+) -> Result<String, RemoveIdentityError> {
+    let takes = |line: &str| {
+        line.parse::<gr_config::Key>()
+            .is_ok_and(|listed| key.is_some_and(|key| key.takes(&listed)))
+    };
+    let takes: Option<&dyn Fn(&str) -> bool> = key.map(|_| &takes as _);
+    let removed = remove_identity_text(editing.format, &editing.text, identity.as_str(), takes)
+        .map_err(RemoveIdentityError::Edit)?;
+    match removed {
+        Removed::Done(text) => Ok(text),
+        Removed::NoIdentity => Err(RemoveIdentityError::NoIdentity {
+            identity: identity.clone(),
+            file: editing.file.clone(),
+        }),
+        Removed::NoKey => Err(RemoveIdentityError::NoKey {
+            identity: identity.clone(),
+            file: editing.file.clone(),
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// A key line.
@@ -459,6 +734,103 @@ mod tests {
                 "{format:?}: {text}"
             );
         }
+    }
+
+    /// Another key line, with the fingerprint of its key.
+    const OTHER: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf alice";
+
+    #[test]
+    fn keys_are_set_in_the_place_of_those_listed() {
+        let toml = indoc::indoc! {r#"
+            [identities]
+            # who
+            alice = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf alice"] # here
+            bob = []
+        "#};
+        let jsonc = indoc::indoc! {r#"
+            {
+              "identities": {
+                // who
+                "alice": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf alice"], // here
+                "bob": [],
+              },
+            }
+        "#};
+        for (format, text, comment) in [
+            (crate::Format::Toml, toml, "# who"),
+            (crate::Format::Jsonc, jsonc, "// who"),
+        ] {
+            let lines = [KEY.to_owned()];
+            let new = super::set_identity_text(format, text, "alice", &lines).unwrap();
+            assert!(new.contains(comment) && new.contains(" here"), "{new}");
+            assert_eq!(keys(format, &new, "alice"), [KEY]);
+            assert!(keys(format, &new, "bob").is_empty());
+            // One that isn't there is made.
+            let new = super::set_identity_text(format, text, "carol", &lines).unwrap();
+            assert_eq!(keys(format, &new, "carol"), [KEY]);
+            assert_eq!(keys(format, &new, "alice"), [OTHER]);
+        }
+        let lines = [KEY.to_owned()];
+        assert!(super::set_identity_text(crate::Format::Yaml, "{}", "alice", &lines).is_err());
+    }
+
+    #[test]
+    fn an_identity_or_a_key_of_it_is_taken_out() {
+        let toml = indoc::formatdoc! {r#"
+            [identities]
+            # who
+            alice = ["{OTHER}", "{KEY}", {{ keys_from = "more.pub" }}]
+            bob = []
+        "#};
+        let jsonc = indoc::formatdoc! {r#"
+            {{
+              "identities": {{
+                // who
+                "alice": ["{OTHER}", "{KEY}", {{ "keys_from": "more.pub" }}],
+                "bob": [],
+              }},
+            }}
+        "#};
+        // Takes the key whatever comment its line has.
+        let other: gr_config::Key = OTHER.parse().unwrap();
+        let takes = |line: &str| line.parse::<gr_config::Key>().is_ok_and(|key| key == other);
+        for (format, text) in [(crate::Format::Toml, &toml), (crate::Format::Jsonc, &jsonc)] {
+            let super::Removed::Done(new) =
+                super::remove_identity_text(format, text, "alice", Some(&takes)).unwrap()
+            else {
+                panic!("the key wasn't taken out of {text}");
+            };
+            assert!(new.contains("who") && !new.contains(OTHER), "{new}");
+            assert!(new.contains(KEY) && new.contains("more.pub"), "{new}");
+            format.parse(&new).unwrap();
+            // Taken out, it is no longer there to take out.
+            assert_eq!(
+                super::remove_identity_text(format, &new, "alice", Some(&takes)).unwrap(),
+                super::Removed::NoKey
+            );
+            assert_eq!(
+                super::remove_identity_text(format, text, "carol", Some(&takes)).unwrap(),
+                super::Removed::NoIdentity
+            );
+
+            let super::Removed::Done(new) =
+                super::remove_identity_text(format, text, "alice", None).unwrap()
+            else {
+                panic!("the identity wasn't taken out of {text}");
+            };
+            let file = format.parse(&new).unwrap();
+            assert_eq!(file.identities.0.len(), 1, "{new}");
+            assert_eq!(
+                super::remove_identity_text(format, &new, "alice", None).unwrap(),
+                super::Removed::NoIdentity
+            );
+        }
+        assert_eq!(
+            super::remove_identity_text(crate::Format::Toml, "", "alice", None).unwrap(),
+            super::Removed::NoIdentity
+        );
+        assert!(super::remove_identity_text(crate::Format::Yaml, "{}", "alice", None).is_err());
     }
 
     /// An empty directory of its own for a test.

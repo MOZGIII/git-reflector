@@ -179,8 +179,22 @@ A file that `identities_from` names holds `identities`, written as here, and
 has is one identity with the keys of each, and a key that two identities have is refused,
 with the files that list it. A path is relative to the file that names it, files of
 identities go eight deep at most and none comes back to itself, and a change to any of these
-files is picked up as a change to the configuration is. `identities add` writes to the
-configuration file itself, or with `--file` to a file of identities it names.
+files is picked up as a change to the configuration is.
+
+The `identities` commands edit these by an identity's name, for a script as well as by hand:
+
+```bash
+git-reflector identities add ci --key "ssh-ed25519 AAAA… ci-2"   # more keys for it, or a new identity
+git-reflector identities set ci --key-file keys/ci.pub           # these keys, in place of those listed
+git-reflector identities remove ci --key SHA256:…                # one key, by its line or fingerprint
+git-reflector identities remove ci                               # the identity
+```
+
+Each writes to the configuration file itself, or with `--file` to a file of identities it
+names, and changes what that one file lists: `set` and `remove` leave what other files list
+for the identity. The file is checked with the whole configuration before it is written, so an
+identity that a rule still names isn't taken out, and a configuration the server wouldn't take
+is put right first.
 
 ### Upstream credentials
 

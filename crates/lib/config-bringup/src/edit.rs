@@ -62,3 +62,88 @@ pub fn edit<Outcome, Change>(
     editing.commit(&text)?;
     Ok(outcome)
 }
+
+#[cfg(test)]
+mod tests {
+    /// An empty directory of its own for a test, with a configuration in it whose one rule
+    /// names the identity `dev`, which a file of identities lists.
+    fn config_dir(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("gr-config-bringup-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = indoc::indoc! {r#"
+            identities_from = "team.toml"
+
+            [upstream_credentials]
+            me = [{ agent = "*" }]
+
+            [[upstream_paths]]
+            url = "git@github.com:**"
+            mode = "forge"
+
+            [[repositories]]
+            identities = ["dev"]
+            url = "git@github.com:org/repo"
+            upstream_credential = "me"
+        "#};
+        std::fs::write(dir.join("config.toml"), config).unwrap();
+        std::fs::write(dir.join("team.toml"), "[identities]\ndev = []\nci = []\n").unwrap();
+        dir
+    }
+
+    /// Takes `identity` out of the file of identities in `dir`.
+    fn remove(
+        dir: &std::path::Path,
+        identity: &str,
+    ) -> Result<(), super::Error<gr_config_loader::edit::RemoveIdentityError>> {
+        let identity = identity.parse().unwrap();
+        let team = dir.join("team.toml");
+        super::edit(&dir.join("config.toml"), Some(&team), |editing| {
+            gr_config_loader::edit::remove_identity(editing, &identity, None)
+                .map(|text| (Some(text), ()))
+        })
+    }
+
+    #[test]
+    fn an_edit_that_leaves_a_rule_naming_what_is_gone_writes_nothing() {
+        let dir = config_dir("refused");
+        let team = dir.join("team.toml");
+        let before = std::fs::read_to_string(&team).unwrap();
+        // A rule names `dev`.
+        let refused = remove(&dir, "dev");
+        assert!(
+            matches!(refused, Err(super::Error::Refused(_))),
+            "{refused:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&team).unwrap(), before);
+        // None names `ci`, and the file it is in is the one that changes.
+        remove(&dir, "ci").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&team).unwrap(),
+            "[identities]\ndev = []\n"
+        );
+        // What the change itself refuses is said as it says it.
+        let absent = remove(&dir, "ci");
+        assert!(matches!(absent, Err(super::Error::Change(_))), "{absent:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_configuration_that_is_not_one_to_go_by_is_not_written_to() {
+        let dir = config_dir("not-to-go-by");
+        let team = dir.join("team.toml");
+        // The rule names `dev`, which is nowhere now.
+        std::fs::write(&team, "[identities]\nci = []\n").unwrap();
+        let refused = remove(&dir, "ci");
+        assert!(
+            matches!(refused, Err(super::Error::NotToGoBy { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&team).unwrap(),
+            "[identities]\nci = []\n"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
