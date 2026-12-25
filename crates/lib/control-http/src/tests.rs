@@ -35,6 +35,9 @@ impl Served {
             unknown_keys: std::sync::Arc::new(gr_control_unknown_keys::UnknownKeys::new(
                 std::sync::Arc::clone(&store),
             )),
+            access_refusals: std::sync::Arc::new(gr_control_access_refusals::AccessRefusals::new(
+                std::sync::Arc::clone(&store),
+            )),
             prompts: gr_control_prompts::Prompts::new(
                 std::sync::Arc::clone(&store),
                 gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap(),
@@ -253,6 +256,7 @@ async fn the_description_names_every_path_and_the_messages() {
     assert_eq!(
         paths.keys().collect::<Vec<_>>(),
         [
+            "/access-refusals/{id}",
             "/metrics",
             "/prompts/{id}",
             "/prompts/{id}/seen",
@@ -340,6 +344,49 @@ async fn an_unknown_key_is_in_the_state_until_it_is_forgotten() {
         assert_eq!(
             error_code(&body),
             gr_control_http_types::ErrorCode::NoSuchUnknownKey
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_access_refusal_is_in_the_state_until_it_is_forgotten() {
+    use gr_ssh_server::AccessRefusals as _;
+    let served = Served::start("access-refusals").await;
+    let identity: gr_policy::IdentityName = "alice".parse().unwrap();
+    let repository: gr_repo_url::Url = "git@github.com:org/repo.git".parse().unwrap();
+    served
+        .api
+        .access_refusals
+        .seen(&gr_ssh_server::access_refusals::Attempt {
+            identity: &identity,
+            peer: std::net::SocketAddr::from(([192, 0, 2, 9], 40000)),
+            repository: &repository,
+            access: gr_ssh_server::access_refusals::Access::Write,
+            reason: gr_ssh_server::access_refusals::Reason::NotAllowed,
+        });
+    let (status, body) = served.request("GET", "/state").await;
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    let state: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let kept = &state["state"]["access_refusals"]["1"];
+    assert_eq!(kept["identity"], "alice");
+    assert_eq!(kept["repository"], "git@github.com:org/repo.git");
+    assert_eq!(kept["reason"], "not_allowed");
+    assert_eq!(kept["read"], false);
+    assert_eq!(kept["write"], true);
+    assert_eq!(kept["attempts"], 1);
+    assert_eq!(kept["last_peer"], "192.0.2.9:40000");
+
+    let (status, body) = served.request("DELETE", "/access-refusals/1").await;
+    assert_eq!(status, "HTTP/1.1 204 No Content", "{body}");
+    assert!(served.api.store.snapshot().state.access_refusals.is_empty());
+    for name in ["1", "abc"] {
+        let (status, body) = served
+            .request("DELETE", &format!("/access-refusals/{name}"))
+            .await;
+        assert_eq!(status, "HTTP/1.1 404 Not Found", "{name}");
+        assert_eq!(
+            error_code(&body),
+            gr_control_http_types::ErrorCode::NoSuchAccessRefusal
         );
     }
 }

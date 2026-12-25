@@ -440,6 +440,14 @@ fingerprint, how often and when it was offered, and from where: the last 32, so 
 decide whether one should belong to an identity. Once the configuration file gives such a key
 to an identity, it is off that list.
 
+And it holds the requests the access rules refused of late: which identity asked for which
+repository, whether to fetch, to push or both, how often and when, and from where. Each has its
+reason: `unknown_repository` where no rule names the identity for the repository, and
+`not_allowed` where one does and allows only the other of fetching and pushing. These are the
+last 32 too, so that someone can decide whether a rule should allow one. Once the configuration
+file has a rule that does, it is off that list; a request for a path that no rewrite maps names
+no repository, and isn't on it.
+
 And it holds the prompts: requests that wait for someone to say whether they may go ahead. An access
 rule with `confirm = true` allows what it allows only once that is confirmed. Such a request waits,
 for a minute at most (`confirm_timeout_seconds` under `[limits]`), as a prompt in the state with who
@@ -469,6 +477,7 @@ what is to change goes into the file, by hand, by whatever manages it, or for a 
 | `POST /prompts/{id}/seen` | Says this client has the prompt and can answer it |
 | `POST /prompts/{id}` | Answers a prompt, with `{"answer": "allow"}` or `{"answer": "deny"}` |
 | `DELETE /unknown-keys/{id}` | Stops keeping an unknown key; offered again, it is kept again |
+| `DELETE /access-refusals/{id}` | Stops keeping an access refusal; refused again, it is kept again |
 | `GET /metrics` | The metrics, in the Prometheus text format, whether or not `metrics_listen` is set |
 | `GET /openapi.json` | The API's description |
 
@@ -479,9 +488,9 @@ one run of the reflector, and revisions and transfer names mean nothing across r
 
 [`api/control.openapi.json`](api/control.openapi.json) is the same description, for clients not
 built from this code. The `git-reflector control` subcommands use the API and print JSON: `state`,
-`follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`, `openapi` (the
-description a running reflector serves), and `metrics`; and `curl --unix-socket control.sock
-http://localhost/state` reads it with no client at all.
+`follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`,
+`forget-refusal <id>`, `openapi` (the description a running reflector serves), and `metrics`; and
+`curl --unix-socket control.sock http://localhost/state` reads it with no client at all.
 
 ## Running as a service
 

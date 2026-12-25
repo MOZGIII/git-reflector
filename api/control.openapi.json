@@ -251,6 +251,41 @@
           }
         }
       }
+    },
+    "/access-refusals/{id}": {
+      "delete": {
+        "summary": "Stops keeping an access refusal",
+        "description": "Takes a request the access rules refused out of the state: someone looked at it and doesn't want it allowed. Refused again, it is kept again. A refusal of what the rules come to allow leaves the state by itself.",
+        "operationId": "forgetAccessRefusal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "description": "The refusal's name, as the state has it.",
+            "required": true,
+            "schema": {
+              "description": "The refusal's name, as the state has it.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The refusal is no longer kept."
+          },
+          "404": {
+            "description": "No access refusal of that name is kept.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -321,6 +356,19 @@
       "AccessRefusalId": {
         "description": "Names a access refusal among those of one run of the reflector. A client keeps it as it is and doesn't read into it.",
         "type": "string"
+      },
+      "AccessRefusalPath": {
+        "description": "What an access refusal's path names.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The refusal's name, as the state has it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
       },
       "AccessRefusalReason": {
         "description": "Why the access rules refused a request.",
@@ -544,6 +592,11 @@
             "description": "No unknown key of that name is kept.",
             "type": "string",
             "const": "no_such_unknown_key"
+          },
+          {
+            "description": "No access refusal of that name is kept.",
+            "type": "string",
+            "const": "no_such_access_refusal"
           },
           {
             "description": "No prompt of that name waits for an answer.",

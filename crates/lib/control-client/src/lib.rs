@@ -260,4 +260,14 @@ impl Client {
         let response = self.request(hyper::Method::DELETE, target).await?;
         Self::success(response).await.map(|_| ())
     }
+
+    /// Stops keeping the access refusal `id`.
+    pub async fn forget_access_refusal(
+        &self,
+        id: gr_control_state::AccessRefusalId,
+    ) -> Result<(), Error> {
+        let target = target_with_id(gr_control_http_types::ACCESS_REFUSAL_PATH, id);
+        let response = self.request(hyper::Method::DELETE, target).await?;
+        Self::success(response).await.map(|_| ())
+    }
 }

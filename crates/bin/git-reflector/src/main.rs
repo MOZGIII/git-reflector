@@ -187,7 +187,8 @@ impl std::fmt::Display for KeySource {
 #[derive(Debug, Clone, clap::Subcommand)]
 enum ControlCommand {
     /// Prints the reflector's state as it is now: the transfers in progress, the prompts that
-    /// wait, the keys that belong to no identity, and the settings.
+    /// wait, the keys that belong to no identity, the requests the access rules refused, and
+    /// the settings.
     State,
 
     /// Prints the reflector's state and then every change to it, a JSON message to a line,
@@ -210,6 +211,12 @@ enum ControlCommand {
     ForgetKey {
         /// The unknown key's name, as the state has it.
         id: gr_control_state::UnknownKeyId,
+    },
+
+    /// Stops keeping a request the access rules refused.
+    ForgetRefusal {
+        /// The access refusal's name, as the state has it.
+        id: gr_control_state::AccessRefusalId,
     },
 
     /// Answers a prompt: a request that waits to be confirmed.
@@ -724,6 +731,7 @@ fn control(
                 writeln!(out, "{description}").map_err(ControlCommandError::Output)?;
             }
             ControlCommand::ForgetKey { id } => client.forget_unknown_key(id).await?,
+            ControlCommand::ForgetRefusal { id } => client.forget_access_refusal(id).await?,
             ControlCommand::Answer { id, answer } => {
                 let answer = match answer {
                     PromptAnswer::Allow => gr_control_http_types::PromptAnswer::Allow,

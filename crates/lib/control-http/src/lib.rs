@@ -19,6 +19,9 @@ pub struct Api {
     /// The unknown keys kept.
     pub unknown_keys: std::sync::Arc<gr_control_unknown_keys::UnknownKeys>,
 
+    /// The access refusals kept.
+    pub access_refusals: std::sync::Arc<gr_control_access_refusals::AccessRefusals>,
+
     /// The prompts that wait for an answer.
     pub prompts: gr_control_prompts::Prompts,
 
@@ -223,6 +226,33 @@ async fn forget_unknown_key(
     }
 }
 
+/// What an access refusal's path names.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+struct AccessRefusalPath {
+    /// The refusal's name, as the state has it.
+    id: String,
+}
+
+/// `DELETE` [`gr_control_http_types::ACCESS_REFUSAL_PATH`]: stops keeping the refusal.
+async fn forget_access_refusal(
+    axum::extract::State(api): axum::extract::State<Api>,
+    axum::extract::Path(AccessRefusalPath { id }): axum::extract::Path<AccessRefusalPath>,
+) -> axum::response::Response {
+    // A name that isn't one the reflector gives is the name of no refusal.
+    let forgotten = id
+        .parse::<gr_control_state::AccessRefusalId>()
+        .ok()
+        .and_then(|id| api.access_refusals.forget(id).ok());
+    match forgotten {
+        Some(()) => axum::response::IntoResponse::into_response(axum::http::StatusCode::NO_CONTENT),
+        None => error(
+            axum::http::StatusCode::NOT_FOUND,
+            gr_control_http_types::ErrorCode::NoSuchAccessRefusal,
+            format!("there is no access refusal {id}"),
+        ),
+    }
+}
+
 /// The answer to a path nothing is served at.
 async fn not_found(uri: axum::http::Uri) -> axum::response::Response {
     error(
@@ -388,6 +418,26 @@ fn routes() -> aide::axum::ApiRouter<Api> {
                     })
                     .response_with::<404, axum::Json<gr_control_http_types::ErrorResponse>, _>(
                         |response| response.description("No unknown key of that name is kept."),
+                    )
+            }),
+        )
+        .api_route(
+            gr_control_http_types::ACCESS_REFUSAL_PATH,
+            aide::axum::routing::delete_with(forget_access_refusal, |operation| {
+                operation
+                    .id("forgetAccessRefusal")
+                    .summary("Stops keeping an access refusal")
+                    .description(
+                        "Takes a request the access rules refused out of the state: someone \
+                         looked at it and doesn't want it allowed. Refused again, it is kept \
+                         again. A refusal of what the rules come to allow leaves the state by \
+                         itself.",
+                    )
+                    .response_with::<204, (), _>(|response| {
+                        response.description("The refusal is no longer kept.")
+                    })
+                    .response_with::<404, axum::Json<gr_control_http_types::ErrorResponse>, _>(
+                        |response| response.description("No access refusal of that name is kept."),
                     )
             }),
         )

@@ -299,6 +299,62 @@ fn the_state_has_transfers_which_can_be_terminated() {
 }
 
 #[test]
+fn what_the_access_rules_refuse_is_kept_for_someone_to_decide() {
+    let Some(world) = gr_e2e::World::start() else {
+        return;
+    };
+    let reflector = start(&world);
+    let control = |args: &[&str]| world.bin(&[&["control"], args].concat());
+    let state = || control(&["state"]).run().stdout;
+    // No rule names alice for a repository outside her organization.
+    let ask = || {
+        world
+            .upload_pack("alice", &reflector, "/up/elsewhere/tools.git")
+            .denied("a fetch no rule allows", "no access rule allows alice");
+    };
+    ask();
+    let kept = state();
+    let repository = format!(r#""repository":"{}/elsewhere/tools.git""#, world.upstream());
+    for part in [
+        r#""identity":"alice""#,
+        repository.as_str(),
+        r#""reason":"unknown_repository""#,
+        r#""read":true,"write":false"#,
+    ] {
+        assert!(kept.contains(part), "the state has no {part}:\n{kept}");
+    }
+    let name = first_name(&kept, "access_refusals").expect("an access refusal in the state");
+    control(&["forget-refusal", &name]).ok("dismissing the access refusal");
+    assert!(
+        state().contains(r#""access_refusals":{}"#),
+        "the refusal stayed"
+    );
+    // Refused again, it is kept again; and once the file has a rule that allows it, it is
+    // refused no more.
+    ask();
+    assert!(
+        state().contains(&repository),
+        "the refusal wasn't kept again"
+    );
+    world.write_config(&format!(
+        indoc::indoc! {r#"
+            {config}
+            [[repositories]]
+            identities = ["alice"]
+            url = "{up}/elsewhere/*"
+            upstream_credential = "any-agent"
+        "#},
+        config = config(&world),
+        up = world.upstream(),
+    ));
+    assert!(
+        gr_e2e::wait_for(|| state().contains(r#""access_refusals":{}"#)),
+        "the refusal outlived the rule that allows it:\n{}",
+        state()
+    );
+}
+
+#[test]
 fn keys_of_no_identity_are_kept_for_someone_to_decide() {
     let Some(world) = gr_e2e::World::start() else {
         return;

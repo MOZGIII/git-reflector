@@ -109,6 +109,7 @@ pub fn start_on(listener: gr_control_socket::Listener, version: &str, parts: Par
         store: std::sync::Arc::clone(&store),
         transfers: transfers.clone(),
         unknown_keys: std::sync::Arc::clone(&unknown_keys),
+        access_refusals: std::sync::Arc::clone(&access_refusals),
         prompts: prompts.clone(),
         metrics,
     };

@@ -23,6 +23,9 @@ pub const PROMPT_SEEN_PATH: &str = "/prompts/{id}/seen";
 /// The path of one unknown key: the unknown keys' path, then the key's name.
 pub const UNKNOWN_KEY_PATH: &str = "/unknown-keys/{id}";
 
+/// The path of one access refusal: the access refusals' path, then the refusal's name.
+pub const ACCESS_REFUSAL_PATH: &str = "/access-refusals/{id}";
+
 /// The path of the API's description.
 pub const OPENAPI_PATH: &str = "/openapi.json";
 
@@ -67,6 +70,9 @@ pub enum ErrorCode {
 
     /// No unknown key of that name is kept.
     NoSuchUnknownKey,
+
+    /// No access refusal of that name is kept.
+    NoSuchAccessRefusal,
 
     /// No prompt of that name waits for an answer.
     NoSuchPrompt,
