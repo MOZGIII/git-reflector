@@ -7,8 +7,8 @@ mod tests;
 /// How long a prompt waits for a client that answers prompts to say it has it. A client that
 /// is there takes this long at most; one that doesn't is taken for stalled, and the request
 /// is refused as with nobody to ask, without waiting out the time an answer gets.
-pub const SEEN_WITHIN: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(5).unwrap();
+pub const SEEN_WITHIN: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_secs(5).unwrap();
 
 /// The prompts that wait for an answer, in a store's state.
 #[derive(Debug, Clone)]
@@ -24,7 +24,7 @@ struct Shared {
     store: std::sync::Arc<gr_control_store::Store>,
 
     /// How long a prompt waits for its answer.
-    timeout: gr_nonzero_duration::NonZeroDuration,
+    timeout: nonzero_duration::NonZeroDuration,
 
     /// The name the next prompt gets.
     next_id: std::sync::atomic::AtomicU64,
@@ -77,7 +77,7 @@ impl Prompts {
     /// its answer.
     pub fn new(
         store: std::sync::Arc<gr_control_store::Store>,
-        timeout: gr_nonzero_duration::NonZeroDuration,
+        timeout: nonzero_duration::NonZeroDuration,
     ) -> Self {
         Self {
             shared: std::sync::Arc::new(Shared {

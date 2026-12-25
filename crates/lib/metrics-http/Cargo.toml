@@ -6,11 +6,10 @@ publish = false
 license.workspace = true
 
 [dependencies]
-gr-nonzero-duration = { workspace = true }
-
 http-body-util = { workspace = true }
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
+nonzero-duration = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt"] }
 tracing = { workspace = true }
 

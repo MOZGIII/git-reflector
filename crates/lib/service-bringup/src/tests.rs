@@ -37,7 +37,7 @@ fn definition() -> gr_service_definition::Definition {
         exe: unix("/usr/local/bin/git-reflector"),
         config: unix("/etc/git-reflector/config.toml"),
         agent_socket: None,
-        stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
+        stop_timeout: nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
         sockets: None,
     }
 }

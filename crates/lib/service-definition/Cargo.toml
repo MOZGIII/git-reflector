@@ -6,10 +6,10 @@ publish = false
 license.workspace = true
 
 [dependencies]
-gr-nonzero-duration = { workspace = true }
 gr-socket-activation = { workspace = true }
 
 indoc = { workspace = true }
+nonzero-duration = { workspace = true }
 thiserror = { workspace = true }
 
 [lints]

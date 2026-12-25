@@ -70,7 +70,7 @@ pub struct Parts {
     pub metrics: gr_control_http::Metrics,
 
     /// How long a request that is to be confirmed waits for its answer.
-    pub prompt_timeout: gr_nonzero_duration::NonZeroDuration,
+    pub prompt_timeout: nonzero_duration::NonZeroDuration,
 }
 
 /// Starts the control API of a reflector of `version` on the socket at `socket`, for the user
@@ -286,7 +286,7 @@ mod tests {
                 content_type: "text/plain",
                 render: std::sync::Arc::new(String::new),
             },
-            prompt_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap(),
+            prompt_timeout: nonzero_duration::NonZeroDuration::from_secs(60).unwrap(),
         };
         let started = super::start(dir.join("control.sock"), "0.0.0-test", parts)
             .await

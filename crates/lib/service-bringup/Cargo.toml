@@ -8,12 +8,12 @@ license.workspace = true
 [dependencies]
 gr-config-bringup = { workspace = true }
 gr-config-loader = { workspace = true }
-gr-nonzero-duration = { workspace = true }
 gr-service-definition = { workspace = true }
 
 dirs = { workspace = true }
 dunce = { workspace = true }
 envfury = { workspace = true }
+nonzero-duration = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 

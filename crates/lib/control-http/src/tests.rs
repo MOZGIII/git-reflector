@@ -40,7 +40,7 @@ impl Served {
             )),
             prompts: gr_control_prompts::Prompts::new(
                 std::sync::Arc::clone(&store),
-                gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap(),
+                nonzero_duration::NonZeroDuration::from_secs(60).unwrap(),
             ),
             metrics: super::Metrics {
                 content_type: "text/plain; version=0.0.4; charset=utf-8",

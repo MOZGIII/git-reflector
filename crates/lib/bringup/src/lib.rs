@@ -534,7 +534,7 @@ pub async fn run(
     listen: std::net::SocketAddr,
     version: &str,
     sockets: gr_socket_activation::Sockets,
-    grace: gr_nonzero_duration::NonZeroDuration,
+    grace: nonzero_duration::NonZeroDuration,
 ) -> Result<(), RunError> {
     let shutdown = gr_ssh_server::ShutdownTokens::default();
     let signals = tokio::spawn(gr_shutdown_signals::watch(

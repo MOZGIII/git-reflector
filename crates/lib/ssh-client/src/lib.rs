@@ -13,8 +13,8 @@ pub use self::known_hosts::KnownHosts;
 use self::host_key_checker::HostKeyChecker;
 
 /// How long a connection may stay idle before it is dropped.
-const INACTIVITY_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(3600).unwrap();
+const INACTIVITY_TIMEOUT: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_secs(3600).unwrap();
 
 /// What to connect to, and how to tell it is the right host.
 #[derive(Debug, Clone, Copy)]
@@ -33,7 +33,7 @@ pub struct Target<'a> {
 
     /// How long the host has to accept the connection and finish the key exchange, and then
     /// again to log the reflector in, every credential of the chain together.
-    pub timeout: gr_nonzero_duration::NonZeroDuration,
+    pub timeout: nonzero_duration::NonZeroDuration,
 }
 
 /// A logged-in connection to a host.

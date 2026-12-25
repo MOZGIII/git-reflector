@@ -35,7 +35,6 @@ gr-launchd-sockets = { path = "crates/lib/launchd-sockets" }
 gr-metrics-bringup = { path = "crates/lib/metrics-bringup" }
 gr-metrics-http = { path = "crates/lib/metrics-http" }
 gr-metrics-prometheus = { path = "crates/lib/metrics-prometheus" }
-gr-nonzero-duration = { path = "crates/lib/nonzero-duration" }
 gr-policy = { path = "crates/lib/policy" }
 gr-policy-bringup = { path = "crates/lib/policy-bringup" }
 gr-repo-url = { path = "crates/lib/repo-url" }
@@ -75,6 +74,7 @@ interprocess = { version = "2", default-features = false }
 jsonc-parser = { version = "0.34", default-features = false }
 listenfd = "1"
 mitsein = "0.10"
+nonzero-duration = { version = "0.1", default-features = false }
 notify = "9"
 prometheus-client = "0.26"
 proptest = "1"

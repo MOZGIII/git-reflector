@@ -8,9 +8,9 @@ license.workspace = true
 [dependencies]
 gr-control-state = { workspace = true }
 gr-control-store = { workspace = true }
-gr-nonzero-duration = { workspace = true }
 gr-ssh-server = { workspace = true }
 
+nonzero-duration = { workspace = true }
 thiserror = { workspace = true }
 tokio-util = { workspace = true }
 tracing = { workspace = true }

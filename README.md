@@ -723,6 +723,4 @@ and uninstall.
 ## Licence
 
 git-reflector is free software, under the GNU General Public License, version 3 and no other:
-[`LICENSE`](LICENSE) has its terms. It comes with no warranty. One crate of it is under the MIT
-license instead, with its own [`LICENSE`](crates/lib/nonzero-duration/LICENSE):
-`gr-nonzero-duration`, which is of use by itself.
+[`LICENSE`](LICENSE) has its terms. It comes with no warranty.

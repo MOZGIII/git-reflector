@@ -149,7 +149,7 @@ pub struct Definition {
     pub agent_socket: Option<Path>,
 
     /// How long the service manager waits for the reflector to stop before it kills it.
-    pub stop_timeout: gr_nonzero_duration::NonZeroDuration,
+    pub stop_timeout: nonzero_duration::NonZeroDuration,
 
     /// The sockets the service manager listens on and hands the reflector, if it is to: socket
     /// activation. Without them the reflector listens for itself.
@@ -585,7 +585,7 @@ mod tests {
             exe: unix("/usr/local/bin/git-reflector"),
             config: unix("/etc/git-reflector/config.toml"),
             agent_socket: None,
-            stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
+            stop_timeout: nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
             sockets: Some(super::HandedSockets {
                 ssh: "127.0.0.1:2222".parse().unwrap(),
                 metrics: Some("127.0.0.1:9464".parse().unwrap()),
@@ -654,7 +654,7 @@ mod tests {
             exe: unix("/usr/local/bin/git-reflector"),
             config: unix("/home/a b/.config/git-reflector/100%\"$x\\.toml"),
             agent_socket: agent_socket.map(unix),
-            stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
+            stop_timeout: nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
             sockets: None,
         }
     }
@@ -695,7 +695,7 @@ mod tests {
             exe: unix("/usr/local/bin/git-reflector"),
             config: unix("/etc/git-reflector/config.toml"),
             agent_socket: Some(unix("/run/user/1000/ssh-agent.socket")),
-            stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
+            stop_timeout: nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
             sockets: None,
         }
     }
@@ -869,7 +869,7 @@ mod tests {
             exe: windows(r"C:\Program Files\git-reflector\git-reflector.exe"),
             config: windows(r"C:\Users\a b\AppData\Roaming\git-reflector\config.toml"),
             agent_socket: None,
-            stop_timeout: gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
+            stop_timeout: nonzero_duration::NonZeroDuration::from_secs(75).unwrap(),
             sockets: None,
         };
         let log = windows(r"C:\Logs\git reflector.log");

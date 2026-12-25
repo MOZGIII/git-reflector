@@ -20,8 +20,8 @@ const USER_NAME_LIMIT: std::num::NonZeroUsize = std::num::NonZeroUsize::new(64).
 
 /// How often at most a key that is offered again becomes a change to the state. A client that
 /// keeps trying offers its key many times a second.
-const SEEN_AGAIN_INTERVAL: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(1).unwrap();
+const SEEN_AGAIN_INTERVAL: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_secs(1).unwrap();
 
 /// The unknown keys offered of late, in a store's state.
 #[derive(Debug)]

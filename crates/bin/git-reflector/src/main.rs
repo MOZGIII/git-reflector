@@ -892,13 +892,13 @@ fn control(
 }
 
 /// How long transfers in progress get to finish after the first stop signal.
-const SHUTDOWN_GRACE: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap();
+const SHUTDOWN_GRACE: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_secs(60).unwrap();
 
 /// How long a service manager waits for the reflector to stop before it kills it: the
 /// reflector's own grace period, and some time to spare.
-const SERVICE_STOP_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(75).unwrap();
+const SERVICE_STOP_TIMEOUT: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_secs(75).unwrap();
 
 /// The `init` command: writes the starter configuration to `explicit`, or into the default
 /// directory unless it has a configuration already.

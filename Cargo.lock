@@ -998,7 +998,6 @@ dependencies = [
  "gr-control-http",
  "gr-control-http-types",
  "gr-control-state",
- "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
  "gr-service-bringup",
@@ -1007,6 +1006,7 @@ dependencies = [
  "gr-ssh-server-bringup",
  "gr-starter-config",
  "indoc",
+ "nonzero-duration",
  "serde_json",
  "ssh-key",
  "strum",
@@ -1079,7 +1079,6 @@ dependencies = [
  "gr-control-unknown-keys",
  "gr-metrics-bringup",
  "gr-metrics-prometheus",
- "gr-nonzero-duration",
  "gr-policy-bringup",
  "gr-shutdown-signals",
  "gr-socket-activation",
@@ -1088,6 +1087,7 @@ dependencies = [
  "gr-ssh-server-bringup",
  "gr-testkit",
  "indoc",
+ "nonzero-duration",
  "serde_json",
  "ssh-key",
  "thiserror",
@@ -1108,7 +1108,6 @@ dependencies = [
 name = "gr-config"
 version = "0.1.0"
 dependencies = [
- "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
  "gr-serde-key-or",
@@ -1117,6 +1116,7 @@ dependencies = [
  "gr-serde-shaped",
  "gr-ssh-client-core",
  "mitsein",
+ "nonzero-duration",
  "serde",
  "serde_with",
  "ssh-key",
@@ -1186,7 +1186,7 @@ name = "gr-config-reload"
 version = "0.1.0"
 dependencies = [
  "dunce",
- "gr-nonzero-duration",
+ "nonzero-duration",
  "notify",
  "strum",
  "tokio",
@@ -1207,11 +1207,11 @@ version = "0.1.0"
 dependencies = [
  "gr-control-state",
  "gr-control-store",
- "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
  "gr-ssh-server",
  "mitsein",
+ "nonzero-duration",
  "thiserror",
  "tracing",
 ]
@@ -1230,12 +1230,12 @@ dependencies = [
  "gr-control-store",
  "gr-control-transfers",
  "gr-control-unknown-keys",
- "gr-nonzero-duration",
  "gr-policy",
  "gr-policy-bringup",
  "gr-ssh-client-core",
  "indoc",
  "mitsein",
+ "nonzero-duration",
  "rand",
  "ssh-key",
  "thiserror",
@@ -1274,12 +1274,12 @@ dependencies = [
  "gr-control-store",
  "gr-control-transfers",
  "gr-control-unknown-keys",
- "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
  "gr-ssh-server",
  "hyper",
  "hyper-util",
+ "nonzero-duration",
  "schemars",
  "serde",
  "serde_json",
@@ -1303,8 +1303,8 @@ version = "0.1.0"
 dependencies = [
  "gr-control-state",
  "gr-control-store",
- "gr-nonzero-duration",
  "gr-ssh-server",
+ "nonzero-duration",
  "thiserror",
  "tokio",
  "tracing",
@@ -1314,9 +1314,9 @@ dependencies = [
 name = "gr-control-socket"
 version = "0.1.0"
 dependencies = [
- "gr-nonzero-duration",
  "gr-windows-sid",
  "interprocess",
+ "nonzero-duration",
  "rustix",
  "thiserror",
  "tokio",
@@ -1349,8 +1349,8 @@ version = "0.1.0"
 dependencies = [
  "gr-control-state",
  "gr-control-store",
- "gr-nonzero-duration",
  "gr-ssh-server",
+ "nonzero-duration",
  "thiserror",
  "tokio-util",
  "tracing",
@@ -1362,8 +1362,8 @@ version = "0.1.0"
 dependencies = [
  "gr-control-state",
  "gr-control-store",
- "gr-nonzero-duration",
  "gr-ssh-server",
+ "nonzero-duration",
  "ssh-key",
  "thiserror",
  "tracing",
@@ -1414,10 +1414,10 @@ dependencies = [
 name = "gr-metrics-http"
 version = "0.1.0"
 dependencies = [
- "gr-nonzero-duration",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "nonzero-duration",
  "tokio",
  "tracing",
 ]
@@ -1430,13 +1430,6 @@ dependencies = [
  "gr-ssh-server",
  "prometheus-client",
  "strum",
-]
-
-[[package]]
-name = "gr-nonzero-duration"
-version = "0.1.0"
-dependencies = [
- "thiserror",
 ]
 
 [[package]]
@@ -1513,9 +1506,9 @@ dependencies = [
  "envfury",
  "gr-config-bringup",
  "gr-config-loader",
- "gr-nonzero-duration",
  "gr-service-definition",
  "gr-windows-sid",
+ "nonzero-duration",
  "thiserror",
  "tracing",
 ]
@@ -1524,9 +1517,9 @@ dependencies = [
 name = "gr-service-definition"
 version = "0.1.0"
 dependencies = [
- "gr-nonzero-duration",
  "gr-socket-activation",
  "indoc",
+ "nonzero-duration",
  "thiserror",
 ]
 
@@ -1534,7 +1527,7 @@ dependencies = [
 name = "gr-shutdown-signals"
 version = "0.1.0"
 dependencies = [
- "gr-nonzero-duration",
+ "nonzero-duration",
  "tokio",
  "tokio-util",
  "tracing",
@@ -1565,7 +1558,6 @@ version = "0.1.0"
 dependencies = [
  "base64ct",
  "envfury",
- "gr-nonzero-duration",
  "gr-repo-url",
  "gr-ssh-algorithms",
  "gr-ssh-client-core",
@@ -1573,6 +1565,7 @@ dependencies = [
  "hmac",
  "indoc",
  "mitsein",
+ "nonzero-duration",
  "proptest",
  "russh",
  "sha1",
@@ -1610,7 +1603,7 @@ dependencies = [
 name = "gr-ssh-core"
 version = "0.1.0"
 dependencies = [
- "gr-nonzero-duration",
+ "nonzero-duration",
 ]
 
 [[package]]
@@ -1619,7 +1612,6 @@ version = "0.1.0"
 dependencies = [
  "gr-audit-log",
  "gr-git-push-inspection",
- "gr-nonzero-duration",
  "gr-policy",
  "gr-repo-url",
  "gr-ssh-algorithms",
@@ -1627,6 +1619,7 @@ dependencies = [
  "gr-ssh-client-core",
  "gr-ssh-core",
  "mitsein",
+ "nonzero-duration",
  "proptest",
  "russh",
  "ssh-key",
@@ -1683,12 +1676,12 @@ dependencies = [
  "gr-control-transfers",
  "gr-control-unknown-keys",
  "gr-metrics-prometheus",
- "gr-nonzero-duration",
  "gr-ssh-client",
  "gr-ssh-server",
  "gr-ssh-server-bringup",
  "indoc",
  "mitsein",
+ "nonzero-duration",
  "rand",
  "russh",
  "ssh-key",
@@ -2207,6 +2200,15 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+]
+
+[[package]]
+name = "nonzero-duration"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37d776eeede930824e170e996aa78c12ed838ff0f21f75221a29388b4ff3d182"
+dependencies = [
+ "thiserror",
 ]
 
 [[package]]

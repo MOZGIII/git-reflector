@@ -23,27 +23,27 @@ pub use self::metrics::Metrics;
 pub use self::unknown_keys::UnknownKeys;
 
 /// How long a client gets between a failed login attempt and the next.
-const AUTH_REJECTION_TIME: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_millis(500).unwrap();
+const AUTH_REJECTION_TIME: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_millis(500).unwrap();
 
 /// How long what a server that is told to stop now cuts off gets to wind down, all of it
 /// together.
-const CUT_OFF_GRACE: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(2).unwrap();
+const CUT_OFF_GRACE: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_secs(2).unwrap();
 
 /// How long a session gets to say goodbye: to send its disconnect, and then to end. A client
 /// that stopped reading never lets the disconnect through, so its connection is dropped then.
-const GOODBYE_GRACE: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(2).unwrap();
+const GOODBYE_GRACE: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_secs(2).unwrap();
 
 /// How long a client connection may stay idle before it is dropped.
-const INACTIVITY_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(3600).unwrap();
+const INACTIVITY_TIMEOUT: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_secs(3600).unwrap();
 
 /// How long to wait before accepting again after `accept` fails, such as when the process is
 /// out of file descriptors.
-const ACCEPT_RETRY_DELAY: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_millis(100).unwrap();
+const ACCEPT_RETRY_DELAY: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_millis(100).unwrap();
 
 /// What the server decides and relays requests under. A connection logs in under the
 /// parameters current when it is accepted, and each command runs under those current when it
@@ -71,7 +71,7 @@ pub struct Params {
 
     /// How long an upstream has for each of connecting, logging the reflector in and starting
     /// a command.
-    pub upstream_timeout: gr_nonzero_duration::NonZeroDuration,
+    pub upstream_timeout: nonzero_duration::NonZeroDuration,
 }
 
 impl Params {
@@ -105,7 +105,7 @@ pub struct Limits {
     pub connections_per_identity: std::num::NonZeroUsize,
 
     /// How long a client has from connecting to logging in, SSH handshake included.
-    pub login_timeout: gr_nonzero_duration::NonZeroDuration,
+    pub login_timeout: nonzero_duration::NonZeroDuration,
 }
 
 /// How the server is told to stop.

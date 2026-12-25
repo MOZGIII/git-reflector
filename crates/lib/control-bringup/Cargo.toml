@@ -15,11 +15,11 @@ gr-control-state = { workspace = true }
 gr-control-store = { workspace = true }
 gr-control-transfers = { workspace = true }
 gr-control-unknown-keys = { workspace = true }
-gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
 gr-ssh-client-core = { workspace = true }
 
 mitsein = { workspace = true }
+nonzero-duration = { workspace = true }
 rand = { workspace = true }
 ssh-key = { workspace = true }
 thiserror = { workspace = true }

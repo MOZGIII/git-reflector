@@ -5,7 +5,7 @@
 pub async fn watch(
     drain: tokio_util::sync::CancellationToken,
     abort: tokio_util::sync::CancellationToken,
-    grace: gr_nonzero_duration::NonZeroDuration,
+    grace: nonzero_duration::NonZeroDuration,
 ) {
     if let Err(error) = stop_signal().await {
         tracing::warn!("listening for stop signals: {error}");

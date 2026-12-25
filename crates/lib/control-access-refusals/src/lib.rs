@@ -15,8 +15,8 @@ const REPOSITORY_LIMIT: std::num::NonZeroUsize = std::num::NonZeroUsize::new(102
 
 /// How often at most a request that is refused again becomes a change to the state. A client
 /// that keeps trying asks many times a second.
-const SEEN_AGAIN_INTERVAL: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(1).unwrap();
+const SEEN_AGAIN_INTERVAL: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_secs(1).unwrap();
 
 /// The access refusals of late, in a store's state.
 #[derive(Debug)]

@@ -6,7 +6,7 @@ publish = false
 license.workspace = true
 
 [dependencies]
-gr-nonzero-duration = { workspace = true }
+nonzero-duration = { workspace = true }
 
 [lints]
 workspace = true

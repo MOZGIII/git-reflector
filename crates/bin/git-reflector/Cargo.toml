@@ -23,7 +23,6 @@ gr-config-loader = { workspace = true }
 gr-control-client = { workspace = true }
 gr-control-http-types = { workspace = true }
 gr-control-state = { workspace = true }
-gr-nonzero-duration = { workspace = true }
 gr-policy = { workspace = true }
 gr-repo-url = { workspace = true }
 gr-service-bringup = { workspace = true }
@@ -33,6 +32,7 @@ gr-ssh-server-bringup = { workspace = true }
 gr-starter-config = { workspace = true }
 
 clap = { workspace = true, features = ["derive", "env"] }
+nonzero-duration = { workspace = true }
 serde_json = { workspace = true }
 ssh-key = { workspace = true, features = ["sha2"] }
 strum = { workspace = true }

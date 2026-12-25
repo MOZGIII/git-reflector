@@ -518,8 +518,8 @@ pub fn router(api: Api, version: &str) -> axum::Router {
 
 /// How long a client gets to send a request's head. Without a limit, a client that connects
 /// and sends nothing would hold its connection for good.
-const HEAD_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(10).unwrap();
+const HEAD_TIMEOUT: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_secs(10).unwrap();
 
 /// Serves the API on `listener`, until the future is dropped; its connections end with it.
 pub async fn serve(mut listener: gr_control_socket::Listener, api: Api, version: &str) {

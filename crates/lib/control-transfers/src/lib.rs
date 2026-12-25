@@ -6,8 +6,8 @@ mod tests;
 
 /// How often at most a transfer's progress becomes a change to the state. A transfer moves
 /// data many times a second, and each change goes to every follower.
-const PROGRESS_INTERVAL: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_millis(250).unwrap();
+const PROGRESS_INTERVAL: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_millis(250).unwrap();
 
 /// The transfers in progress, in a store's state, each with the means to end it.
 #[derive(Debug, Clone)]

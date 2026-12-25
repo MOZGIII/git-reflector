@@ -15,7 +15,6 @@ gr-control-store = { workspace = true }
 gr-control-transfers = { workspace = true }
 gr-control-unknown-keys = { workspace = true }
 gr-metrics-prometheus = { workspace = true }
-gr-nonzero-duration = { workspace = true }
 gr-ssh-client = { workspace = true }
 gr-ssh-server = { workspace = true }
 gr-ssh-server-bringup = { workspace = true }
@@ -23,6 +22,7 @@ gr-ssh-server-bringup = { workspace = true }
 futures = { workspace = true }
 indoc = { workspace = true }
 mitsein = { workspace = true }
+nonzero-duration = { workspace = true }
 rand = { workspace = true, features = ["thread_rng"] }
 russh = { workspace = true }
 ssh-key = { workspace = true, features = ["ed25519", "rand_core"] }

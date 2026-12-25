@@ -9,8 +9,8 @@ pub type ServerStream = tokio::net::UnixStream;
 pub type ClientStream = tokio::net::UnixStream;
 
 /// How long the listener waits before it accepts again after accepting failed.
-const ACCEPT_RETRY: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(1).unwrap();
+const ACCEPT_RETRY: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_secs(1).unwrap();
 
 /// A Unix socket that takes the connections of one user only.
 #[derive(Debug)]

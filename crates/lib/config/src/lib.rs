@@ -448,8 +448,8 @@ impl Timeout {
     pub const MAX_SECONDS: std::num::NonZeroU64 = std::num::NonZeroU64::new(24 * 60 * 60).unwrap();
 
     /// The time it is.
-    pub fn duration(self) -> gr_nonzero_duration::NonZeroDuration {
-        gr_nonzero_duration::NonZeroDuration::from_nonzero_secs(self.0)
+    pub fn duration(self) -> nonzero_duration::NonZeroDuration {
+        nonzero_duration::NonZeroDuration::from_nonzero_secs(self.0)
     }
 }
 

@@ -14,13 +14,13 @@ gr-control-state = { workspace = true }
 gr-control-store = { workspace = true }
 gr-control-transfers = { workspace = true }
 gr-control-unknown-keys = { workspace = true }
-gr-nonzero-duration = { workspace = true }
 
 aide = { workspace = true, features = ["axum", "axum-json", "axum-query"] }
 axum = { workspace = true, features = ["json", "query"] }
 futures = { workspace = true }
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["service", "tokio"] }
+nonzero-duration = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

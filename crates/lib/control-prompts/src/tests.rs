@@ -7,7 +7,7 @@ fn prompts() -> (std::sync::Arc<gr_control_store::Store>, super::Prompts) {
     let store = std::sync::Arc::new(gr_control_store::Store::new(gr_control_state::InstanceId(
         "test".to_owned(),
     )));
-    let timeout = gr_nonzero_duration::NonZeroDuration::from_secs(60).unwrap();
+    let timeout = nonzero_duration::NonZeroDuration::from_secs(60).unwrap();
     let prompts = super::Prompts::new(std::sync::Arc::clone(&store), timeout);
     (store, prompts)
 }
@@ -169,7 +169,7 @@ async fn an_answer_needs_no_word_before_it_and_a_short_wait_runs_out_as_unanswer
     assert_eq!(answer, gr_ssh_server::confirmations::Answer::Allowed);
 
     // Where an answer gets no longer than a client's word does, the answer's time runs out.
-    let timeout = gr_nonzero_duration::NonZeroDuration::from_secs(2).unwrap();
+    let timeout = nonzero_duration::NonZeroDuration::from_secs(2).unwrap();
     let prompts = super::Prompts::new(std::sync::Arc::clone(&store), timeout);
     let _answerer = prompts.answerer();
     assert_eq!(

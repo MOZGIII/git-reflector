@@ -205,7 +205,7 @@ type ExecuteFn<'a> = &'a mut dyn FnMut(&str, &[&str]) -> Result<(), RunCommandEr
 pub fn run(
     config_path: &std::path::Path,
     action: Action,
-    stop_timeout: gr_nonzero_duration::NonZeroDuration,
+    stop_timeout: nonzero_duration::NonZeroDuration,
     say: &mut dyn FnMut(String),
 ) -> Result<(), Error> {
     let host = Host::current()?;
@@ -437,7 +437,7 @@ fn remove_socket_units(
 fn definition(
     config_path: &std::path::Path,
     pass_agent: bool,
-    stop_timeout: gr_nonzero_duration::NonZeroDuration,
+    stop_timeout: nonzero_duration::NonZeroDuration,
     socket_activation: bool,
 ) -> Result<gr_service_definition::Definition, DefinitionError> {
     let service_path = gr_service_definition::Path::of_this_host;

@@ -9,8 +9,8 @@ pub const PATH: &str = "/metrics";
 
 /// How long a client gets to send its request's head. Without a limit, a client that connects
 /// and sends nothing would hold its connection for good.
-const HEAD_TIMEOUT: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(10).unwrap();
+const HEAD_TIMEOUT: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_secs(10).unwrap();
 
 /// The page of metrics.
 #[derive(Clone)]
@@ -38,8 +38,8 @@ type Body = http_body_util::Full<hyper::body::Bytes>;
 const CONNECTIONS_LIMIT: std::num::NonZeroUsize = std::num::NonZeroUsize::new(32).unwrap();
 
 /// How long the listener waits before it accepts again after accepting failed.
-const ACCEPT_RETRY: gr_nonzero_duration::NonZeroDuration =
-    gr_nonzero_duration::NonZeroDuration::from_secs(1).unwrap();
+const ACCEPT_RETRY: nonzero_duration::NonZeroDuration =
+    nonzero_duration::NonZeroDuration::from_secs(1).unwrap();
 
 /// Serves `page` to the clients of `listener`, until the future is dropped; its connections
 /// end with it.
