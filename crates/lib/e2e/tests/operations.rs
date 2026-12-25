@@ -336,22 +336,77 @@ fn what_the_access_rules_refuse_is_kept_for_someone_to_decide() {
         state().contains(&repository),
         "the refusal wasn't kept again"
     );
-    world.write_config(&format!(
-        indoc::indoc! {r#"
-            {config}
-            [[repositories]]
-            identities = ["alice"]
-            url = "{up}/elsewhere/*"
-            upstream_credential = "any-agent"
-        "#},
-        config = config(&world),
-        up = world.upstream(),
-    ));
+    // A rule for it goes into the file, as a script would put one there for what the state
+    // shows.
+    let up = world.upstream();
+    let rules = |args: &[&str]| world.bin(&[&["repositories"], args].concat());
+    let elsewhere = format!(
+        r#"{{"identities":["alice"],"url":"{up}/elsewhere/*","upstream_credential":"any-agent"}}"#
+    );
+    rules(&["insert", "--json", &elsewhere]).ok("putting in a rule for what was refused");
     assert!(
         gr_e2e::wait_for(|| state().contains(r#""access_refusals":{}"#)),
         "the refusal outlived the rule that allows it:\n{}",
         state()
     );
+
+    // Alice may fetch from the docs and not push to them: a rule decides, and doesn't allow
+    // it.
+    world
+        .ssh(
+            "alice",
+            &reflector,
+            &["git-receive-pack '/up/myorg/docs.git'"],
+        )
+        .denied("a push a rule doesn't allow", "read-only access");
+    let kept = state();
+    for part in [r#""reason":"not_allowed""#, r#""read":false,"write":true"#] {
+        assert!(kept.contains(part), "the state has no {part}:\n{kept}");
+    }
+    // The rule that decides is found by who asked for what, and one that allows the push
+    // goes in ahead of it.
+    let docs = format!("{up}/myorg/docs.git");
+    let deciding = rules(&["show", "--deciding", "alice", &docs]).run().stdout;
+    assert!(
+        deciding.contains(&format!(r#""url": "{up}/myorg/*""#))
+            && deciding.contains(r#""index": "#),
+        "{deciding}"
+    );
+    let pushing = format!(
+        r#"{{"identities":["alice"],"url":"{up}/myorg/docs","upstream_credential":"any-agent","push":true}}"#
+    );
+    rules(&[
+        "insert",
+        "--json",
+        &pushing,
+        "--before",
+        "--deciding",
+        "alice",
+        &docs,
+    ])
+    .ok("putting a rule in ahead of the one that decides");
+    assert!(
+        gr_e2e::wait_for(|| state().contains(r#""access_refusals":{}"#)),
+        "the refusal outlived the rule that allows the push:\n{}",
+        state()
+    );
+    // It decides now, and is taken out again by what it says; a rule that names what the
+    // configuration doesn't have is not put in.
+    let now = rules(&["show", "--deciding", "alice", &docs]).run().stdout;
+    assert!(now.contains(r#""push": true"#), "{now}");
+    // Bob has a rule that says the same of the docs, so that much names no one rule.
+    let says = format!(r#"{{"url":"{up}/myorg/docs","push":true}}"#);
+    rules(&["remove", "--match", &says]).denied(
+        "what two rules say",
+        "more than one entry of repositories matches",
+    );
+    let says = says.replace('{', r#"{"identities":["alice"],"#);
+    rules(&["remove", "--match", &says]).ok("taking the rule out by what it says");
+    let again = rules(&["show", "--deciding", "alice", &docs]).run().stdout;
+    assert!(!again.contains(r#""push": true"#), "{again}");
+    let nobodys = elsewhere.replace("alice", "nobody");
+    rules(&["insert", "--json", &nobodys, "--first"])
+        .denied("a rule for an identity there isn't", "unknown identity");
 }
 
 #[test]

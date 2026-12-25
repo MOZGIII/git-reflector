@@ -1,6 +1,8 @@
 //! Editing the files of a configuration: a file is edited as text, keeping its comments and
 //! layout, and what the edit would make of the configuration is read before it is written.
 
+pub mod repositories;
+
 /// Why a key couldn't be added to a configuration's text.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

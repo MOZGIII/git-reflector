@@ -1,6 +1,7 @@
 //! A git proxy for git over SSH: gives identities (other hosts, containers, CI jobs, …)
 //! policy-controlled access to upstream repositories, using credentials only the host holds.
 
+mod repositories;
 #[cfg(test)]
 mod tests;
 
@@ -113,6 +114,13 @@ enum Subcommand {
         command: ControlCommand,
     },
 
+    /// Shows and edits the access rules of the configuration's files.
+    Repositories {
+        /// What to do.
+        #[command(subcommand)]
+        command: repositories::Command,
+    },
+
     /// Manages identities in the configuration.
     Identities {
         /// What to do.
@@ -207,7 +215,7 @@ struct KeyArgs {
     /// A file of public keys, such as ~/.ssh/id_ed25519.pub, with a key to a line as in
     /// authorized_keys, or - to read the keys from stdin. May be given more than once.
     #[arg(long = "key-file", value_name = "FILE")]
-    key_files: Vec<KeySource>,
+    key_files: Vec<InputSource>,
 }
 
 /// The file of identities a command edits.
@@ -236,9 +244,9 @@ fn parse_public_key(argument: &str) -> Result<ssh_key::PublicKey, gr_config::Key
     argument.parse::<gr_config::Key>().map(|key| key.0)
 }
 
-/// Where a command reads public keys from.
+/// Where a command reads what it is given from.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum KeySource {
+enum InputSource {
     /// Standard input, which the command line spells `-`.
     Stdin,
 
@@ -246,7 +254,7 @@ enum KeySource {
     File(std::path::PathBuf),
 }
 
-impl From<std::ffi::OsString> for KeySource {
+impl From<std::ffi::OsString> for InputSource {
     fn from(argument: std::ffi::OsString) -> Self {
         if argument == "-" {
             Self::Stdin
@@ -256,7 +264,7 @@ impl From<std::ffi::OsString> for KeySource {
     }
 }
 
-impl std::fmt::Display for KeySource {
+impl std::fmt::Display for InputSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Stdin => f.write_str("stdin"),
@@ -434,6 +442,10 @@ enum CliError {
     #[error(transparent)]
     Identities(#[from] IdentitiesCommandError),
 
+    /// `repositories` failed.
+    #[error(transparent)]
+    Repositories(#[from] repositories::Error),
+
     /// `client-git-config` failed.
     #[error(transparent)]
     ClientGitConfig(#[from] ClientGitConfigCommandError),
@@ -538,7 +550,7 @@ enum ReadKeysError {
     #[error("reading {origin}: {error}")]
     Read {
         /// Where the keys were to come from.
-        origin: KeySource,
+        origin: InputSource,
 
         /// What failed.
         error: std::io::Error,
@@ -548,14 +560,14 @@ enum ReadKeysError {
     #[error("{origin}: no public key in it")]
     NoKey {
         /// Where the keys were to come from.
-        origin: KeySource,
+        origin: InputSource,
     },
 
     /// A line of what was read isn't an OpenSSH public key.
     #[error("{origin}: {error}")]
     KeyLine {
         /// Where the keys came from.
-        origin: KeySource,
+        origin: InputSource,
 
         /// The line, and why it is no key.
         error: gr_config::identities::KeyLineError,
@@ -696,6 +708,9 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
             // The agent's keys are worth listing without a configuration, too.
             Subcommand::AgentKeys => print_agent_keys(find_config(config).ok().as_deref())?,
             Subcommand::Identities { command } => identities(&find_config(config)?, command)?,
+            Subcommand::Repositories { command } => {
+                repositories::run(&find_config(config)?, command)?
+            }
             Subcommand::Service { command } => service(&find_config(config)?, command)?,
             Subcommand::Control { command } => control(&find_config(config)?, command)?,
         },
@@ -1190,11 +1205,11 @@ fn read_keys(keys: KeyArgs) -> Result<Vec<ssh_key::PublicKey>, ReadKeysError> {
     } = keys;
     for key_file in key_files {
         let read = match &key_file {
-            KeySource::Stdin => {
+            InputSource::Stdin => {
                 let mut text = String::new();
                 std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map(|_| text)
             }
-            KeySource::File(path) => std::fs::read_to_string(path),
+            InputSource::File(path) => std::fs::read_to_string(path),
         };
         let text = match read {
             Ok(text) => text,

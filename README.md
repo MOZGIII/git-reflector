@@ -290,6 +290,38 @@ including file's is, and a change to any of them is picked up as a change to the
 is. `check-policy` names a rule by the file it is written in; the audit log has its place
 among all the rules, in the order they are looked at.
 
+The `repositories` commands show and edit the rules as the files write them, for a script as
+well as by hand. A rule has too many parts for flags, so one is given as JSON, as a JSON
+configuration would write the entry, whatever format the file is in:
+
+```bash
+git-reflector repositories show                      # every rule, in the order they are looked at
+git-reflector repositories insert --json '{"identities":["dev-box"],"url":"git@github.com:myorg/docs","upstream_credential":"me"}'
+git-reflector repositories insert --json-file rule.json --before --deciding dev-box git@github.com:myorg/docs
+git-reflector repositories replace --index 2 --json-file rule.json
+git-reflector repositories remove --match '{"url":"git@github.com:myorg/docs"}'
+```
+
+`show` prints JSON: each entry with its `file` and its `index`, its place among that file's
+`repositories`, counted from 0. `insert` puts an entry at the end of the list, or `--first`, or
+`--before` or `--after` another; since the first rule that matches decides, where a rule goes
+is part of what it means. `replace` and `remove` are about one entry, which is named in one of
+three ways:
+
+- `--index N`: the entry at that place. With `--expect '<json>'` it has to be that entry, as
+  the file writes it, or nothing is done: a place means another entry once the file has
+  changed.
+- `--match '<json>'`: the one entry that says all of the JSON, each key with that value as the
+  file writes it. None or several is an error that names them.
+- `--deciding <identity> <url>`: the rule that decides what that identity may do with that
+  repository, in whichever file it is.
+
+`--file` names the file to edit, the configuration file or one it includes, which is the
+configuration file unless `--deciding` finds the rule in another. As with `identities`, the
+rest of the file stays as it is, comments included, a YAML file is not edited, and nothing is
+written unless the whole configuration is one the server would take: a rule that names an
+identity, a credential or a preset there isn't is not put in.
+
 ### What kind of upstream a repository is on
 
 A client chooses how it spells a repository's path, and the upstream decides which repository
@@ -505,6 +537,12 @@ built from this code. The `git-reflector control` subcommands use the API and pr
 `follow [--prompts]`, `terminate <id>`, `answer <id> allow|deny`, `forget-key <id>`,
 `forget-refusal <id>`, `openapi` (the description a running reflector serves), and `metrics`; and
 `curl --unix-socket control.sock http://localhost/state` reads it with no client at all.
+
+What the state shows of unknown keys and access refusals is enough to act on with the commands
+that edit the files: `identities add <name> --key "<the key>"` for a key, `repositories insert`
+with a rule for an `unknown_repository`, and for a `not_allowed` one `repositories show
+--deciding <identity> <repository>` to see the rule that decides, then `replace` it or `insert
+--before` it. The reflector reads the files again, and what they now allow is off the lists.
 
 ## Running as a service
 
