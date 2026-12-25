@@ -50,16 +50,24 @@ fn identities_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
-/// Runs `identities` with `args` on the configuration of `dir`: what it failed with, as it
-/// says it, if it failed.
+/// Runs `identities` with `args` on the configuration of `dir`, with nothing on its standard
+/// input: what it failed with, as it says it, if it failed.
 fn identities(dir: &std::path::Path, args: &[&str]) -> Result<(), String> {
+    identities_with(dir, args, "")
+}
+
+/// Runs `identities` with `args` on the configuration of `dir`, with `stdin` on its standard
+/// input: what it failed with, as it says it, if it failed.
+fn identities_with(dir: &std::path::Path, args: &[&str], stdin: &str) -> Result<(), String> {
     let config = dir.join("config.toml");
     let config = config.to_str().unwrap();
     let args = ["git-reflector", "--config", config, "identities"]
         .into_iter()
         .chain(args.iter().copied());
     let cli = <super::Cli as clap::Parser>::try_parse_from(args).map_err(|e| e.to_string())?;
-    super::run(cli).map(|_| ()).map_err(|e| e.to_string())
+    super::run(cli, &mut stdin.as_bytes())
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// The comments of the keys the configuration of `dir` has for `identity`, in their order.
@@ -182,5 +190,32 @@ fn identities_remove_takes_one_key_out_by_its_line_or_its_fingerprint() {
     identities(&dir, &["remove", "dev"]).unwrap();
     let loaded = gr_config_loader::load(&dir.join("config.toml")).unwrap();
     assert!(loaded.config.identities.is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn identities_commands_read_keys_from_standard_input() {
+    let dir = identities_dir("stdin");
+    // As a file of keys is read: a key to a line, with comments and empty lines left out.
+    let keys = format!("# from a script\n{KEY_1}\n\n{KEY_2}\n");
+    identities_with(&dir, &["add", "dev", "--key-file", "-"], &keys).unwrap();
+    assert_eq!(key_comments(&dir, "dev"), ["one", "two"]);
+    identities_with(&dir, &["set", "dev", "--key-file", "-"], KEY_2).unwrap();
+    assert_eq!(key_comments(&dir, "dev"), ["two"]);
+    // With a key given as it is, that one comes first.
+    identities_with(
+        &dir,
+        &["set", "dev", "--key", KEY_1, "--key-file", "-"],
+        KEY_2,
+    )
+    .unwrap();
+    assert_eq!(key_comments(&dir, "dev"), ["one", "two"]);
+
+    // What comes in holds a key, and each line of it is one, or nothing is done.
+    let none = identities_with(&dir, &["add", "ci", "--key-file", "-"], "");
+    assert!(none.unwrap_err().contains("stdin: no public key in it"));
+    let no_key = identities_with(&dir, &["add", "ci", "--key-file", "-"], "nonsense\n");
+    assert!(no_key.unwrap_err().contains("stdin: line 1"));
+    assert!(key_comments(&dir, "ci").is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }

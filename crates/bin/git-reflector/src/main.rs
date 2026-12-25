@@ -254,6 +254,19 @@ enum InputSource {
     File(std::path::PathBuf),
 }
 
+impl InputSource {
+    /// The text there, with `stdin` as standard input.
+    fn read(&self, stdin: &mut dyn std::io::Read) -> std::io::Result<String> {
+        match self {
+            Self::Stdin => {
+                let mut text = String::new();
+                stdin.read_to_string(&mut text).map(|_| text)
+            }
+            Self::File(path) => std::fs::read_to_string(path),
+        }
+    }
+}
+
 impl From<std::ffi::OsString> for InputSource {
     fn from(argument: std::ffi::OsString) -> Self {
         if argument == "-" {
@@ -644,7 +657,7 @@ fn main() -> std::process::ExitCode {
         .with_ansi(cli.log_file.is_none() && std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .with_writer(log)
         .init();
-    match run(cli) {
+    match run(cli, &mut std::io::stdin()) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("git-reflector: {error}");
@@ -666,8 +679,9 @@ fn log_filter(verbose: u8) -> &'static str {
     }
 }
 
-/// Runs the command `cli` names.
-fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
+/// Runs the command `cli` names. A command that is told to read what it is given from
+/// standard input reads `stdin`.
+fn run(cli: Cli, stdin: &mut dyn std::io::Read) -> Result<std::process::ExitCode, CliError> {
     let config = cli.config;
     Ok(
         match cli.command.unwrap_or(Subcommand::Serve { listen: None }) {
@@ -707,9 +721,11 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
             }
             // The agent's keys are worth listing without a configuration, too.
             Subcommand::AgentKeys => print_agent_keys(find_config(config).ok().as_deref())?,
-            Subcommand::Identities { command } => identities(&find_config(config)?, command)?,
+            Subcommand::Identities { command } => {
+                identities(&find_config(config)?, command, stdin)?
+            }
             Subcommand::Repositories { command } => {
-                repositories::run(&find_config(config)?, command)?
+                repositories::run(&find_config(config)?, command, stdin)?
             }
             Subcommand::Service { command } => service(&find_config(config)?, command)?,
             Subcommand::Control { command } => control(&find_config(config)?, command)?,
@@ -1197,20 +1213,17 @@ fn service(
 }
 
 /// The public keys a command is given: those given as they are first, and then those of
-/// each file.
-fn read_keys(keys: KeyArgs) -> Result<Vec<ssh_key::PublicKey>, ReadKeysError> {
+/// each file, with `stdin` as standard input.
+fn read_keys(
+    keys: KeyArgs,
+    stdin: &mut dyn std::io::Read,
+) -> Result<Vec<ssh_key::PublicKey>, ReadKeysError> {
     let KeyArgs {
         mut keys,
         key_files,
     } = keys;
     for key_file in key_files {
-        let read = match &key_file {
-            InputSource::Stdin => {
-                let mut text = String::new();
-                std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map(|_| text)
-            }
-            InputSource::File(path) => std::fs::read_to_string(path),
-        };
+        let read = key_file.read(stdin);
         let text = match read {
             Ok(text) => text,
             Err(error) => {
@@ -1238,15 +1251,16 @@ fn read_keys(keys: KeyArgs) -> Result<Vec<ssh_key::PublicKey>, ReadKeysError> {
 }
 
 /// The `identities` commands: each edits a file of identities, the configuration file if
-/// none is named.
+/// none is named. Keys that are to come from standard input come from `stdin`.
 fn identities(
     config_path: &std::path::Path,
     command: IdentitiesCommand,
+    stdin: &mut dyn std::io::Read,
 ) -> Result<std::process::ExitCode, IdentitiesCommandError> {
     let fingerprint = |key: &ssh_key::PublicKey| key.fingerprint(ssh_key::HashAlg::Sha256);
     match command {
         IdentitiesCommand::Add { name, keys, file } => {
-            let keys = read_keys(keys)?;
+            let keys = read_keys(keys, stdin)?;
             let additions =
                 gr_config_bringup::edit::edit(config_path, file.file.as_deref(), |editing| {
                     gr_config_loader::edit::add_identity_keys(editing, &name, &keys)
@@ -1266,7 +1280,7 @@ fn identities(
             }
         }
         IdentitiesCommand::Set { name, keys, file } => {
-            let keys = read_keys(keys)?;
+            let keys = read_keys(keys, stdin)?;
             gr_config_bringup::edit::edit(config_path, file.file.as_deref(), |editing| {
                 gr_config_loader::edit::set_identity_keys(editing, &name, &keys)
                     .map(|text| (Some(text), ()))

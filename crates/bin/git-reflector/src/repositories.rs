@@ -287,21 +287,15 @@ pub enum Error {
 }
 
 impl EntryArgs {
-    /// The entry.
-    fn read(self) -> Result<Entry, Error> {
+    /// The entry, with `stdin` as standard input.
+    fn read(self, stdin: &mut dyn std::io::Read) -> Result<Entry, Error> {
         let origin = match (self.json, self.json_file) {
             (Some(entry), _) => return Ok(entry),
             (None, Some(origin)) => origin,
             // One of the two is required.
             (None, None) => crate::InputSource::Stdin,
         };
-        let read = match &origin {
-            crate::InputSource::Stdin => {
-                let mut text = String::new();
-                std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map(|_| text)
-            }
-            crate::InputSource::File(path) => std::fs::read_to_string(path),
-        };
+        let read = origin.read(stdin);
         let text = match read {
             Ok(text) => text,
             Err(error) => return Err(Error::ReadEntry { origin, error }),
@@ -534,10 +528,12 @@ fn show(
     std::io::Write::write_all(&mut out, b"\n").map_err(Error::Output)
 }
 
-/// The `repositories` commands.
+/// The `repositories` commands. An entry that is to come from standard input comes from
+/// `stdin`.
 pub fn run(
     config_path: &std::path::Path,
     command: Command,
+    stdin: &mut dyn std::io::Read,
 ) -> Result<std::process::ExitCode, Error> {
     match command {
         Command::Show { target, file } => {
@@ -551,7 +547,7 @@ pub fn run(
             target,
             file,
         } => {
-            let entry = entry.read()?;
+            let entry = entry.read(stdin)?;
             let wanted = target.wanted()?;
             if wanted.is_some() && !before && !after {
                 return Err(Error::NoSide);
@@ -584,7 +580,7 @@ pub fn run(
             target,
             file,
         } => {
-            let entry = entry.read()?;
+            let entry = entry.read(stdin)?;
             let wanted = target.wanted()?.ok_or(Error::NoTarget)?;
             let file = file_of(config_path, file.file, Some(&wanted))?;
             let index = gr_config_bringup::edit::edit(config_path, Some(&file), |editing| {

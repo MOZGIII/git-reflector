@@ -56,10 +56,16 @@ fn cli(dir: &std::path::Path, args: &[&str]) -> crate::Cli {
     <crate::Cli as clap::Parser>::try_parse_from(args).unwrap()
 }
 
-/// Runs `repositories` with `args` on the configuration of `dir`: what it failed with, as
-/// it says it, if it failed.
+/// Runs `repositories` with `args` on the configuration of `dir`, with nothing on its
+/// standard input: what it failed with, as it says it, if it failed.
 fn run(dir: &std::path::Path, args: &[&str]) -> Result<(), String> {
-    crate::run(cli(dir, args))
+    run_with(dir, args, "")
+}
+
+/// Runs `repositories` with `args` on the configuration of `dir`, with `stdin` on its
+/// standard input: what it failed with, as it says it, if it failed.
+fn run_with(dir: &std::path::Path, args: &[&str], stdin: &str) -> Result<(), String> {
+    crate::run(cli(dir, args), &mut stdin.as_bytes())
         .map(|_| ())
         .map_err(|error| error.to_string())
 }
@@ -349,5 +355,42 @@ fn replace_and_remove_are_about_the_entry_that_is_named() {
         &["remove", "--index", "0", "--file", stray.to_str().unwrap()],
     );
     assert!(not_ours.unwrap_err().contains("nor a file it includes"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_entry_is_read_from_standard_input() {
+    let dir = config_dir("stdin");
+    let wiki = format!("{}\n", rule("dev", "wiki"));
+    run_with(&dir, &["insert", "--json-file", "-", "--first"], &wiki).unwrap();
+    assert_eq!(names(&dir, "config.toml"), ["wiki", "backend", "include"]);
+    let docs = rule("dev", "docs");
+    run_with(
+        &dir,
+        &["replace", "--index", "0", "--json-file", "-"],
+        &docs,
+    )
+    .unwrap();
+    assert_eq!(names(&dir, "config.toml"), ["docs", "backend", "include"]);
+
+    // What comes in is an entry, or nothing is done, and it is said where it came from.
+    for (stdin, says) in [("", "stdin: not an entry"), ("[]", "stdin: not an entry")] {
+        let refused = run_with(&dir, &["insert", "--json-file", "-"], stdin);
+        assert!(refused.unwrap_err().contains(says), "{stdin:?}");
+    }
+    // An entry is given one way.
+    let both = [
+        "git-reflector",
+        "repositories",
+        "insert",
+        "--json",
+        "{}",
+        "--json-file",
+        "-",
+    ];
+    assert!(<crate::Cli as clap::Parser>::try_parse_from(both).is_err());
+    let neither = ["git-reflector", "repositories", "insert"];
+    assert!(<crate::Cli as clap::Parser>::try_parse_from(neither).is_err());
+    assert_eq!(names(&dir, "config.toml"), ["docs", "backend", "include"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
