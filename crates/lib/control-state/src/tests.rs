@@ -104,7 +104,7 @@ fn a_snapshot_is_one_json_object_with_its_type() {
          {\"1\":{\"identity\":\"alice\",\"peer\":\"192.0.2.7:50000\",\
          \"service\":\"git-upload-pack\",\"repository\":\"git@github.com:org/repo.git\",\
          \"started_at\":1800000000,\"relayed\":{\"bytes_to_upstream\":0,\"bytes_to_client\":0}}},\
-         \"settings\":{\"config_file\":\"\",\"identities\":{},\"repositories\":[],\"rewrites\":[],\"hosts\":{},\"upstream_paths\":[],\"upstream_credentials\":{}},\"unknown_keys\":{},\"prompts\":{}}}"
+         \"settings\":{\"config_file\":\"\",\"identities\":{},\"repositories\":[],\"rewrites\":[],\"hosts\":{},\"upstream_paths\":[],\"upstream_credentials\":{}},\"unknown_keys\":{},\"access_refusals\":{},\"prompts\":{}}}"
     );
     assert_eq!(
         serde_json::from_str::<super::Message>(&json).unwrap(),
@@ -257,6 +257,70 @@ fn unknown_keys_come_are_seen_again_and_go() {
         state.apply(&forgotten),
         Err(super::ApplyError::NoUnknownKey(id))
     );
+}
+
+#[test]
+fn access_refusals_come_are_seen_again_and_go() {
+    let access_refusal = |attempts| super::AccessRefusal {
+        identity: "alice".to_owned(),
+        repository: "git@github.com:org/repo.git".to_owned(),
+        reason: super::AccessRefusalReason::UnknownRepository,
+        read: true,
+        write: attempts > 1,
+        attempts,
+        first_seen: 1_800_000_000,
+        last_seen: 1_800_000_000 + attempts,
+        last_peer: "192.0.2.9:40000".parse().unwrap(),
+    };
+    let id = super::AccessRefusalId(4);
+    let mut state = super::State::default();
+    state
+        .apply(&super::Change::AccessRefusalSeen {
+            id,
+            access_refusal: access_refusal(1),
+        })
+        .unwrap();
+    // Seen again, it is replaced by what is known of it now.
+    let again = super::Change::AccessRefusalSeen {
+        id,
+        access_refusal: access_refusal(5),
+    };
+    state.apply(&again).unwrap();
+    assert_eq!(state.access_refusals.len(), 1);
+    assert_eq!(state.access_refusals[&id].attempts, 5);
+    assert!(state.access_refusals[&id].write);
+    let json = serde_json::to_string(&again).unwrap();
+    assert_eq!(
+        json,
+        concat!(
+            r#"{"type":"access_refusal_seen","id":"4","access_refusal":{"identity":"alice","#,
+            r#""repository":"git@github.com:org/repo.git","reason":"unknown_repository","#,
+            r#""read":true,"write":true,"attempts":5,"first_seen":1800000000,"#,
+            r#""last_seen":1800000005,"last_peer":"192.0.2.9:40000"}}"#,
+        )
+    );
+    assert_eq!(serde_json::from_str::<super::Change>(&json).unwrap(), again);
+
+    let forgotten = super::Change::AccessRefusalForgotten { id };
+    state.apply(&forgotten).unwrap();
+    assert!(state.access_refusals.is_empty());
+    assert_eq!(
+        state.apply(&forgotten),
+        Err(super::ApplyError::NoAccessRefusal(id))
+    );
+}
+
+#[test]
+fn an_access_refusals_reason_is_in_snake_case() {
+    for (reason, json) in [
+        (
+            super::AccessRefusalReason::UnknownRepository,
+            r#""unknown_repository""#,
+        ),
+        (super::AccessRefusalReason::NotAllowed, r#""not_allowed""#),
+    ] {
+        assert_eq!(serde_json::to_string(&reason).unwrap(), json);
+    }
 }
 
 #[test]

@@ -90,6 +90,11 @@ pub struct State {
     #[serde(default)]
     pub unknown_keys: std::collections::BTreeMap<UnknownKeyId, UnknownKey>,
 
+    /// The requests the access rules refused of late, for someone to decide whether a rule
+    /// should allow them.
+    #[serde(default)]
+    pub access_refusals: std::collections::BTreeMap<AccessRefusalId, AccessRefusal>,
+
     /// The requests that wait for someone to say whether they may go ahead.
     #[serde(default)]
     pub prompts: std::collections::BTreeMap<PromptId, Prompt>,
@@ -198,6 +203,59 @@ pub struct UnknownKey {
 
     /// The user name it was last offered with.
     pub last_user: String,
+}
+
+id_type! {
+    /// Names an access refusal among those of one run of the reflector.
+    AccessRefusalId, "access refusal"
+}
+
+/// What the access rules refused an identity at a repository, however many times it asked.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct AccessRefusal {
+    /// The identity that asked.
+    pub identity: String,
+
+    /// The upstream repository, as the policy spells it: what a rule that allows it names.
+    pub repository: String,
+
+    /// Why the access rules refused.
+    pub reason: AccessRefusalReason,
+
+    /// Whether a fetch was among what was refused.
+    pub read: bool,
+
+    /// Whether a push was among what was refused. With `read`, it says which way the rule
+    /// that decides doesn't allow.
+    pub write: bool,
+
+    /// How many times it was refused.
+    pub attempts: u64,
+
+    /// When it was first refused, in seconds of Unix time.
+    pub first_seen: u64,
+
+    /// When it was last refused, in seconds of Unix time.
+    pub last_seen: u64,
+
+    /// The address it was last asked for from.
+    pub last_peer: std::net::SocketAddr,
+}
+
+/// Why the access rules refused a request.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessRefusalReason {
+    /// No access rule names the identity for the repository.
+    UnknownRepository,
+
+    /// The rule that decides doesn't allow what was asked: a push where it allows fetching
+    /// only, or a fetch where it allows pushing only.
+    NotAllowed,
 }
 
 /// The settings the reflector runs from, as its configuration file has them.
@@ -528,6 +586,23 @@ pub enum Change {
         id: UnknownKeyId,
     },
 
+    /// The access rules refused a request. The state has `access_refusal` under `id` from
+    /// here on, in place of what it had there, if anything.
+    AccessRefusalSeen {
+        /// The refusal's name.
+        id: AccessRefusalId,
+
+        /// The refusal, with when and from where it was asked for.
+        access_refusal: AccessRefusal,
+    },
+
+    /// An access refusal is no longer kept: it was dismissed, the rules allow it now, or
+    /// newer ones pushed it out. The state loses it.
+    AccessRefusalForgotten {
+        /// The refusal's name.
+        id: AccessRefusalId,
+    },
+
     /// A request began to wait for someone to confirm it. The state gains the prompt, under
     /// `id`.
     PromptOpened {
@@ -582,6 +657,10 @@ pub enum ApplyError {
     #[error("there is no unknown key {0}")]
     NoUnknownKey(UnknownKeyId),
 
+    /// An access refusal that isn't there was to be forgotten.
+    #[error("there is no access refusal {0}")]
+    NoAccessRefusal(AccessRefusalId),
+
     /// A prompt that is there already was to open.
     #[error("prompt {0} opened twice")]
     PromptExists(PromptId),
@@ -620,6 +699,14 @@ impl State {
                 self.unknown_keys
                     .remove(id)
                     .ok_or(ApplyError::NoUnknownKey(*id))?;
+            }
+            Change::AccessRefusalSeen { id, access_refusal } => {
+                self.access_refusals.insert(*id, access_refusal.clone());
+            }
+            Change::AccessRefusalForgotten { id } => {
+                self.access_refusals
+                    .remove(id)
+                    .ok_or(ApplyError::NoAccessRefusal(*id))?;
             }
             Change::PromptOpened { id, prompt } => match self.prompts.entry(*id) {
                 std::collections::btree_map::Entry::Occupied(_) => {

@@ -255,6 +255,88 @@
   },
   "components": {
     "schemas": {
+      "AccessRefusal": {
+        "description": "What the access rules refused an identity at a repository, however many times it asked.",
+        "type": "object",
+        "properties": {
+          "attempts": {
+            "description": "How many times it was refused.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "first_seen": {
+            "description": "When it was first refused, in seconds of Unix time.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "identity": {
+            "description": "The identity that asked.",
+            "type": "string"
+          },
+          "last_peer": {
+            "description": "The address it was last asked for from.",
+            "type": "string"
+          },
+          "last_seen": {
+            "description": "When it was last refused, in seconds of Unix time.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "read": {
+            "description": "Whether a fetch was among what was refused.",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "Why the access rules refused.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AccessRefusalReason"
+              }
+            ]
+          },
+          "repository": {
+            "description": "The upstream repository, as the policy spells it: what a rule that allows it names.",
+            "type": "string"
+          },
+          "write": {
+            "description": "Whether a push was among what was refused. With `read`, it says which way the rule\nthat decides doesn't allow.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "identity",
+          "repository",
+          "reason",
+          "read",
+          "write",
+          "attempts",
+          "first_seen",
+          "last_seen",
+          "last_peer"
+        ]
+      },
+      "AccessRefusalId": {
+        "description": "Names a access refusal among those of one run of the reflector. A client keeps it as it is and doesn't read into it.",
+        "type": "string"
+      },
+      "AccessRefusalReason": {
+        "description": "Why the access rules refused a request.",
+        "oneOf": [
+          {
+            "description": "No access rule names the identity for the repository.",
+            "type": "string",
+            "const": "unknown_repository"
+          },
+          {
+            "description": "The rule that decides doesn't allow what was asked: a push where it allows fetching\nonly, or a fetch where it allows pushing only.",
+            "type": "string",
+            "const": "not_allowed"
+          }
+        ]
+      },
       "AgentKey": {
         "description": "Which of the keys the SSH agent holds the reflector logs in with.",
         "anyOf": [
@@ -946,6 +1028,59 @@
             ]
           },
           {
+            "description": "The access rules refused a request. The state has `access_refusal` under `id` from\nhere on, in place of what it had there, if anything.",
+            "type": "object",
+            "properties": {
+              "access_refusal": {
+                "description": "The refusal, with when and from where it was asked for.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/AccessRefusal"
+                  }
+                ]
+              },
+              "id": {
+                "description": "The refusal's name.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/AccessRefusalId"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "const": "access_refusal_seen"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "access_refusal"
+            ]
+          },
+          {
+            "description": "An access refusal is no longer kept: it was dismissed, the rules allow it now, or\nnewer ones pushed it out. The state loses it.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "The refusal's name.",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/AccessRefusalId"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "const": "access_refusal_forgotten"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          {
             "description": "A request began to wait for someone to confirm it. The state gains the prompt, under\n`id`.",
             "type": "object",
             "properties": {
@@ -1205,6 +1340,14 @@
         "description": "The reflector's state.",
         "type": "object",
         "properties": {
+          "access_refusals": {
+            "description": "The requests the access rules refused of late, for someone to decide whether a rule\nshould allow them.",
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AccessRefusal"
+            },
+            "default": {}
+          },
           "prompts": {
             "description": "The requests that wait for someone to say whether they may go ahead.",
             "type": "object",
