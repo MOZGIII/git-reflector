@@ -163,6 +163,11 @@ enum IdentitiesCommand {
         /// authorized_keys, or - to read the keys from stdin. May be given more than once.
         #[arg(long = "key-file", value_name = "FILE")]
         key_files: Vec<KeySource>,
+
+        /// The file to edit: the configuration file, or a file of identities it names
+        /// [default: the configuration file].
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
     },
 }
 
@@ -496,13 +501,9 @@ enum IdentitiesAddCommandError {
         error: gr_config::identities::KeyLineError,
     },
 
-    /// The configuration isn't one to go by, so nothing is added to it.
+    /// The keys couldn't be added to the file.
     #[error(transparent)]
-    Config(#[from] gr_config_bringup::LoadError),
-
-    /// The keys couldn't be added to the configuration file.
-    #[error(transparent)]
-    File(#[from] gr_config_loader::edit::AddToFileError),
+    Edit(#[from] gr_config_bringup::edit::Error<gr_config_loader::edit::AddKeysError>),
 }
 
 /// Why `client-git-config` failed.
@@ -624,8 +625,15 @@ fn run(cli: Cli) -> Result<std::process::ExitCode, CliError> {
                         name,
                         keys,
                         key_files,
+                        file,
                     },
-            } => identities_add(&find_config(config)?, &name, keys, &key_files)?,
+            } => identities_add(
+                &find_config(config)?,
+                file.as_deref(),
+                &name,
+                keys,
+                &key_files,
+            )?,
             Subcommand::Service { command } => service(&find_config(config)?, command)?,
             Subcommand::Control { command } => control(&find_config(config)?, command)?,
         },
@@ -1112,9 +1120,11 @@ fn service(
 }
 
 /// The `identities add` command: reads the public keys, those given first and then those of
-/// each file, and adds them to an identity in the configuration file.
+/// each file, and adds them to an identity in `file`, or in the configuration file if none
+/// is named.
 fn identities_add(
     config_path: &std::path::Path,
+    file: Option<&std::path::Path>,
     identity: &gr_policy::IdentityName,
     mut keys: Vec<ssh_key::PublicKey>,
     key_files: &[KeySource],
@@ -1144,10 +1154,10 @@ fn identities_add(
         }
         keys.extend(of_file);
     }
-    // A file the server wouldn't take is put right first, and not written to.
-    gr_config_bringup::load(config_path)?;
-    let additions =
-        gr_config_loader::edit::add_identity_keys_to_file(config_path, identity, &keys)?;
+    let additions = gr_config_bringup::edit::edit(config_path, file, |editing| {
+        gr_config_loader::edit::add_identity_keys(editing, identity, &keys)
+    })?;
+    let file = file.unwrap_or(config_path);
     for (key, addition) in keys.iter().zip(additions) {
         let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
         match addition {
@@ -1156,7 +1166,7 @@ fn identities_add(
             }
             gr_config_loader::edit::KeyAddition::Added => println!(
                 "added key {fingerprint} to identity {identity} in {}",
-                config_path.display()
+                file.display()
             ),
         }
     }

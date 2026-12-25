@@ -1,6 +1,8 @@
 //! Bringup for the configuration: which file it is in, where a starter configuration goes,
 //! and from a file to a configuration that is checked.
 
+pub mod edit;
+
 use mitsein::prelude::*;
 
 /// A configuration that is loaded, and whose rules name only what it has.

@@ -1065,6 +1065,7 @@ dependencies = [
  "gr-absolute-path",
  "gr-audit-log-bringup",
  "gr-config",
+ "gr-config-bringup",
  "gr-config-loader",
  "gr-config-reload",
  "gr-config-reload-bringup",

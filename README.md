@@ -180,7 +180,7 @@ has is one identity with the keys of each, and a key that two identities have is
 with the files that list it. A path is relative to the file that names it, files of
 identities go eight deep at most and none comes back to itself, and a change to any of these
 files is picked up as a change to the configuration is. `identities add` writes to the
-configuration file itself.
+configuration file itself, or with `--file` to a file of identities it names.
 
 ### Upstream credentials
 

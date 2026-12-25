@@ -467,10 +467,65 @@ pub fn load(path: &std::path::Path) -> Result<Loaded, LoadError> {
     Ok(load_text(path, &text)?)
 }
 
+/// Reads the configuration file at `path` with the files it includes, as [`load`] does, but
+/// with `text` as the content of `file`, whatever that file holds: the configuration as it
+/// would be with `file` so written. `file` is the configuration file or one it includes, by
+/// the path that tells it from others, with every link followed.
+pub fn load_with(
+    path: &std::path::Path,
+    file: &std::path::Path,
+    text: &str,
+) -> Result<Loaded, LoadError> {
+    if identity(path) == file {
+        return Ok(load_text(path, text)?);
+    }
+    let own = std::fs::read_to_string(path).map_err(|error| LoadError::Read {
+        path: path.to_owned(),
+        error,
+    })?;
+    let overlay = Overlay {
+        identity: file,
+        text,
+    };
+    Ok(loaded(path, &own, Some(overlay))?)
+}
+
 /// Reads `text` as the content of the configuration file at `path`, in the format its
 /// extension names. The files it includes are read, as they are when the file itself is.
 pub fn load_text(path: &std::path::Path, text: &str) -> Result<Loaded, TextError> {
-    let built = build(path, parse_text(path, text)?)?;
+    loaded(path, text, None)
+}
+
+/// The text one file is read as, in place of what it holds.
+#[derive(Debug, Clone, Copy)]
+struct Overlay<'a> {
+    /// What tells the file from others.
+    identity: &'a std::path::Path,
+
+    /// The text it is read as.
+    text: &'a str,
+}
+
+/// The content of the file at `path`, which `identity` tells from others: what `overlay`
+/// says in its place, if it is for this file.
+fn read_text(
+    path: &std::path::Path,
+    identity: &std::path::Path,
+    overlay: Option<Overlay<'_>>,
+) -> std::io::Result<String> {
+    match overlay {
+        Some(overlay) if overlay.identity == identity => Ok(overlay.text.to_owned()),
+        Some(_) | None => std::fs::read_to_string(path),
+    }
+}
+
+/// [`load_text`], with `overlay` in place of the file it is for.
+fn loaded(
+    path: &std::path::Path,
+    text: &str,
+    overlay: Option<Overlay<'_>>,
+) -> Result<Loaded, TextError> {
+    let built = build(path, parse_text(path, text)?, overlay)?;
     Ok(Loaded {
         config: built.config,
         bases: path_bases(path, dirs::home_dir()),
@@ -492,10 +547,12 @@ fn path_bases(path: &std::path::Path, home: Option<std::path::PathBuf>) -> gr_co
 /// extension names.
 ///
 /// Which files are wanted, and what is made of them, is the build's to say; reading them is
-/// all that is done here, those wanted at one time each on a thread of its own.
+/// all that is done here, those wanted at one time each on a thread of its own. The file
+/// `overlay` is for is read as it says.
 fn build(
     path: &std::path::Path,
     file: gr_config::FileConfig,
+    overlay: Option<Overlay<'_>>,
 ) -> Result<gr_config_build::Built, IncludeError> {
     let home = dirs::home_dir();
     let mut build = gr_config_build::Build::start(file, path.to_owned(), identity(path));
@@ -534,12 +591,12 @@ fn build(
             });
         }
         let read: Vec<_> = if let [found] = found.as_slice() {
-            vec![read_found(found)]
+            vec![read_found(found, overlay)]
         } else {
             std::thread::scope(|scope| {
                 let reading: Vec<_> = found
                     .iter()
-                    .map(|found| scope.spawn(move || read_found(found)))
+                    .map(|found| scope.spawn(move || read_found(found, overlay)))
                     .collect();
                 let read = reading.into_iter().map(|reading| {
                     reading
@@ -573,17 +630,19 @@ fn identity(path: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// Reads the file `found` is, as what it is wanted as, in the format its extension names. A
-/// file of keys whose extension names none is read as `authorized_keys` is.
-fn read_found(found: &Found) -> Result<ReadFile, ReadIncludedError> {
+/// file of keys whose extension names none is read as `authorized_keys` is. The file
+/// `overlay` is for is read as it says.
+fn read_found(found: &Found, overlay: Option<Overlay<'_>>) -> Result<ReadFile, ReadIncludedError> {
     let (path, identity) = (found.path.as_path(), found.identity.as_path());
     let wanted = match &found.wanted {
         Wanted::Rules(wanted) => {
-            let text = std::fs::read_to_string(path).map_err(|error| ReadIncludedError::Read {
-                path: wanted.from.clone(),
-                index: wanted.index,
-                file: path.to_owned(),
-                error,
-            })?;
+            let text =
+                read_text(path, identity, overlay).map_err(|error| ReadIncludedError::Read {
+                    path: wanted.from.clone(),
+                    index: wanted.index,
+                    file: path.to_owned(),
+                    error,
+                })?;
             let held: gr_config::repositories::File = parse_as(path, &text)?;
             return Ok(ReadFile::Rules(
                 gr_config_build::include_repositories::Read {
@@ -595,11 +654,12 @@ fn read_found(found: &Found) -> Result<ReadFile, ReadIncludedError> {
         }
         Wanted::Identities(wanted) => wanted,
     };
-    let text = std::fs::read_to_string(path).map_err(|error| ReadIncludedError::ReadNamed {
-        path: wanted.from.clone(),
-        file: path.to_owned(),
-        error,
-    })?;
+    let text =
+        read_text(path, identity, overlay).map_err(|error| ReadIncludedError::ReadNamed {
+            path: wanted.from.clone(),
+            file: path.to_owned(),
+            error,
+        })?;
     let path = path.to_owned();
     let read = match wanted.kind {
         gr_config_build::include_identities::Kind::Identities => {
