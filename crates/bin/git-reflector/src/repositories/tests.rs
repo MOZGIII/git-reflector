@@ -77,9 +77,9 @@ fn show(
     args: &[&str],
 ) -> Result<Vec<(String, u64, serde_json::Value)>, String> {
     let args = [&["show"], args].concat();
-    let Some(crate::Subcommand::Repositories {
+    let crate::Subcommand::Repositories {
         command: super::Command::Show { target, file },
-    }) = cli(dir, &args).command
+    } = cli(dir, &args).command
     else {
         panic!("{args:?} isn't `repositories show`");
     };

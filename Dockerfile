@@ -50,4 +50,4 @@ RUN \
 FROM runtime AS git-reflector
 COPY --from=build /artifacts/release/git-reflector /usr/local/bin
 RUN ldd /usr/local/bin/git-reflector
-CMD ["git-reflector"]
+CMD ["git-reflector", "serve"]

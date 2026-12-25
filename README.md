@@ -88,7 +88,7 @@ $EDITOR "$(git-reflector config-path)"             # credentials, rewrites and r
 git-reflector validate
 git-reflector check-policy dev-box /github/myorg/backend write --ref refs/heads/main
 git-reflector check-policy dev-box /github/myorg/backend write --ref refs/heads/main --change delete
-git-reflector serve                 # or just `git-reflector`
+git-reflector serve
 ```
 
 ## Configuration

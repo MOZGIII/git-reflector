@@ -13,7 +13,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[command(
     version,
     about = "A git proxy for git over SSH: gives identities policy-controlled access to \
-             upstream repositories, using credentials only this host holds"
+             upstream repositories, using credentials only this host holds",
+    arg_required_else_help = true
 )]
 struct Cli {
     /// The configuration file, in the format its extension names: .json or .jsonc for JSONC, .toml,
@@ -34,9 +35,10 @@ struct Cli {
     #[arg(long, global = true)]
     log_file: Option<std::path::PathBuf>,
 
-    /// What to do; `serve` if left out.
+    /// What to do. With nothing said, the help is printed: the reflector serves when it is
+    /// told to, with `serve`.
     #[command(subcommand)]
-    command: Option<Subcommand>,
+    command: Subcommand,
 }
 
 /// What to do.
@@ -683,54 +685,48 @@ fn log_filter(verbose: u8) -> &'static str {
 /// standard input reads `stdin`.
 fn run(cli: Cli, stdin: &mut dyn std::io::Read) -> Result<std::process::ExitCode, CliError> {
     let config = cli.config;
-    Ok(
-        match cli.command.unwrap_or(Subcommand::Serve { listen: None }) {
-            Subcommand::Init => init(config)?,
-            Subcommand::Serve { listen } => serve(find_config(config)?, listen)?,
-            Subcommand::ConfigPath { default: true } => print_config_path(None)?,
-            Subcommand::ConfigPath { default: false } => {
-                print_config_path(Some(find_config(config)?))?
-            }
-            Subcommand::Validate => validate(&find_config(config)?)?,
-            Subcommand::CheckPolicy {
-                identity,
-                path,
-                operation,
+    Ok(match cli.command {
+        Subcommand::Init => init(config)?,
+        Subcommand::Serve { listen } => serve(find_config(config)?, listen)?,
+        Subcommand::ConfigPath { default: true } => print_config_path(None)?,
+        Subcommand::ConfigPath { default: false } => print_config_path(Some(find_config(config)?))?,
+        Subcommand::Validate => validate(&find_config(config)?)?,
+        Subcommand::CheckPolicy {
+            identity,
+            path,
+            operation,
+            refname,
+            change,
+        } => {
+            let pushed = refname.map(|refname| PushedRef {
                 refname,
-                change,
-            } => {
-                let pushed = refname.map(|refname| PushedRef {
-                    refname,
-                    change: change.map(|change| match change {
-                        Change::Create => gr_policy::access::RefChange::Create,
-                        Change::Update => gr_policy::access::RefChange::Update,
-                        Change::Delete => gr_policy::access::RefChange::Delete,
-                    }),
-                });
-                check_policy(
-                    &find_config(config)?,
-                    &identity,
-                    &path,
-                    operation,
-                    pushed.as_ref(),
-                )?
-            }
-            Subcommand::HostKey { name } => print_host_keys(&find_config(config)?, &name)?,
-            Subcommand::ClientGitConfig { host, port, https } => {
-                print_client_git_config(&find_config(config)?, host, port, https)?
-            }
-            // The agent's keys are worth listing without a configuration, too.
-            Subcommand::AgentKeys => print_agent_keys(find_config(config).ok().as_deref())?,
-            Subcommand::Identities { command } => {
-                identities(&find_config(config)?, command, stdin)?
-            }
-            Subcommand::Repositories { command } => {
-                repositories::run(&find_config(config)?, command, stdin)?
-            }
-            Subcommand::Service { command } => service(&find_config(config)?, command)?,
-            Subcommand::Control { command } => control(&find_config(config)?, command)?,
-        },
-    )
+                change: change.map(|change| match change {
+                    Change::Create => gr_policy::access::RefChange::Create,
+                    Change::Update => gr_policy::access::RefChange::Update,
+                    Change::Delete => gr_policy::access::RefChange::Delete,
+                }),
+            });
+            check_policy(
+                &find_config(config)?,
+                &identity,
+                &path,
+                operation,
+                pushed.as_ref(),
+            )?
+        }
+        Subcommand::HostKey { name } => print_host_keys(&find_config(config)?, &name)?,
+        Subcommand::ClientGitConfig { host, port, https } => {
+            print_client_git_config(&find_config(config)?, host, port, https)?
+        }
+        // The agent's keys are worth listing without a configuration, too.
+        Subcommand::AgentKeys => print_agent_keys(find_config(config).ok().as_deref())?,
+        Subcommand::Identities { command } => identities(&find_config(config)?, command, stdin)?,
+        Subcommand::Repositories { command } => {
+            repositories::run(&find_config(config)?, command, stdin)?
+        }
+        Subcommand::Service { command } => service(&find_config(config)?, command)?,
+        Subcommand::Control { command } => control(&find_config(config)?, command)?,
+    })
 }
 
 /// The configuration file: `explicit` if given, else the first that exists in the default

@@ -219,3 +219,26 @@ fn identities_commands_read_keys_from_standard_input() {
     assert!(key_comments(&dir, "ci").is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The reflector serves when it is told to, and not for being started: with no subcommand
+/// the help is printed, and no other option stands in for one.
+#[test]
+fn a_command_line_with_no_subcommand_serves_nothing() {
+    let parse = |args: &[&str]| <super::Cli as clap::Parser>::try_parse_from(args.iter().copied());
+    let bare = parse(&["git-reflector"]).unwrap_err();
+    assert_eq!(
+        bare.kind(),
+        clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    );
+    assert!(bare.to_string().contains("Usage:"), "{bare}");
+    let with_options = parse(&["git-reflector", "--config", "config.toml"]).unwrap_err();
+    assert_eq!(
+        with_options.kind(),
+        clap::error::ErrorKind::MissingSubcommand
+    );
+    let serve = parse(&["git-reflector", "--config", "config.toml", "serve"]).unwrap();
+    assert!(matches!(
+        serve.command,
+        super::Subcommand::Serve { listen: None }
+    ));
+}
