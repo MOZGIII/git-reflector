@@ -44,6 +44,9 @@ pub struct Request<Log> {
     /// What is told of the request, if it becomes a transfer.
     pub activity: std::sync::Arc<dyn crate::Activity>,
 
+    /// What is told of the request, if the access rules refuse it.
+    pub access_refusals: std::sync::Arc<dyn crate::AccessRefusals>,
+
     /// What is asked before the request goes ahead, if its rule wants it confirmed.
     pub confirmations: std::sync::Arc<dyn crate::Confirmations>,
 }
@@ -276,6 +279,7 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
         audit,
         metrics,
         activity,
+        access_refusals,
         confirmations,
     } = request;
     // The command is read here, once: everything below goes by this reading of it, so no two
@@ -409,8 +413,10 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
                 // changed while the request waited holds for it too.
                 params = std::sync::Arc::clone(&current_params.borrow());
                 let still_allowed = if params.policy.identify(&key) == Some(&identity) {
-                    decide(&params.policy, &identity, &command)
-                        .map_err(|refusal| (refusal.reached, refusal.error.to_string()))
+                    decide(&params.policy, &identity, &command).map_err(|refusal| {
+                        refusal.tell(access_refusals.as_ref(), &identity, peer);
+                        (refusal.reached, refusal.error.to_string())
+                    })
                 } else {
                     let reason = format!("the key no longer logs in as {identity}");
                     Err((gr_audit_log::Reached::Repository(asked.clone()), reason))
@@ -466,6 +472,7 @@ pub async fn handle<Log: gr_audit_log::Log>(request: Request<Log>) {
             .await;
         }
         Err(refusal) => {
+            refusal.tell(access_refusals.as_ref(), &identity, peer);
             let Refusal { reached, error } = *refusal;
             records
                 .record(received.denied(reached, error.to_string()))
@@ -494,6 +501,37 @@ struct Refusal {
 
     /// Why it is refused.
     error: RefusalError,
+}
+
+impl Refusal {
+    /// Tells `access_refusals` of the refusal, if it is the access rules' and so of a
+    /// repository: one a rule that names `identity` for the repository would end.
+    fn tell(
+        &self,
+        access_refusals: &dyn crate::AccessRefusals,
+        identity: &gr_policy::IdentityName,
+        peer: std::net::SocketAddr,
+    ) {
+        use crate::access_refusals::Access;
+        let (repository, access, reason) = match &self.error {
+            RefusalError::Read(gr_policy::DecideReadError::Authorize(error)) => {
+                (error.repo(), Access::Read, error.into())
+            }
+            RefusalError::Write(gr_policy::DecideWriteError::Authorize(error)) => {
+                (error.repo(), Access::Write, error.into())
+            }
+            // A path that names no repository leaves no rule to write.
+            RefusalError::Read(gr_policy::DecideReadError::Resolve(_))
+            | RefusalError::Write(gr_policy::DecideWriteError::Resolve(_)) => return,
+        };
+        access_refusals.seen(&crate::access_refusals::Attempt {
+            identity,
+            peer,
+            repository,
+            access,
+            reason,
+        });
+    }
 }
 
 /// Checks `command` from `identity` against the policy. An allowed request comes with what it

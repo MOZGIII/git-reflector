@@ -46,6 +46,9 @@ pub struct OpenSession<Log> {
     /// What is told of the transfers.
     pub activity: std::sync::Arc<dyn crate::Activity>,
 
+    /// What is told of the requests the access rules refuse.
+    pub access_refusals: std::sync::Arc<dyn crate::AccessRefusals>,
+
     /// What is asked before a request goes ahead that a rule wants confirmed.
     pub confirmations: std::sync::Arc<dyn crate::Confirmations>,
 }
@@ -98,6 +101,7 @@ impl<Log: gr_audit_log::Log> OpenSession<Log> {
             audit,
             metrics,
             activity,
+            access_refusals,
             confirmations,
         } = self;
         let current_params = params;
@@ -118,6 +122,7 @@ impl<Log: gr_audit_log::Log> OpenSession<Log> {
             audit,
             metrics,
             activity,
+            access_refusals,
             confirmations,
         };
         relays.spawn(crate::relay::handle(request));

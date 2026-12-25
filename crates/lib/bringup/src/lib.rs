@@ -444,6 +444,7 @@ pub async fn start(
         metrics: server_metrics,
         activity,
         unknown_keys,
+        access_refusals: std::sync::Arc::new(()),
         confirmations,
     };
     let server = match handed_ssh {

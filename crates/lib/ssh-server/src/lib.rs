@@ -1,6 +1,7 @@
 //! The SSH server identities connect to: public-key login, git services only, each request
 //! checked against the policy and relayed to the upstream.
 
+pub mod access_refusals;
 pub mod activity;
 mod channel;
 pub mod command;
@@ -14,6 +15,7 @@ use mitsein::prelude::*;
 
 use self::identity_slots::{IdentitySlot, IdentitySlots};
 
+pub use self::access_refusals::AccessRefusals;
 pub use self::activity::Activity;
 pub use self::command::Command;
 pub use self::confirmations::Confirmations;
@@ -163,6 +165,9 @@ pub struct Reports<Log> {
     /// Is told of each key that belongs to no identity.
     pub unknown_keys: std::sync::Arc<dyn UnknownKeys>,
 
+    /// Is told of each request the access rules refuse.
+    pub access_refusals: std::sync::Arc<dyn AccessRefusals>,
+
     /// Is asked before a request goes ahead that a rule wants confirmed.
     pub confirmations: std::sync::Arc<dyn Confirmations>,
 }
@@ -184,6 +189,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
         metrics,
         activity,
         unknown_keys,
+        access_refusals,
         confirmations,
     } = reports;
     let configs = SessionConfigs::new(&host_keys);
@@ -228,6 +234,7 @@ pub async fn serve_on<Log: gr_audit_log::Log>(
             metrics: std::sync::Arc::clone(&metrics),
             activity: std::sync::Arc::clone(&activity),
             unknown_keys: std::sync::Arc::clone(&unknown_keys),
+            access_refusals: std::sync::Arc::clone(&access_refusals),
             confirmations: std::sync::Arc::clone(&confirmations),
             identity_slots: identity_slots.clone(),
             login: LoginState::Pending(logged_in),
@@ -439,6 +446,9 @@ struct Connection<Log> {
     /// What is told of the keys that belong to no identity.
     unknown_keys: std::sync::Arc<dyn UnknownKeys>,
 
+    /// What is told of the requests the access rules refuse.
+    access_refusals: std::sync::Arc<dyn AccessRefusals>,
+
     /// What is asked before a request goes ahead that a rule wants confirmed.
     confirmations: std::sync::Arc<dyn Confirmations>,
 
@@ -597,6 +607,7 @@ impl<Log: gr_audit_log::Log> russh::server::Handler for Connection<Log> {
             audit: self.audit.clone(),
             metrics: std::sync::Arc::clone(&self.metrics),
             activity: std::sync::Arc::clone(&self.activity),
+            access_refusals: std::sync::Arc::clone(&self.access_refusals),
             confirmations: std::sync::Arc::clone(&self.confirmations),
         };
         reply.accept().await;

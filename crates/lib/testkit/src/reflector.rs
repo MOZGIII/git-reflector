@@ -121,6 +121,7 @@ impl Reflector {
                 unknown_keys: std::sync::Arc::<gr_control_unknown_keys::UnknownKeys>::clone(
                     &unknown_keys,
                 ),
+                access_refusals: std::sync::Arc::new(()),
                 confirmations: std::sync::Arc::new(prompts.clone()),
             },
             shutdown.clone(),
